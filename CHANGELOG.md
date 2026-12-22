@@ -9,6 +9,8 @@ The API can change between minor versions until 1.0.
 - `realized_variance` measures the variance of each session from these prices.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
+- `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
+  they learned. It needs the new extra `volatilitylab[ml]`.
 
 ## 0.2.0 (2026-12-22)
 
