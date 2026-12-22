@@ -2,8 +2,8 @@
 
 from importlib.metadata import version
 
-from volatilitylab.market_data import MarketData
+from volatilitylab.market_data import IntradayData, MarketData
 
 __version__ = version("volatilitylab")
 
-__all__ = ["MarketData", "__version__"]
+__all__ = ["IntradayData", "MarketData", "__version__"]

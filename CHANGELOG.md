@@ -2,6 +2,14 @@
 
 The API can change between minor versions until 1.0.
 
+## 0.3.0 (unreleased)
+
+- `IntradayData` reads intraday prices from CSV, Parquet or pandas, cuts them into the sessions of a
+  calendar, and reports the sessions that are incomplete or doubtful.
+- `realized_variance` measures the variance of each session from these prices.
+- `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
+  range.
+
 ## 0.2.0 (2026-12-22)
 
 - GJR-GARCH and APARCH models.

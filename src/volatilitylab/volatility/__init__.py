@@ -8,6 +8,7 @@ from volatilitylab.volatility.garch import (
     GARCHModel,
     GJRGARCHModel,
 )
+from volatilitylab.volatility.har import HARDiagnostics, HARFit, HARModel
 from volatilitylab.volatility.simple import EWMA, FlatVarianceFit, HistoricalVolatility
 
 __all__ = [
@@ -19,5 +20,8 @@ __all__ = [
     "GARCHFit",
     "GARCHModel",
     "GJRGARCHModel",
+    "HARDiagnostics",
+    "HARFit",
+    "HARModel",
     "HistoricalVolatility",
 ]

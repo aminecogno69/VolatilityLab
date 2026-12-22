@@ -7,13 +7,13 @@ therefore checked as integers, before any conversion.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal, cast, get_args
 
 import numpy as np
 import pandas as pd
 
-from volatilitylab.core.errors import TimestampError
+from volatilitylab.core.errors import DataError, TimestampError
 
 EpochUnit = Literal["s", "ms", "us", "ns"]
 
@@ -44,6 +44,26 @@ def ensure_utc(value: TimeLike, name: str = "timestamp") -> pd.Timestamp:
         raise TimestampError(f"{name} must be timezone-aware, got {value!r}")
     converted: pd.Timestamp = stamp.tz_convert("UTC")
     return converted
+
+
+def ensure_duration(value: str | timedelta | pd.Timedelta, name: str = "duration") -> pd.Timedelta:
+    """Convert a value such as ``"5min"`` to a positive duration."""
+    try:
+        length = pd.Timedelta(value)
+    except ValueError as error:
+        raise DataError(f"{name} is not a duration, got {value!r}") from error
+    if pd.isna(length) or length <= pd.Timedelta(0):
+        raise DataError(f"{name} must be positive, got {value!r}")
+    return length.as_unit("ns")
+
+
+def duration_text(length: pd.Timedelta) -> str:
+    """Write a duration in its largest whole unit, such as ``5 min``."""
+    seconds = length.total_seconds()
+    for unit, size in (("h", 3600), ("min", 60)):
+        if seconds % size == 0:
+            return f"{seconds / size:.0f} {unit}"
+    return f"{seconds:g} s"
 
 
 def parse_epoch(

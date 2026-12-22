@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,8 +7,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from tests.helpers import utc
 
-from volatilitylab import MarketData
-from volatilitylab.core import TimestampError
+from volatilitylab import IntradayData, MarketData
+from volatilitylab.core import TimestampError, TradingCalendar
 from volatilitylab.core.timestamps import parse_epoch
 from volatilitylab.volatility import EWMA, HistoricalVolatility
 
@@ -65,3 +67,65 @@ def test_the_future_never_changes_the_past(seed: int, cut: int) -> None:
     first = EWMA().fit(before.returns).forecast(1)
     second = EWMA().fit(after.returns).forecast(1)
     assert first.variance.iloc[0] == second.variance.iloc[0]
+
+
+def slow_returns(
+    table: pd.DataFrame, calendar: str, width: pd.Timedelta, step: pd.Timedelta
+) -> dict[tuple[pd.Timestamp, pd.Timestamp], float]:
+    """Intraday returns, one session, one step and one bar at a time."""
+    market = TradingCalendar(calendar)
+    first, last = table["time"].iloc[0], table["time"].iloc[-1] + width
+    returns, price, previous_close = {}, math.nan, None
+    for session in market.sessions(pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-10")):
+        day = pd.DatetimeIndex([session])
+        opening, closing = market.opens(day).iloc[0], market.closes(day).iloc[0]
+        bars = [
+            bar for bar in table.itertuples() if bar.time >= opening and bar.time + width <= closing
+        ]
+        if opening < first or closing > last or not bars:
+            continue
+        if previous_close != opening:
+            price = bars[0].open
+        time = opening
+        while time < closing:
+            time = min(time + step, closing)
+            latest = [bar.close for bar in bars if bar.time + width <= time][-1:] or [price]
+            returns[session, time] = math.log(latest[0] / price)
+            price = latest[0]
+        previous_close = closing
+    return returns
+
+
+@pytest.mark.filterwarnings("ignore::volatilitylab.core.errors.DataQualityWarning")
+@settings(max_examples=40, deadline=None)
+@given(
+    seed=st.integers(0, 10**6),
+    calendar=st.sampled_from(["24/7", "XNYS", "CMES", "XTKS"]),
+    width=st.sampled_from(["10min", "15min", "30min"]),
+    step=st.sampled_from(["30min", "45min", "1h", "100min", "1D"]),
+    stamped=st.sampled_from(["start", "end"]),
+)
+def test_intraday_returns_match_a_slow_calculation(
+    seed: int, calendar: str, width: str, step: str, stamped: str
+) -> None:
+    """Prices around the clock, with one bar in five missing."""
+    rng = np.random.default_rng(seed)
+    times = pd.date_range("2024-01-02 04:00", "2024-01-05 23:00", freq=width, tz="UTC")
+    path = 100 * np.exp(np.cumsum(rng.normal(scale=0.01, size=(len(times), 2)).ravel()))
+    opens, closes = path[::2], path[1::2]
+    table = pd.DataFrame(
+        {
+            "time": times,
+            "open": opens,
+            "high": np.maximum(opens, closes),
+            "low": np.minimum(opens, closes),
+            "close": closes,
+        }
+    )[rng.random(len(times)) > 0.2]
+    length = pd.Timedelta(width)
+    dated = table if stamped == "start" else table.assign(time=table["time"] + length)
+    data = IntradayData.from_frame(dated, symbol="X", calendar=calendar, stamped=stamped)
+    expected = slow_returns(table, calendar, length, pd.Timedelta(step))
+    found = data.returns(step).to_dict()
+    assert found.keys() == expected.keys()
+    assert found == pytest.approx(expected, abs=1e-12)

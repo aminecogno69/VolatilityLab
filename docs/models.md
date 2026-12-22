@@ -54,6 +54,45 @@ and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic 
 are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
 shock of variance 1.
 
+## HAR
+
+`HARModel(measure, lags=(1, 5, 22))` reads a variance that was measured each day, instead of the
+returns. It is the regression of
+[Corsi (2009)](https://econpapers.repec.org/RePEc:oup:jfinec:v:7:y:2009:i:2:p:174-196) on the means of
+the last day, week and month:
+
+```text
+variance[t] = const + beta[1]  * variance[t-1]
+                    + beta[5]  * mean of the last 5 variances
+                    + beta[22] * mean of the last 22 variances
+```
+
+The measure is a named series with one value per date. With intraday prices, use
+`realized_variance(intraday)`, and the model is the one known as HAR-RV. Without them,
+`range_variance(data)` reads the high and the low of each day:
+
+```python
+from volatilitylab.forecasting import range_variance, walk_forward
+from volatilitylab.market_data import load_sample
+from volatilitylab.volatility import GARCHModel, HARModel
+
+data = load_sample()
+models = [GARCHModel(), HARModel(range_variance(data))]
+print(walk_forward(models, data.returns, refit_every=63).evaluate())
+```
+
+- The lags fit an exchange, open five days a week. For a market that never closes, a week and a month
+  are `lags=(1, 7, 30)`.
+- The measure is multiplied by a constant, so that its mean equals the mean squared return of the
+  estimation sample. A realized variance leaves out the night, and the forecasts of the other models
+  include it.
+- The parameters are estimated by least squares. Each step beyond the first reads the forecasts of the
+  steps before it, and persistence is the sum of the `beta`.
+- A regression can go below zero, so no forecast is lower than the smallest variance of the estimation
+  sample.
+- A date without a positive measure is refused, for example when the exchange stopped for a day. Keep
+  the other dates with `returns[variance.reindex(returns.index) > 0]`.
+
 ## Estimation
 
 The four GARCH models are estimated by maximum likelihood with the
@@ -101,4 +140,4 @@ forecasts are simulated, every date uses the same shocks, so two rows only diffe
 The tests recompute historical volatility and EWMA from their definitions, replay the recursion of
 each GARCH model independently, recover known GARCH and GJR-GARCH parameters from simulations, and
 compare the simulated EGARCH and APARCH variances with numerical integrals and with the simulations of
-`arch`.
+`arch`. They also compare the HAR estimates with those of `arch`.

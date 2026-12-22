@@ -34,6 +34,39 @@ stored.
 
 A table that contains already adjusted prices gives wrong results if it also lists the splits.
 
+## Intraday prices
+
+`IntradayData` reads bars shorter than a day and cuts them into the sessions of a calendar:
+
+```python
+from volatilitylab import IntradayData
+from volatilitylab.forecasting import realized_variance
+
+data = IntradayData.from_csv("btc.csv", calendar="24/7", stamped="start", timestamp_unit="s")
+variance = realized_variance(data, step="5min")
+daily = data.daily()
+```
+
+`stamped` says whether each date is the `start` or the `end` of its bar. Look for it in the
+documentation of your source, because the wrong answer shows each price one bar too early or too late.
+The import notices the mistake when the source only has the trading hours of a market that closes at
+night. It cannot notice it when the source has prices around the clock.
+
+- All bars must have the same length, which is read from the most common gap between two dates.
+- Only the sessions that the source covers from the open to the close are kept, because half a session
+  would look calm.
+- Bars outside the sessions are left out, and the provenance says how many.
+- A bar can span the open or the close. The last hourly bar of New York, for example, starts at 15:30
+  and trading stops at 16:00. Such a bar is cut there when the source has nothing else in the closed
+  period. Otherwise it mixes the prices of two periods and is left out, so use shorter bars.
+
+`data.returns("5min")` gives the log returns over each step. The price at a time is the last one known,
+never a later one. The night is left out, because a session starts at the open of its first bar. When
+the market did not close before the session, it starts at the last price instead.
+
+`data.daily()` builds one bar per session. It knows no split and no dividend, so use daily data for the
+returns of a stock.
+
 ## Yahoo Finance
 
 Read [the terms of Yahoo](https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html) before you use or
@@ -70,7 +103,21 @@ Everything else is reported in `data.quality` with a warning, and left unchanged
 
 After a missing session, the next return covers several sessions.
 
+For intraday data, `missing_session`, `missing_value`, `nonpositive_price`, `inconsistent_bar` and
+`negative_volume` mean the same, and a bar without a price is left out. It also has four codes of its
+own:
+
+| Code | Meaning |
+| --- | --- |
+| `incomplete_session` | The source starts or stops during the session. The session is left out. |
+| `crossing_bar` | A bar mixes two periods, such as the session and the night. The bar is left out. |
+| `long_gap` | No trade for more than an hour, not counting the lunch break |
+| `flat_session` | The price never moved |
+
 ## Snapshots
 
 `SnapshotStore.save` writes Parquet files and a manifest, and returns the SHA-256 of the manifest. The
 manifest holds the hash of each file, the provenance and the quality report. `load` checks every hash.
+
+Snapshots hold daily data. For intraday data, `data.provenance.source_sha256` identifies the file it
+came from.

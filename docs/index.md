@@ -1,7 +1,7 @@
 # VolatilityLab
 
-VolatilityLab imports daily market data, forecasts volatility and compares models out of sample, with
-the assumptions of each step kept visible. It is alpha software.
+VolatilityLab imports daily and intraday prices, forecasts volatility and compares models out of
+sample, with the assumptions of each step kept visible. It is alpha software.
 
 - [Data and time](data.md) explains imports, availability dates, corporate actions and snapshots.
 - [Volatility models](models.md) gives the formula and the limits of each model.
