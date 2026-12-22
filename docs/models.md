@@ -60,17 +60,27 @@ The four GARCH models are estimated by maximum likelihood with the
 [arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A persistence of 1
 or more raises a `ModelWarning`.
 
-In a calm market the returns say little about the parameters, and the search can end on a bad answer.
-An estimate is refused when:
+The most likely EGARCH is not always usable. When volatility is calm or falls slowly, an error on a
+past variance can grow instead of fading, and the variance then collapses or explodes on later
+returns ([Wintenberger, 2013](https://arxiv.org/abs/1211.3292)). The search therefore keeps to
+parameters where:
+
+- `alpha` is 0 or more, so that a larger shock does not lower the variance;
+- `beta` is at most `1 - 1 / n` with `n` returns, because a sample cannot show a longer memory than
+  its own length.
+
+With several lags, these limits apply to the sums.
+
+In a calm market the returns also say little about the parameters, and any search can end on a bad
+answer. An estimate is refused when:
 
 - the search stopped before it converged;
 - a constant variance is more likely;
-- an EGARCH is not invertible: an error on a past variance grows instead of fading, so its variance
-  collapses or explodes on later returns ([Wintenberger, 2013](https://arxiv.org/abs/1211.3292)).
+- the errors of an EGARCH still grow.
 
 The search then starts again from another point. If the second estimate is refused too, `fit` raises
-`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to 13
-EGARCH fits, to one APARCH fit and to no other.
+`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to one
+APARCH fit and to no other.
 
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.

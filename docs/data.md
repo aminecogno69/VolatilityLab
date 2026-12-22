@@ -36,6 +36,10 @@ A table that contains already adjusted prices gives wrong results if it also lis
 
 ## Yahoo Finance
 
+Read [the terms of Yahoo](https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html) before you use or
+publish anything based on its data. They restrict automated downloads, derivative works and commercial
+use.
+
 `MarketData.from_yahoo` asks for unadjusted prices, but Yahoo still adjusts them for later splits.
 Traded prices, dividends and volumes are therefore rebuilt from the splits, and the provenance records
 this assumption.
