@@ -1,0 +1,92 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "volatilitylab"
+version = "0.1.0"
+description = "Open-source Python framework for volatility research."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "The VolatilityLab contributors" }]
+keywords = ["volatility", "garch", "egarch", "ewma", "quantitative-finance", "time-series"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Financial and Insurance Industry",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Financial :: Investment",
+    "Typing :: Typed",
+]
+dependencies = [
+    "arch>=9,<10",
+    "exchange-calendars>=4.13,<5",
+    "numpy>=2.1,<3",
+    "pandas>=3,<4",
+    "pyarrow>=20",
+]
+
+[project.optional-dependencies]
+yahoo = ["yfinance>=1.4,<2"]
+
+[project.urls]
+Repository = "https://github.com/aminecogno69/VolatilityLab"
+Issues = "https://github.com/aminecogno69/VolatilityLab/issues"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.150",
+    "import-linter>=2.5",
+    "mypy>=2,<3",
+    "pandas-stubs>=3,<4",
+    "pytest>=9",
+    "pytest-xdist>=3.8",
+    "ruff>=0.17,<0.18",
+]
+docs = ["mkdocstrings-python>=2", "zensical==0.1.7"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/volatilitylab"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "tests", "README.md", "LICENSE"]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["B", "C4", "D", "E", "F", "I", "NPY", "PD", "PT", "RUF", "SIM", "UP", "W"]
+ignore = ["D105", "D107"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+
+[tool.mypy]
+strict = true
+packages = ["volatilitylab"]
+mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["exchange_calendars.*", "yfinance.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]
+filterwarnings = ["error::volatilitylab.core.errors.AssumptionWarning"]
+
+[tool.importlinter]
+root_package = "volatilitylab"
+
+[[tool.importlinter.contracts]]
+name = "Each layer only imports the layers below it"
+type = "layers"
+layers = ["volatilitylab.volatility : volatilitylab.market_data", "volatilitylab.core"]

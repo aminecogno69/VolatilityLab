@@ -1,0 +1,25 @@
+# Contributing
+
+Bug reports, tests and documentation are as welcome as code. For a new model or data source, open an
+issue first so we can agree on the scope.
+
+## Setup
+
+Install [uv](https://docs.astral.sh/uv/), then run:
+
+```bash
+uv sync --all-extras
+make check
+```
+
+`make check` runs the same lint, type, layer and test commands as the CI. `make docs` builds the
+documentation.
+
+## Rules
+
+- **Layers.** A module only imports the layers below it. `lint-imports` enforces this.
+- **Units.** Models exchange variance per period, in squared decimal log returns.
+- **Time.** Code never reads a value before its `available_at`.
+- **Numbers.** A new calculation is tested against an independent one, not against its own output.
+- **Data.** Do not commit market data. Tests use synthetic or fabricated values and no network.
+- **Assumptions.** Record them in the provenance or raise an error. Never guess silently.
