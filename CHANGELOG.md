@@ -10,6 +10,9 @@ The API can change between minor versions until 1.0.
 - A GARCH benchmark on five assets, in `experiments/volatility_forecasting`.
 - EGARCH forecasts beyond one step use other random draws. With the same seed, they differ slightly
   from version 0.1.0.
+- `EGARCHModel.fit` refuses an estimate whose variance would collapse or explode on later returns. In a
+  calm market, version 0.1.0 could return one.
+- When a search fails, the GARCH models start again from another point.
 - Every model has a `name`, and every fit has `apply` and `rolling_forecast`. Custom models need them
   too.
 

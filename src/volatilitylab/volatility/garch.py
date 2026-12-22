@@ -24,6 +24,8 @@ from volatilitylab.core.returns import annualisation, checked, positive_integer,
 
 SCALE = 100.0
 MINIMUM_RETURNS = 100
+# SciPy stops after 100 by default, which is too early when volatility hardly varies.
+MAXIMUM_ITERATIONS = 1000
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
@@ -330,15 +332,26 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     values = checked(returns, MINIMUM_RETURNS)
     name, kind = specification.name, specification.kind
     model = specification.on(values)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        result = model.fit(disp="off", show_warning=False)
-    if result.convergence_flag != 0:
-        raise ConvergenceError(f"{name} did not converge (code {result.convergence_flag})")
-    if not np.isfinite(result.params).all():
-        raise ConvergenceError(f"{name} converged to invalid parameters")
+    percent = values * SCALE
+    mean = float(percent.mean()) if specification.mean == "constant" else 0.0
+    variance = float(((percent - mean) ** 2).mean())
+    constant = -len(values) / 2 * (log(2 * pi * variance) + 1)
+    for start in (None, _second_start(specification, mean, variance)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.fit(
+                disp="off",
+                show_warning=False,
+                starting_values=start,
+                options={"maxiter": MAXIMUM_ITERATIONS},
+            )
+        raw = {str(key): float(value) for key, value in result.params.items()}
+        flaw = _flaw(result, raw, kind, constant)
+        if flaw is None:
+            break
+    else:
+        raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
 
-    raw = {str(key): float(value) for key, value in result.params.items()}
     persistence = _persistence(raw, kind)
     if persistence >= 1:
         warnings.warn(
@@ -356,6 +369,64 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         _specification=specification,
         _result=result,
     )
+
+
+def _second_start(specification: _Specification, mean: float, variance: float) -> list[float]:
+    """Parameters to start again from, where a shock fades within days."""
+    p, o, q = specification.lags
+    alpha, beta = 0.10, 0.50 if q else 0.0
+    egarch = specification.kind == "egarch"
+    omega = (1 - beta) * log(variance) if egarch else (1 - alpha - beta) * variance
+    return [
+        *([mean] if specification.mean == "constant" else []),
+        omega,
+        *[alpha / p] * p,
+        *[0.0] * o,
+        *[beta / q for _ in range(q)],
+        *([2.0] if specification.kind == "aparch" else []),
+        *([8.0] if specification.distribution == "t" else []),
+    ]
+
+
+def _flaw(result: Any, raw: dict[str, float], kind: Kind, constant: float) -> str | None:
+    """Say why an estimate cannot be used, if it cannot.
+
+    ``constant`` is the log-likelihood of a constant variance, which every model can reproduce.
+    """
+    if result.convergence_flag != 0:
+        return f"the optimiser stopped early (code {result.convergence_flag})"
+    if not np.isfinite(list(raw.values())).all():
+        return "a parameter is not finite"
+    if not result.loglikelihood > constant - 1:
+        return "a constant variance is more likely"
+    if kind == "egarch" and _error_growth(raw, np.asarray(result.std_resid)) >= 0:
+        return "its variance would collapse or explode on other returns"
+    return None
+
+
+def _error_growth(raw: dict[str, float], shocks: np.ndarray) -> float:
+    """Average growth per period of an error on the log variance of an EGARCH.
+
+    An error on a past variance also changes the shocks, which are divided by the volatility. If
+    errors grow instead of fading, the forecasts depend on where the recursion starts. See
+    Wintenberger (2013), https://arxiv.org/abs/1211.3292.
+    """
+    parameters = [_values(raw, name) for name in ("alpha", "gamma", "beta")]
+    lags = max(map(len, parameters))
+    alphas, gammas, betas = (np.pad(values, (0, lags - len(values))) for values in parameters)
+    # The latest shock comes first, like the parameters.
+    past = np.lib.stride_tricks.sliding_window_view(shocks, lags)[:, ::-1]
+    weights = betas - (alphas * np.abs(past) + gammas * past) / 2
+    errors, growth = [1.0] * lags, 0.0
+    for row in weights.tolist():
+        latest = sum(weight * error for weight, error in zip(row, errors, strict=True))
+        errors = [latest, *errors[:-1]]
+        size = max(map(abs, errors))
+        if size == 0:
+            return -inf
+        errors = [error / size for error in errors]
+        growth += log(size)
+    return growth / len(weights)
 
 
 def _values(raw: dict[str, float], name: str) -> list[float]:

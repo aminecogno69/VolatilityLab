@@ -1,9 +1,11 @@
 import math
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from arch.utility.exceptions import StartingValueWarning
 
 from volatilitylab.core import (
     ConvergenceError,
@@ -21,6 +23,7 @@ from volatilitylab.volatility import (
     GJRGARCHModel,
     HistoricalVolatility,
 )
+from volatilitylab.volatility.garch import _error_growth, _second_start, _Specification
 
 MODELS = [
     HistoricalVolatility(),
@@ -386,12 +389,100 @@ def test_bad_configuration(build) -> None:
         build()
 
 
-def test_non_convergence_is_an_error(monkeypatch: pytest.MonkeyPatch, simulated) -> None:
-    failed = SimpleNamespace(convergence_flag=9)
-    model = SimpleNamespace(fit=lambda **options: failed)
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"convergence_flag": 9}, "code 9"),
+        ({"params": {"omega": math.nan}}, "not finite"),
+        ({"loglikelihood": -1e9}, "constant variance"),
+        ({"loglikelihood": math.nan}, "constant variance"),
+    ],
+)
+def test_two_unusable_estimates_are_an_error(
+    change: dict, message: str, monkeypatch: pytest.MonkeyPatch, simulated
+) -> None:
+    usable = {"convergence_flag": 0, "params": {"omega": 1.0}, "loglikelihood": 0.0}
+    starts = []
+
+    def fit(starting_values, **options) -> SimpleNamespace:
+        starts.append(starting_values)
+        return SimpleNamespace(**usable | change)
+
+    model = SimpleNamespace(fit=fit)
     monkeypatch.setattr("volatilitylab.volatility.garch.arch_model", lambda *a, **k: model)
-    with pytest.raises(ConvergenceError, match="code 9"):
+    with pytest.raises(ConvergenceError, match=message):
         GARCHModel().fit(simulated)
+    assert len(starts) == 2
+    assert starts[0] is None
+
+
+@pytest.mark.parametrize("mean", ["constant", "zero"])
+@pytest.mark.parametrize("distribution", ["normal", "t"])
+@pytest.mark.parametrize(
+    ("kind", "lags"),
+    [("garch", (1, 0, 0)), ("garch", (2, 1, 2)), ("egarch", (2, 1, 2)), ("aparch", (2, 1, 2))],
+)
+def test_arch_accepts_the_second_start(kind, lags, distribution, mean, simulated) -> None:
+    specification = _Specification("model", kind, lags, mean, distribution)
+    start = _second_start(specification, 0.0, 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("error", StartingValueWarning)
+        model = specification.on(simulated.iloc[:500])
+        result = model.fit(disp="off", starting_values=start, options={"maxiter": 1})
+    assert len(result.params) == len(start)
+
+
+def calm(seed: int, count: int = 1000) -> pd.Series:
+    """Returns whose variance never changes, so the likelihood says little about the parameters."""
+    values = np.random.default_rng(seed).normal(0, 0.007, count)
+    return pd.Series(values, index=pd.bdate_range("2015-01-01", periods=count))
+
+
+@pytest.mark.parametrize(
+    ("model", "seed"), [(EGARCHModel(), 75), (APARCHModel(), 15), (APARCHModel(), 26)], ids=str
+)
+def test_a_calm_market_has_an_estimate(model, seed: int) -> None:
+    variance = model.fit(calm(seed)).forecast(1).variance.iloc[0]
+    assert variance == pytest.approx(0.007**2, rel=0.5)
+
+
+@pytest.mark.parametrize("seed", [7, 73])
+def test_egarch_forecasts_do_not_collapse_later(seed: int) -> None:
+    returns = calm(seed, 1250)
+    later = EGARCHModel().fit(returns.iloc[:1000]).apply(returns).rolling_forecast(1, 250)[1]
+    assert later.between(0.007**2 / 3, 0.007**2 * 3).all()
+
+
+@pytest.mark.parametrize(
+    ("alphas", "gammas", "betas"),
+    [
+        ((0.15,), (-0.10,), (0.95,)),
+        ((-0.06,), (0.01,), (0.995,)),
+        ((0.10, 0.05), (-0.10, 0.0), (0.50, 0.40)),
+        ((-0.05, 0.02), (0.02, 0.03), (0.60, 0.39)),
+    ],
+)
+def test_error_growth_matches_two_replays_of_an_egarch(alphas, gammas, betas) -> None:
+    returns, lags = np.random.default_rng(0).normal(size=40), len(betas)
+
+    def replay(error: float) -> np.ndarray:
+        """Log variances when the first ones are wrong by ``error``."""
+        logs = [error] * lags
+        for now in range(lags, len(returns) + 1):
+            past = np.array(logs[now - lags : now][::-1])
+            shocks = returns[now - lags : now][::-1] * np.exp(-past / 2)
+            logs.append(np.dot(alphas, abs(shocks)) + np.dot(gammas, shocks) + np.dot(betas, past))
+        return np.array(logs)
+
+    parameters = {
+        f"{name}[{lag}]": value
+        for name, values in {"alpha": alphas, "gamma": gammas, "beta": betas}.items()
+        for lag, value in enumerate(values, start=1)
+    }
+    growth = _error_growth(parameters, returns * np.exp(-replay(0.0)[:-1] / 2))
+    gap = np.abs(replay(1e-6) - replay(0.0))[-lags:].max() / 1e-6
+    assert growth * (len(returns) - lags + 1) == pytest.approx(math.log(gap), rel=1e-3)
 
 
 def test_high_persistence_warns(monkeypatch: pytest.MonkeyPatch, simulated) -> None:
