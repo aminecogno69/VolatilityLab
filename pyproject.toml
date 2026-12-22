@@ -57,11 +57,11 @@ docs = ["mkdocstrings-python>=2", "zensical==0.1.7"]
 packages = ["src/volatilitylab"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "README.md", "CHANGELOG.md", "LICENSE"]
+include = ["src", "tests", "experiments", "README.md", "CHANGELOG.md", "LICENSE"]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "tests", "scripts"]
+src = ["src", "tests", "scripts", "experiments"]
 
 [tool.ruff.lint]
 select = ["B", "C4", "D", "E", "F", "I", "NPY", "PD", "PT", "RUF", "SIM", "UP", "W"]

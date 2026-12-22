@@ -103,3 +103,17 @@ is 10%.
 - **Speed.** Most of the time goes to the estimations, and to the simulations of EGARCH and APARCH
   beyond one step. A larger `refit_every` makes fewer estimations.
 - A better forecast is not a profit. Nothing here includes costs or positions.
+
+## The GARCH benchmark
+
+[garch_benchmark.py](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/garch_benchmark.py)
+follows this protocol with six models, on US and emerging stocks, Treasuries, gold and bitcoin. From a
+clone of the repository:
+
+```bash
+uv run --extra yahoo experiments/volatility_forecasting/garch_benchmark.py
+```
+
+It writes a report with its limits, a table of every score, and snapshots of the prices. The prices
+come from Yahoo Finance, for personal use only. Add `sample` at the end to try it offline, on
+synthetic prices.

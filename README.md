@@ -112,7 +112,7 @@ Lower is better. `qlike` and `mse` rank models, while a noisy proxy distorts the
 The model that generated the sample comes first, as it should, but its gap with EWMA could still be
 luck. The confidence set keeps every model that could be the best one.
 [Comparing models](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/comparison.md) explains
-the protocol, the scores and the tests.
+the protocol, the scores and the tests, and how to run the GARCH benchmark on five assets.
 
 ## What it guards against
 
