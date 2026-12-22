@@ -136,8 +136,10 @@ the protocol, the scores and the tests, and how to run the GARCH benchmark on op
 
 - The released version only has daily bars. The next one, 0.3, also reads
   [intraday prices](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/data.md#intraday-prices)
-  from your own files and has the HAR model. To try it early, run
-  `pip install git+https://github.com/aminecogno69/VolatilityLab`.
+  from your own files. It adds the HAR model, and
+  [a machine learning model](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/models.md#boosted-trees)
+  that corrects the others. To try it early, run
+  `pip install "volatilitylab[ml] @ git+https://github.com/aminecogno69/VolatilityLab"`.
 - A better forecast is not a profit. There is no backtest yet, so no result here includes costs.
 - Free sources rarely include delisted assets, so a study on a basket of stocks has survivorship
   bias.
