@@ -9,10 +9,11 @@ import pandas as pd
 import pytest
 from tests.helpers import Stub
 
+from volatilitylab import MarketData
 from volatilitylab.core import DataError, ModelError
 from volatilitylab.forecasting import range_variance, rescaled, walk_forward
 from volatilitylab.market_data import yahoo
-from volatilitylab.volatility import EWMA
+from volatilitylab.volatility import EWMA, HistoricalVolatility
 
 SCRIPT = Path(__file__).parents[2] / "experiments/volatility_forecasting/garch_benchmark.py"
 
@@ -101,3 +102,19 @@ def test_the_report_names_the_failures(
     assert snapshot.name in report
     run(script, monkeypatch, snapshot.name, "--output", str(tmp_path))
     pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "results.csv"), results)
+
+
+def test_a_model_missing_from_the_first_run_keeps_its_place(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    compare = script.compare
+
+    def incomplete(data: MarketData, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
+        table, messages = compare(data, expanding)
+        return table[expanding | (table["model"] != "Stub")], messages
+
+    monkeypatch.setattr(script, "compare", incomplete)
+    monkeypatch.setattr(script, "MODELS", (EWMA(), Stub(), HistoricalVolatility()))
+    run(script, monkeypatch, "sample", "--output", str(tmp_path))
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    assert "EWMA(0.94), Stub, HistoricalVolatility(21)." in report

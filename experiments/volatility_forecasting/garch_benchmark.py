@@ -27,7 +27,7 @@ from pathlib import Path
 import pandas as pd
 
 from volatilitylab import MarketData
-from volatilitylab.core import ModelWarning, VolatilityLabError
+from volatilitylab.core import DataQualityWarning, ModelWarning, VolatilityLabError
 from volatilitylab.forecasting import (
     RollingForecasts,
     range_variance,
@@ -85,7 +85,8 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
   returns known that day.
 - **Models:** {models}. The GARCH family has a constant mean and normal shocks.
 - **Estimation:** every {refit} sessions, on the last {train} returns. The tests need a constant
-  size, because some models contain others. A second run uses every past return.
+  size, because some models contain others. A second run uses every past return. When an estimation
+  fails, the model keeps its previous parameters, and the notes of the asset say how often.
 - **What happened** is measured in two ways: squared returns, and the range, which is the squared
   overnight return plus the Parkinson variance of the session. The range is multiplied by a
   constant, so that both have the same mean.
@@ -120,6 +121,7 @@ model is better, and the p-value of the test. Bold values are in the confidence 
 - Each p-value covers one comparison. Without any real gap, one in twenty would still be below 5%.
 - The models see the latest version of each price, even if it was corrected later.
 - Assets that disappeared are not represented.
+- Another computer can give slightly different numbers, because a search can end at another point.
 - Other settings, such as Student t shocks or another window, can change the ranking.
 """
 
@@ -338,12 +340,15 @@ def main() -> None:
     for name in options.assets or ASSETS:
         print(f"Reading {name}", flush=True)
         try:
-            data = read(name, store)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DataQualityWarning)
+                data = read(name, store)
         except Exception as error:
             print(f"{name} is left out: {error}", flush=True)
             continue
         first, last = (data.bars.index[place].date() for place in (0, -1))
         quality = "; ".join(line.removeprefix("- ") for line in str(data.quality).splitlines())
+        print(f"{data.symbol}: {quality}", flush=True)
         factor = rescaled(range_variance(data), data.returns).name.rpartition(" ")[2]
         notes[data.symbol] = [
             f"Prices from {first} to {last}, source `{data.provenance.source}` "
@@ -369,6 +374,9 @@ def main() -> None:
 
     results = pd.concat(tables, ignore_index=True)
     results.to_csv(options.output / "results.csv", index=False, float_format="%.10g")
+    # A model can be missing for the first asset, and the tables follow the order of the rows.
+    order = {model.name: place for place, model in enumerate(MODELS)}
+    results = results.sort_values("model", key=lambda names: names.map(order), kind="stable")
     path = options.output / "report.md"
     path.write_text(report(results, notes), encoding="utf-8")
     print(f"\n{summaries(results)[0]}\n\nReport: {path.resolve()}")
