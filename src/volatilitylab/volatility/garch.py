@@ -17,6 +17,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from arch import arch_model
+from arch.univariate import EGARCH
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
@@ -41,6 +42,25 @@ class FitDiagnostics:
     observations: int
 
 
+class _StableEGARCH(EGARCH):
+    """EGARCH whose estimation leaves out parameters that make the variance collapse or explode.
+
+    The ``alpha`` add up to 0 or more, so that a larger shock does not lower the variance. The
+    ``beta`` add up to ``1 - 1 / returns`` at most: a sample cannot show a longer memory than its
+    own length.
+    """
+
+    def __init__(self, lags: tuple[int, int, int], returns: int) -> None:
+        super().__init__(*lags)
+        self._returns = returns
+
+    def constraints(self) -> tuple[np.ndarray, np.ndarray]:
+        """Rows and limits, where each row times the parameters must reach its limit."""
+        size = [0.0] + [1.0] * self.p + [0.0] * (self.o + self.q)
+        memory = [0.0] * (1 + self.p + self.o) + [-1.0] * self.q
+        return np.array([size, memory]), np.array([0.0, 1 / self._returns - 1])
+
+
 @dataclass(frozen=True, slots=True)
 class _Specification:
     """Settings of one ``arch`` model."""
@@ -53,7 +73,7 @@ class _Specification:
 
     def on(self, returns: pd.Series) -> Any:
         p, o, q = self.lags
-        return arch_model(
+        model = arch_model(
             returns * SCALE,
             mean=self.mean,
             vol=self.kind,
@@ -63,6 +83,9 @@ class _Specification:
             dist=self.distribution,
             rescale=False,
         )
+        if self.kind == "egarch":
+            model.volatility = _StableEGARCH(self.lags, len(returns))
+        return model
 
 
 @dataclass(frozen=True, slots=True, eq=False)

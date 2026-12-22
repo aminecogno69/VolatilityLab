@@ -447,11 +447,35 @@ def test_a_calm_market_has_an_estimate(model, seed: int) -> None:
     assert variance == pytest.approx(0.007**2, rel=0.5)
 
 
-@pytest.mark.parametrize("seed", [7, 73])
-def test_egarch_forecasts_do_not_collapse_later(seed: int) -> None:
-    returns = calm(seed, 1250)
+def falling(seed: int, count: int = 1000) -> pd.Series:
+    """Returns whose volatility falls steadily for 1000 days, as in US stocks from 1990 to 1994."""
+    volatility = np.interp(np.arange(count), [0, 999], [0.012, 0.005])
+    values = np.random.default_rng(seed).normal(0, volatility)
+    return pd.Series(values, index=pd.bdate_range("2015-01-01", periods=count))
+
+
+@pytest.mark.parametrize(
+    ("returns", "volatility"),
+    [
+        (calm(7, 1250), 0.007),
+        (calm(73, 1250), 0.007),
+        (falling(2, 1250), 0.005),
+        (falling(4, 1250), 0.005),
+    ],
+    ids=["calm-7", "calm-73", "falling-2", "falling-4"],
+)
+def test_egarch_forecasts_do_not_collapse_later(returns: pd.Series, volatility: float) -> None:
     later = EGARCHModel().fit(returns.iloc[:1000]).apply(returns).rolling_forecast(1, 250)[1]
-    assert later.between(0.007**2 / 3, 0.007**2 * 3).all()
+    assert later.between(volatility**2 / 3, volatility**2 * 3).all()
+
+
+@pytest.mark.parametrize("model", [EGARCHModel(), EGARCHModel(2, 1, 2)], ids=str)
+def test_egarch_stays_within_its_limits(model: EGARCHModel) -> None:
+    fit = model.fit(falling(4))
+    size = sum(value for name, value in fit.parameters.items() if name.startswith("alpha"))
+    # The most likely parameters are on the two limits, which the search meets within 0.0001.
+    assert size == pytest.approx(0, abs=1e-4)
+    assert fit.diagnostics.persistence == pytest.approx(1 - 1 / 1000, abs=1e-4)
 
 
 @pytest.mark.parametrize(
