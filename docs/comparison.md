@@ -122,7 +122,8 @@ They come from the
 the [European Central Bank](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html)
 and [Coin Metrics](https://github.com/coinmetrics/data). You can publish statistics about them if you
 name the source, but Coin Metrics excludes commercial use. They have no high and no low, so squared
-returns are the only measure of what happened.
+returns are the only measure of what happened. The files for Europe, Japan and Asia-Pacific also have
+a return for the days without any open exchange, which the script adds to the next session.
 
 Add Yahoo symbols, such as `SPY GLD`, for prices that also have a high and a low. This needs
 `--extra yahoo` after `uv run`, and [the terms of Yahoo](data.md#yahoo-finance) apply. Add `sample` to

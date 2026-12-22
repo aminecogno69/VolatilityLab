@@ -22,13 +22,14 @@ import json
 import os
 import platform
 import re
+import ssl
 import time
 import urllib.request
 import warnings
 import zipfile
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib.metadata import distribution, version
 from itertools import product
@@ -36,9 +37,16 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import truststore
 
 from volatilitylab import MarketData
-from volatilitylab.core import DataError, DataQualityWarning, ModelWarning, VolatilityLabError
+from volatilitylab.core import (
+    DataError,
+    DataQualityWarning,
+    ModelWarning,
+    TradingCalendar,
+    VolatilityLabError,
+)
 from volatilitylab.forecasting import (
     RollingForecasts,
     range_variance,
@@ -123,17 +131,31 @@ def bitcoin(content: bytes) -> pd.Series:
     return np.log(table["PriceUSD"].dropna()).diff().iloc[1:]
 
 
+def between_sessions(returns: pd.Series, exchanges: dict[str, str]) -> pd.Series:
+    """Add the return of the days without any open exchange to the next session."""
+    first, last = returns.index[[0, -1]]
+    sessions = [TradingCalendar(code).sessions(first, last) for code in exchanges]
+    is_open = np.any([returns.index.isin(dates) for dates in sessions], axis=0)
+    return returns.groupby(returns.index.to_series().where(is_open).bfill()).sum()
+
+
 @dataclass(frozen=True)
 class Source:
-    """File whose terms allow anyone to publish statistics about it."""
+    """File whose terms allow anyone to publish statistics about it.
+
+    ``exchanges`` gives the codes and the cities of the main exchanges, when the file also has a
+    return for the days when they are closed.
+    """
 
     title: str
     url: str
     read: Callable[[bytes], pd.Series]
     note: str
+    exchanges: dict[str, str] = field(default_factory=dict)
+    start: str = START
 
 
-def french(title: str, name: str) -> Source:
+def french(title: str, name: str, exchanges: dict[str, str], start: str = START) -> Source:
     """Stock market of the library of Kenneth French."""
     return Source(
         title,
@@ -142,6 +164,8 @@ def french(title: str, name: str) -> Source:
         "Source: data library of Kenneth R. French. Return of the stocks that it covers, weighted "
         "by value, in US dollars and rounded to 0.01%. The library allows statistics, but no copy "
         "of its data",
+        exchanges,
+        start,
     )
 
 
@@ -156,10 +180,19 @@ def ecb(title: str, currency: str) -> Source:
 
 
 OPEN = {
-    "US": french("US stocks", "F-F_Research_Data_Factors_daily"),
-    "Europe": french("European stocks", "Europe_3_Factors_Daily"),
-    "Japan": french("Japanese stocks", "Japan_3_Factors_Daily"),
-    "Pacific": french("Asia-Pacific stocks without Japan", "Asia_Pacific_ex_Japan_3_Factors_Daily"),
+    "US": french("US stocks", "F-F_Research_Data_Factors_daily", {}),
+    "Europe": french(
+        "European stocks",
+        "Europe_3_Factors_Daily",
+        {"XLON": "London", "XFRA": "Frankfurt", "XPAR": "Paris", "XSWX": "Zurich"},
+    ),
+    # The calendar of Tokyo starts in 1997.
+    "Japan": french("Japanese stocks", "Japan_3_Factors_Daily", {"XTKS": "Tokyo"}, "1997-01-01"),
+    "Pacific": french(
+        "Asia-Pacific stocks without Japan",
+        "Asia_Pacific_ex_Japan_3_Factors_Daily",
+        {"XASX": "Sydney", "XHKG": "Hong Kong", "XSES": "Singapore"},
+    ),
     "Euro": ecb("Euro in US dollars", "EUR"),
     "Yen": ecb("Yen in US dollars", "JPY"),
     "Bitcoin": Source(
@@ -243,12 +276,25 @@ def published(name: str, folder: Path) -> Asset:
     source = OPEN[name]
     path = folder / source.url.rpartition("/")[2]
     if not path.exists():
-        content = download(source.url)
-        source.read(content)  # an error page must not be kept
         folder.mkdir(parents=True, exist_ok=True)
+        try:
+            content = download(source.url)
+        except OSError as error:
+            raise DataError(f"{error}. You can also save {source.url} in {folder}") from error
+        source.read(content)  # an error page must not be kept
         path.write_bytes(content)
     content = path.read_bytes()
-    returns = source.read(content).loc[START:END]
+    returns = source.read(content).loc[source.start : END]
+    notes = [source.note, f"File {source.url}, SHA-256 `{hashlib.sha256(content).hexdigest()}`"]
+    if source.exchanges:
+        weekdays = len(returns)
+        returns = between_sessions(returns, source.exchanges)
+        notes.append(
+            f"The file also has {weekdays - len(returns)} weekdays without an open exchange "
+            f"({', '.join(source.exchanges.values())}). Their return is added to the next session"
+        )
+        if len(source.exchanges) > 1:
+            notes.append("When only some exchanges are open, the return mixes new and old prices")
     first, last = (returns.index[place].date() for place in (0, -1))
     return Asset(
         name,
@@ -257,8 +303,7 @@ def published(name: str, folder: Path) -> Asset:
         [
             f"{len(returns)} returns from {first} to {last}",
             f"Quality: {quality(returns)}",
-            source.note,
-            f"File {source.url}, SHA-256 `{hashlib.sha256(content).hexdigest()}`",
+            *notes,
         ],
     )
 
@@ -272,8 +317,12 @@ def quality(returns: pd.Series) -> str:
 
 
 def download(url: str) -> bytes:
-    """Download a file."""
-    with urllib.request.urlopen(url, timeout=60) as response:
+    """Download a file, and trust the same certificates as the computer.
+
+    On macOS, the Python that uv installs has a shorter list, where the ECB is missing.
+    """
+    context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    with urllib.request.urlopen(url, timeout=60, context=context) as response:
         content: bytes = response.read()
     return content
 

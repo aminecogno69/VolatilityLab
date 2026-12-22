@@ -50,6 +50,7 @@ dev = [
     "pytest>=9",
     "pytest-xdist>=3.8",
     "ruff>=0.17,<0.18",
+    "truststore>=0.10",
 ]
 docs = ["mkdocstrings-python>=2", "zensical==0.1.7"]
 
