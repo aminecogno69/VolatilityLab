@@ -1,0 +1,18 @@
+[project]
+site_name = "VolatilityLab"
+site_description = "Reproducible volatility research in Python"
+repo_url = "https://github.com/aminecogno69/VolatilityLab"
+nav = [
+    { "Home" = "index.md" },
+    { "Data and time" = "data.md" },
+    { "Volatility models" = "models.md" },
+    { "Architecture" = "architecture.md" },
+    { "API" = "api.md" },
+]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+show_source = false
+docstring_style = "google"

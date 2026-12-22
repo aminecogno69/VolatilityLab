@@ -1,0 +1,236 @@
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from tests.helpers import bars, utc
+
+from volatilitylab import MarketData
+from volatilitylab.core import (
+    AssumptionWarning,
+    DataError,
+    DataQualityWarning,
+    SnapshotError,
+    TimestampError,
+)
+from volatilitylab.market_data import SnapshotStore
+
+WEEK = {"2024-01-02": 100.0, "2024-01-03": 101.0, "2024-01-04": 99.0, "2024-01-05": 102.0}
+
+
+def load(frame: pd.DataFrame, **options: object) -> MarketData:
+    return MarketData.from_frame(frame, **{"symbol": "X", "calendar": "XNYS", **options})
+
+
+def test_returns_are_log_returns_with_their_annualisation() -> None:
+    returns = load(bars(WEEK)).returns
+    np.testing.assert_allclose(returns, np.diff(np.log(list(WEEK.values()))), rtol=1e-12)
+    assert returns.attrs["periods_per_year"] == 252
+
+
+def test_every_bar_has_its_times() -> None:
+    bar = load(bars(WEEK)).bars.loc["2024-01-02"]
+    assert bar["event_time"] == utc("2024-01-02 21:00")
+    assert bar["available_at"] == utc("2024-01-02 22:00")
+    assert bar["availability"] == "assumed"
+    assert pd.isna(bar["published_at"])
+
+
+def test_missing_calendar_is_assumed_with_a_warning() -> None:
+    with pytest.warns(AssumptionWarning, match="XNYS") as caught:
+        data = MarketData.from_frame(bars(WEEK), symbol="X")
+    assert caught[0].filename == __file__
+    assert "calendar assumed to be XNYS" in data.provenance.assumptions
+
+
+def test_as_of_hides_what_was_not_available() -> None:
+    data = load(bars(WEEK))
+    assert len(data.as_of(utc("2024-01-03 21:59")).bars) == 1
+    assert len(data.as_of(utc("2024-01-03 22:00")).bars) == 2
+    with pytest.raises(DataError, match="nothing was available"):
+        data.as_of(utc("2023-01-01"))
+    with pytest.raises(TimestampError):
+        data.as_of("2024-01-03")
+
+
+def test_revision_is_visible_only_after_its_import() -> None:
+    first = load(bars(WEEK), ingested_at=utc("2024-01-06"))
+    corrected = {**WEEK, "2024-01-03": 100.5, "2024-01-08": 103.0}
+    second = load(bars(corrected), ingested_at=utc("2024-01-10"))
+    data = first.revise(second)
+    assert data.as_of(utc("2024-01-09")).bars.loc["2024-01-03", "close"] == 101.0
+    assert data.as_of(utc("2024-01-10")).bars.loc["2024-01-03", "close"] == 100.5
+    assert data.bars.loc["2024-01-08", "availability"] == "assumed"
+    assert len(data.bars) == 5
+    with pytest.raises(DataError, match="after the current"):
+        second.revise(first)
+
+
+def test_split_and_dividend_give_total_returns() -> None:
+    closes = {"2024-01-02": 100.0, "2024-01-03": 51.0, "2024-01-04": 50.0}
+    data = load(bars(closes, Dividends=[0, 0, 1.0], **{"Stock Splits": [0, 2.0, 0]}))
+    np.testing.assert_allclose(data.returns, np.log([102 / 100, 51 / 51]), atol=1e-12)
+    assert data.quality.ok
+    assert data.adjusted_close.iloc[-1] == 50.0
+    np.testing.assert_allclose(np.diff(np.log(data.adjusted_close)), data.returns, atol=1e-12)
+
+
+def test_split_is_unknown_before_its_ex_date() -> None:
+    closes = {"2024-01-02": 100.0, "2024-01-03": 51.0}
+    data = load(bars(closes, **{"Stock Splits": [0, 2.0]}))
+    before = data.as_of(utc("2024-01-03 14:00"))
+    assert before.actions.empty
+    assert before.adjusted_close.iloc[-1] == 100.0
+
+
+def test_revision_with_different_splits_is_refused() -> None:
+    first = load(bars(WEEK), ingested_at=utc("2024-01-06"))
+    second = load(bars(WEEK, split=[0, 2.0, 0, 0]), ingested_at=utc("2024-01-10"))
+    with pytest.raises(DataError, match="splits or dividends changed"):
+        first.revise(second)
+
+
+def test_unfinished_session_is_left_out_and_reported() -> None:
+    with pytest.warns(DataQualityWarning, match="incomplete_bar"):
+        data = load(bars(WEEK), ingested_at=utc("2024-01-05 18:00"))
+    assert data.bars.index.max() == pd.Timestamp("2024-01-04")
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda f: f.drop(index=1), "missing_session"),
+        (
+            lambda f: f.assign(date=["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-06"]),
+            "unexpected_session",
+        ),
+        (lambda f: f.assign(open=[1.0, np.nan, 1.0, 1.0], low=1.0), "missing_value"),
+        (lambda f: f.assign(low=[-1.0, 1.0, 1.0, 1.0]), "nonpositive_price"),
+        (lambda f: f.assign(high=1.0), "inconsistent_bar"),
+        (lambda f: f.assign(volume=-1), "negative_volume"),
+    ],
+)
+def test_anomalies_are_reported_not_fixed(change, code: str) -> None:
+    frame = change(bars(WEEK))
+    with pytest.warns(DataQualityWarning, match=code):
+        data = load(frame)
+    assert any(found.startswith(code) for found in data.quality.codes)
+    np.testing.assert_array_equal(data.bars["low"], frame["low"])
+
+
+def test_unrecorded_split_is_flagged(sample_path: Path) -> None:
+    frame = pd.read_csv(sample_path)
+    frame.loc[1000:, ["open", "high", "low", "close"]] /= 4
+    with pytest.warns(DataQualityWarning, match="extreme_return"):
+        data = load(frame)
+    assert data.quality.issues[-1].sessions == (frame.loc[1000, "date"],)
+
+
+def test_missing_close_stays_missing_in_returns() -> None:
+    with pytest.warns(DataQualityWarning):
+        data = load(bars({**WEEK, "2024-01-03": np.nan}))
+    assert data.returns.isna().sum() == 2
+
+
+@pytest.mark.parametrize(
+    ("change", "options", "message"),
+    [
+        (lambda f: f.iloc[:0], {}, "empty"),
+        (lambda f: f.drop(columns="close"), {}, "missing columns"),
+        (lambda f: f.drop(columns="date"), {}, "date column"),
+        (lambda f: pd.concat([f, f]), {}, "several rows"),
+        (lambda f: f.assign(close="n/a"), {}, "not a number"),
+        (lambda f: f.assign(close=np.inf), {}, "infinite"),
+        (lambda f: f.assign(date="02/01/2024"), {}, "ISO 8601"),
+        (lambda f: f.assign(date=20240102), {}, "timestamp_unit"),
+        (lambda f: f, {"timestamp_unit": "ms"}, "numeric dates"),
+        (lambda f: f, {"columns": {"nope": "close"}}, "columns not found"),
+        (lambda f: f.assign(date=f["date"] + " 16:00"), {}, "no timezone"),
+        (lambda f: f.assign(Close=1.0), {}, "same name"),
+        (lambda f: f.assign(split=-1.0), {}, "negative"),
+        (lambda f: f, {"availability_delay": pd.Timedelta(-1)}, "negative"),
+        (lambda f: f, {"ingested_at": utc("2024-01-02 03:00")}, "outside"),
+    ],
+)
+def test_bad_input_is_refused(change, options: dict, message: str) -> None:
+    with pytest.raises(DataError, match=message):
+        load(change(bars(WEEK)), **options)
+
+
+def test_sessions_follow_the_exchange_timezone() -> None:
+    frame = bars(WEEK)
+    local = frame.assign(date=frame["date"] + " 23:30")
+    assert load(local, timezone="America/New_York").bars.index[0] == pd.Timestamp("2024-01-02")
+    offset = frame.assign(date=frame["date"] + "T00:00:00-05:00")
+    assert load(offset).bars.index[0] == pd.Timestamp("2024-01-02")
+
+
+def test_epoch_file_in_the_wrong_unit_is_refused(tmp_path: Path) -> None:
+    frame = bars(WEEK)
+    micro = pd.to_datetime(frame["date"], utc=True).map(lambda day: int(day.timestamp()) * 10**6)
+    path = tmp_path / "btc.csv"
+    frame.assign(date=micro).rename(columns={"date": "open_time"}).to_csv(path, index=False)
+    with pytest.raises(TimestampError, match="look like 'us'"):
+        MarketData.from_csv(path, calendar="24/7", timestamp_unit="ms")
+    data = MarketData.from_csv(path, calendar="24/7", timestamp_unit="us")
+    assert list(data.bars.index.strftime("%Y-%m-%d")) == list(WEEK)
+    assert data.symbol == "BTC"
+
+
+def test_csv_and_parquet_give_the_same_data(tmp_path: Path) -> None:
+    frame = bars(WEEK)
+    frame.to_csv(tmp_path / "x.csv", index=False)
+    frame.assign(date=pd.to_datetime(frame["date"])).set_index("date").to_parquet(
+        tmp_path / "x.parquet"
+    )
+    moment = utc("2024-02-01")
+    csv = MarketData.from_csv(tmp_path / "x.csv", calendar="XNYS", ingested_at=moment)
+    parquet = MarketData.from_parquet(tmp_path / "x.parquet", calendar="XNYS", ingested_at=moment)
+    pd.testing.assert_frame_equal(csv.bars, parquet.bars)
+    assert csv.provenance.source_sha256 is not None
+
+
+def test_views_do_not_expose_internal_state() -> None:
+    data = load(bars(WEEK))
+    view = data.bars
+    view["close"] = 0.0
+    assert data.bars["close"].iloc[0] == 100.0
+
+
+def test_snapshot_round_trip(tmp_path: Path) -> None:
+    store = SnapshotStore(tmp_path)
+    data = load(bars(WEEK, split=[0, 1.0, 0, 0], dividends=[0, 0, 0.5, 0]))
+    identifier = store.save(data)
+    assert store.save(data) == identifier
+    loaded = store.load(identifier)
+    pd.testing.assert_frame_equal(loaded.bars, data.bars)
+    pd.testing.assert_frame_equal(loaded.actions, data.actions)
+    pd.testing.assert_series_equal(loaded.returns, data.returns)
+    assert loaded.provenance == data.provenance
+    assert loaded.quality == data.quality
+    assert [path.name for path in tmp_path.iterdir()] == [identifier]
+
+
+@pytest.mark.parametrize("name", ["bars.parquet", "actions.parquet", "manifest.json"])
+def test_modified_snapshot_is_refused(tmp_path: Path, name: str) -> None:
+    store = SnapshotStore(tmp_path)
+    identifier = store.save(load(bars(WEEK)))
+    file = tmp_path / identifier / name
+    file.write_bytes(file.read_bytes() + b" ")
+    with pytest.raises(SnapshotError, match="modified"):
+        store.load(identifier)
+
+
+def test_unknown_snapshots_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(SnapshotError, match="invalid"):
+        SnapshotStore(tmp_path).load("../secret")
+    with pytest.raises(SnapshotError, match="not found"):
+        SnapshotStore(tmp_path).load("0" * 64)
+
+
+def test_manifest_records_provenance(tmp_path: Path) -> None:
+    identifier = SnapshotStore(tmp_path).save(load(bars(WEEK), license_note="test data"))
+    manifest = json.loads((tmp_path / identifier / "manifest.json").read_text())
+    assert manifest["provenance"]["license_note"] == "test data"
+    assert manifest["quality"]["rows"] == 4
