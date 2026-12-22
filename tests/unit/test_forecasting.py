@@ -1,4 +1,5 @@
 import math
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -8,7 +9,7 @@ from scipy import stats
 from tests.helpers import utc
 
 from volatilitylab import MarketData
-from volatilitylab.core import ModelError, VarianceForecast
+from volatilitylab.core import ModelError, ModelWarning, VarianceForecast
 from volatilitylab.forecasting import (
     diebold_mariano,
     range_variance,
@@ -311,6 +312,26 @@ def test_a_failed_estimation_says_when() -> None:
     with pytest.raises(ModelError, match="no solution") as error:
         walk_forward([Failing()], series(), train_size=30, refit_every=11)
     assert "2024-02-10" in error.value.__notes__[0]
+
+
+def test_repeated_warnings_become_one() -> None:
+    class Worried(Stub):
+        def fit(self, returns: pd.Series) -> Fitted:
+            warnings.warn("old function", FutureWarning, stacklevel=2)
+            if len(returns) > 30:
+                warnings.warn(f"doubt after {len(returns)} returns", ModelWarning, stacklevel=2)
+                warnings.warn("another doubt", ModelWarning, stacklevel=2)
+            return super().fit(returns)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        walk_forward([Worried()], series(), train_size=30, refit_every=10)
+    doubts = [item for item in caught if item.category is ModelWarning]
+    assert len(doubts) == 1
+    assert "2 of 3" in str(doubts[0].message)
+    assert "doubt after 40 returns" in str(doubts[0].message)
+    assert doubts[0].filename == __file__
+    assert sum(item.category is FutureWarning for item in caught) == 3
 
 
 def test_range_variance_matches_the_formula() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from math import isclose
@@ -9,8 +10,8 @@ from math import isclose
 import numpy as np
 import pandas as pd
 
-from volatilitylab.core.errors import ModelError
-from volatilitylab.core.forecasts import VolatilityModel
+from volatilitylab.core.errors import ModelError, ModelWarning
+from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
 from volatilitylab.core.returns import annualisation, checked, positive_integer
 from volatilitylab.forecasting.accuracy import LOSSES, DieboldMariano, Loss, diebold_mariano
 from volatilitylab.forecasting.proxies import squared_returns
@@ -176,11 +177,14 @@ def _forecasts(
 ) -> list[float]:
     """Mean variance forecast at each date. ``ends`` counts the returns known at each one."""
     means: list[float] = []
-    for first in ends[::refit_every]:
+    warned: list[str] = []
+    starts = ends[::refit_every]
+    for first in starts:
         begin = 0 if expanding else first - ends.start
         dates = min(refit_every, ends.stop - first)
         try:
-            fitted = model.fit(returns.iloc[begin:first])
+            fitted, messages = _estimated(model, returns.iloc[begin:first])
+            warned += messages[:1]
             latest = fitted.apply(returns.iloc[begin : first + dates - 1])
             table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
             if not (np.isfinite(table) & (table > 0)).all():
@@ -194,7 +198,30 @@ def _forecasts(
             error.add_note(f"{model.name}, estimated on returns up to {returns.index[first - 1]}")
             raise
         means += table.mean(axis=1).tolist()
+    if warned:
+        warnings.warn(
+            f"{model.name}: {len(warned)} of {len(starts)} estimations gave a warning, "
+            f"the first one is '{warned[0]}'",
+            ModelWarning,
+            stacklevel=3,
+        )
     return means
+
+
+def _estimated(
+    model: VolatilityModel, returns: pd.Series
+) -> tuple[FittedVolatilityModel, list[str]]:
+    """Fit a model, and return its warnings instead of showing one per estimation."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ModelWarning)
+        fitted = model.fit(returns)
+    messages = []
+    for item in caught:
+        if issubclass(item.category, ModelWarning):
+            messages.append(str(item.message))
+        else:
+            warnings.warn_explicit(item.message, item.category, item.filename, item.lineno)
+    return fitted, messages
 
 
 def _measured(proxy: pd.Series, index: pd.Index) -> pd.Series:

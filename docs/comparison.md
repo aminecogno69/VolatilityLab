@@ -26,7 +26,8 @@ them with any number you publish.
    it could use.
 
 At each estimation, the first forecast is made with and without the later returns. A model that gives
-two different answers is refused, and so is a model that gives a negative or missing variance.
+two different answers is refused, and so is a model that gives a negative or missing variance. A
+warning that comes back at many estimations is shown once per model, with a count.
 
 `result.forecasts` and `result.realized` hold every value behind the scores.
 
