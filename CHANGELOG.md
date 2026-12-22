@@ -7,7 +7,8 @@ The API can change between minor versions until 1.0.
 - GJR-GARCH and APARCH models.
 - `walk_forward` makes the forecasts of several models out of sample. `evaluate` compares them with a
   named proxy, with QLIKE and MSE scores, a Diebold-Mariano test and a model confidence set.
-- A GARCH benchmark on seven assets from open sources, in `experiments/volatility_forecasting`.
+- A GARCH benchmark on seven assets from open sources. The script and the results are in
+  `experiments/volatility_forecasting`, and the documentation explains them.
 - EGARCH forecasts beyond one step use other random draws. With the same seed, they differ slightly
   from version 0.1.0.
 - `EGARCHModel.fit` leaves out parameters whose variance would collapse or explode on later returns.

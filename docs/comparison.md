@@ -108,9 +108,10 @@ is 10%.
 
 ## The GARCH benchmark
 
-[garch_benchmark.py](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/garch_benchmark.py)
-follows this protocol with six models, on the stocks of four regions, the euro, the yen and bitcoin.
-From a clone of the repository:
+The [GARCH benchmark](garch-benchmark.md) follows this protocol with six models, on the stocks of four
+regions, the euro, the yen and bitcoin. To run
+[its script](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/garch_benchmark.py)
+from a clone of the repository:
 
 ```bash
 uv run experiments/volatility_forecasting/garch_benchmark.py
