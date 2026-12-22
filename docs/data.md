@@ -36,9 +36,13 @@ A table that contains already adjusted prices gives wrong results if it also lis
 
 ## Yahoo Finance
 
-`MarketData.from_yahoo` asks for unadjusted prices, then rebuilds traded prices from the splits,
-because Yahoo appears to return prices already adjusted for them. This assumption is recorded in the
-provenance. If it were wrong for an asset, the `extreme_return` check would flag its split dates.
+`MarketData.from_yahoo` asks for unadjusted prices, but Yahoo still adjusts them for later splits.
+Traded prices, dividends and volumes are therefore rebuilt from the splits, and the provenance records
+this assumption.
+
+A download of December 2026 confirmed it for the prices of Apple around the split of 31 August 2020.
+Dividends have not been checked this way yet. If the assumption were wrong for the prices of an asset,
+the `extreme_return` check would flag its split dates.
 
 ## Quality
 

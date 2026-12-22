@@ -1,5 +1,8 @@
 # VolatilityLab
 
+[![CI](https://github.com/aminecogno69/VolatilityLab/actions/workflows/ci.yml/badge.svg)](https://github.com/aminecogno69/VolatilityLab/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/volatilitylab)](https://pypi.org/project/volatilitylab/)
+
 Open-source Python framework for reproducible volatility research.
 
 Version 0.1 imports daily market data, tracks when each value became available, and forecasts
@@ -8,35 +11,38 @@ change, and the results have not been independently validated.
 
 ## Install
 
-VolatilityLab needs Python 3.12 or later. It is not on PyPI yet, so install it from GitHub:
+VolatilityLab needs Python 3.12 or later.
 
 ```bash
-git clone https://github.com/aminecogno69/VolatilityLab.git
-cd VolatilityLab
-pip install .
+pip install volatilitylab
 ```
 
-Add `".[yahoo]"` instead of `.` to download data from Yahoo Finance.
+Install `"volatilitylab[yahoo]"` instead to download data from Yahoo Finance.
 
 ## Quick start
 
-Run this from the repository folder. The sample file is synthetic: it is a simulated GARCH process,
-not a real asset.
+The package includes a synthetic sample. It is a simulated GARCH process, not a real asset.
 
 ```python
-from volatilitylab import MarketData
+from volatilitylab.market_data import load_sample
 from volatilitylab.volatility import EWMA, EGARCHModel, GARCHModel, HistoricalVolatility
 
-data = MarketData.from_csv("datasets/sample/synthetic_daily.csv", calendar="XNYS")
+data = load_sample()
 print(data.quality)
-
-fitted = GARCHModel(p=1, q=1).fit(data.returns)
-print(fitted.parameters)
-print(fitted.forecast(horizon=5))
 
 for model in (HistoricalVolatility(window=21), EWMA(decay=0.94), GARCHModel(), EGARCHModel()):
     forecast = model.fit(data.returns).forecast(horizon=5)
     print(f"{forecast.model:26} {forecast.annualized_vol():.1%}")
+```
+
+This prints the annualised volatility each model expects over the next five sessions:
+
+```text
+2516 rows, no issue found
+HistoricalVolatility(21)   23.6%
+EWMA(0.94)                 21.6%
+GARCH(1,1)                 20.4%
+EGARCH(1,1,1)              19.3%
 ```
 
 Ask what was known at a past date, then pin the exact data an experiment used:
@@ -56,6 +62,12 @@ with tempfile.TemporaryDirectory() as folder:
     snapshot_id = store.save(data)
     same_data = store.load(snapshot_id)
 ```
+
+To use real prices, import `MarketData` from `volatilitylab`:
+
+- `MarketData.from_csv("prices.csv", calendar="XNYS")` needs the columns `date`, `open`, `high`, `low`
+  and `close`, with prices as traded.
+- `MarketData.from_yahoo("SPY", start="2015-01-01", calendar="XNYS")` needs the Yahoo extra.
 
 ## What it guards against
 
@@ -78,5 +90,6 @@ with tempfile.TemporaryDirectory() as folder:
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and the checks to run. The code is under the
-[Apache License 2.0](LICENSE).
+See [CONTRIBUTING.md](https://github.com/aminecogno69/VolatilityLab/blob/main/CONTRIBUTING.md) for the
+setup and the checks to run. The code is under the
+[Apache License 2.0](https://github.com/aminecogno69/VolatilityLab/blob/main/LICENSE).

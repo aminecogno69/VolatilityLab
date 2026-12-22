@@ -10,7 +10,10 @@ import pandas as pd
 from volatilitylab.core.errors import DataError
 
 LICENSE_NOTE = "Yahoo Finance terms: personal use only, no redistribution"
-SPLIT_ASSUMPTION = "Yahoo prices assumed split-adjusted, traded prices rebuilt from the splits"
+SPLIT_ASSUMPTION = (
+    "Yahoo prices, dividends and volumes assumed split-adjusted, "
+    "traded values rebuilt from the splits"
+)
 
 Fetch = Callable[[str, str], pd.DataFrame]
 

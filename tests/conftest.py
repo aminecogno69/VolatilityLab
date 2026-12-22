@@ -1,22 +1,14 @@
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 import pytest
 
 from volatilitylab import MarketData
-
-ROOT = Path(__file__).parents[1]
-
-
-@pytest.fixture(scope="session")
-def sample_path() -> Path:
-    return ROOT / "datasets" / "sample" / "synthetic_daily.csv"
+from volatilitylab.market_data import load_sample
 
 
 @pytest.fixture(scope="session")
-def sample(sample_path: Path) -> MarketData:
-    return MarketData.from_csv(sample_path, calendar="XNYS")
+def sample() -> MarketData:
+    return load_sample()
 
 
 @pytest.fixture(scope="session")
