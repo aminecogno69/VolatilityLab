@@ -35,6 +35,12 @@ def test_closed_day_gets_the_end_of_the_local_day() -> None:
     assert close("XNYS", "2024-07-04") == utc("2024-07-05 04:00")
 
 
+def test_the_lunch_break_has_a_length() -> None:
+    day = pd.DatetimeIndex(["2024-01-02"])
+    lengths = {name: TradingCalendar(name).breaks(day).iloc[0] for name in ("XSHG", "XNYS")}
+    assert lengths == {"XSHG": pd.Timedelta("90min"), "XNYS": pd.Timedelta(0)}
+
+
 def test_old_sessions_are_known() -> None:
     days = TradingCalendar("XNYS").sessions(pd.Timestamp("1987-10-16"), pd.Timestamp("1987-10-20"))
     assert len(days) == 3

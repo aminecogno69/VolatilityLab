@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import numpy as np
 import pandas as pd
 
+from volatilitylab.core.timestamps import duration_text, ensure_duration
 from volatilitylab.market_data.data import MarketData
+from volatilitylab.market_data.intraday import IntradayData
 
 
 def squared_returns(returns: pd.Series) -> pd.Series:
@@ -26,6 +30,20 @@ def range_variance(data: MarketData) -> pd.Series:
     session = np.log(bars["high"] / bars["low"]) ** 2 / (4 * np.log(2))
     variance: pd.Series = overnight**2 + session
     return variance.rename("squared overnight return plus Parkinson range")
+
+
+def realized_variance(
+    data: IntradayData, step: str | timedelta | pd.Timedelta = "5min"
+) -> pd.Series:
+    """Sum of the squared returns over each ``step`` of a session.
+
+    It is far less noisy than a squared daily return, and unbiased for the session when the
+    price moves continuously. A short step also adds the noise of each trade, which makes it too
+    high when trades are rare. The night is left out.
+    """
+    squares = data.returns(step) ** 2
+    variance: pd.Series = squares.groupby(level="session").sum(skipna=False)
+    return variance.rename(f"realized variance ({duration_text(ensure_duration(step))})")
 
 
 def rescaled(proxy: pd.Series, returns: pd.Series) -> pd.Series:

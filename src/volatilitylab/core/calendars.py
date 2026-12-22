@@ -69,6 +69,16 @@ class TradingCalendar:
         """
         return self._times(sessions, "closes", fallback_days=1)
 
+    def breaks(self, sessions: pd.DatetimeIndex) -> pd.Series:
+        """Length of the lunch break of each session, zero when there is none."""
+        index = pd.DatetimeIndex(sessions)
+        if index.empty:
+            return pd.Series([], index=index, dtype="timedelta64[ns]")
+        calendar = _load(self.name, index.min().year)
+        lengths = (calendar.break_ends - calendar.break_starts).reindex(index)
+        filled: pd.Series = lengths.fillna(pd.Timedelta(0)).astype("timedelta64[ns]")
+        return filled
+
     def _times(self, sessions: pd.DatetimeIndex, column: str, fallback_days: int) -> pd.Series:
         index = pd.DatetimeIndex(sessions)
         if index.empty:

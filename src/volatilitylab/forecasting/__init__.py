@@ -9,7 +9,12 @@ from volatilitylab.forecasting.accuracy import (
     squared_error,
 )
 from volatilitylab.forecasting.evaluation import Evaluation, RollingForecasts, walk_forward
-from volatilitylab.forecasting.proxies import range_variance, rescaled, squared_returns
+from volatilitylab.forecasting.proxies import (
+    range_variance,
+    realized_variance,
+    rescaled,
+    squared_returns,
+)
 
 __all__ = [
     "DieboldMariano",
@@ -20,6 +25,7 @@ __all__ = [
     "model_confidence_set",
     "qlike",
     "range_variance",
+    "realized_variance",
     "rescaled",
     "squared_error",
     "squared_returns",

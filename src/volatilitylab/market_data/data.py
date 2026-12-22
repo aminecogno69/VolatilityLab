@@ -23,8 +23,14 @@ from volatilitylab.core.timestamps import (
 )
 from volatilitylab.market_data.provenance import Provenance
 from volatilitylab.market_data.quality import QualityIssue, QualityReport, check_bars, issue
+from volatilitylab.market_data.tables import (
+    VALUES,
+    caller_level,
+    numbers,
+    parsed_dates,
+    renamed,
+)
 
-VALUES = ["open", "high", "low", "close", "volume"]
 BAR_COLUMNS = [
     "session",
     "event_time",
@@ -35,9 +41,6 @@ BAR_COLUMNS = [
     *VALUES,
 ]
 ACTION_COLUMNS = ["session", "kind", "value", "available_at"]
-DATE_NAMES = ("date", "datetime", "timestamp", "time", "open_time", "session")
-ACTION_NAMES = {"dividends": "dividend", "dividend": "dividend", "stock splits": "split"}
-ACTION_NAMES |= {"stock_splits": "split", "split": "split", "splits": "split"}
 DEFAULT_DELAY = pd.Timedelta(hours=1)
 
 
@@ -201,21 +204,21 @@ class MarketData:
             warnings.warn(
                 "no calendar given, assuming XNYS (use calendar='24/7' for crypto)",
                 AssumptionWarning,
-                stacklevel=_caller_level(),
+                stacklevel=caller_level(),
             )
         market = TradingCalendar(calendar)
 
-        table = _rename(frame, columns)
+        table = renamed(frame, columns)
         sessions = _sessions(table["date"], market, timestamp_unit, timezone, now, assumed)
         if sessions.duplicated().any():
             day = sessions[sessions.duplicated()].iloc[0]
             raise DataError(
-                f"several rows for {day.date()}: only daily bars are supported in this version"
+                f"several rows for {day.date()}, use IntradayData for bars shorter than a day"
             )
         if "adj close" in table or "adj_close" in table:
             assumed.append("adjusted close ignored, returns are rebuilt from raw prices")
 
-        bars = _numbers(table)
+        bars = numbers(table)
         bars.index = pd.DatetimeIndex(sessions, name="session")
         bars = bars.sort_index()
         closes = market.closes(pd.DatetimeIndex(bars.index))
@@ -265,7 +268,7 @@ class MarketData:
         data = data._checked(tuple(issues))
         if not data.quality.ok:
             warnings.warn(
-                f"{symbol}: {data.quality}", DataQualityWarning, stacklevel=_caller_level()
+                f"{symbol}: {data.quality}", DataQualityWarning, stacklevel=caller_level()
             )
         return data
 
@@ -377,39 +380,6 @@ class MarketData:
             raise DataError("splits or dividends changed for past sessions, import them again")
 
 
-def _caller_level() -> int:
-    """Stack level of the first frame outside this package, for readable warnings."""
-    import sys
-
-    level, frame = 1, sys._getframe(1)
-    while frame.f_back is not None and frame.f_globals.get("__name__", "").startswith(
-        "volatilitylab."
-    ):
-        level, frame = level + 1, frame.f_back
-    return level
-
-
-def _rename(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> pd.DataFrame:
-    if frame.empty:
-        raise DataError("the table is empty")
-    unknown = set(columns or {}) - set(frame.columns)
-    if unknown:
-        raise DataError(f"columns not found: {sorted(unknown)}")
-    table = frame.rename(columns=dict(columns or {}))
-    table.columns = pd.Index([str(name).strip().lower() for name in table.columns])
-    if table.columns.duplicated().any():
-        raise DataError("two columns have the same name once case is ignored")
-    if "date" not in table:
-        dates = [name for name in DATE_NAMES if name in table]
-        if len(dates) != 1:
-            raise DataError(f"expected one date column among {DATE_NAMES}, found {dates}")
-        table = table.rename(columns={dates[0]: "date"})
-    missing = [name for name in ("open", "high", "low", "close") if name not in table]
-    if missing:
-        raise DataError(f"missing columns: {missing}")
-    return table
-
-
 def _sessions(
     dates: pd.Series,
     calendar: TradingCalendar,
@@ -427,7 +397,7 @@ def _sessions(
     elif unit is not None:
         raise DataError("timestamp_unit only applies to numeric dates")
     else:
-        stamps = _parse_dates(dates)
+        stamps = parsed_dates(dates)
 
     if stamps.dt.tz is None:
         midnight = (stamps == stamps.dt.normalize()) | stamps.isna()
@@ -447,39 +417,6 @@ def _sessions(
         local = stamps.dt.tz_convert(calendar.timezone)
     days: pd.Series = local.dt.normalize().dt.tz_localize(None).astype("datetime64[ns]")
     return days
-
-
-def _parse_dates(dates: pd.Series) -> pd.Series:
-    if pd.api.types.is_datetime64_any_dtype(dates.dtype):
-        return dates
-    text = dates.astype("string").str.strip()
-    offset = text.str.contains(r"(?:Z|[+-]\d{2}:?\d{2})$", regex=True, na=False) & (
-        text.str.len() > 10
-    )
-    if offset.any() and not offset.all():
-        raise DataError("some dates have a timezone offset and others do not")
-    try:
-        return pd.to_datetime(text, format="ISO8601", utc=bool(offset.any()))
-    except (ValueError, OverflowError) as error:
-        raise DataError(f"dates must follow ISO 8601, such as 2024-01-31: {error}") from error
-
-
-def _numbers(table: pd.DataFrame) -> pd.DataFrame:
-    names = {name: name for name in VALUES if name in table}
-    names |= {old: new for old, new in ACTION_NAMES.items() if old in table}
-    if len(set(names.values())) != len(names):
-        raise DataError("dividends or splits appear in two columns")
-    try:
-        numbers = table[list(names)].rename(columns=names).apply(pd.to_numeric)
-    except (ValueError, TypeError) as error:
-        raise DataError(f"a price, volume or action is not a number: {error}") from error
-    numbers = numbers.astype(float)
-    if np.isinf(numbers.to_numpy()).any():
-        raise DataError("a price, volume or action is infinite")
-    if "volume" not in numbers:
-        numbers["volume"] = np.nan
-    result: pd.DataFrame = numbers
-    return result
 
 
 def _actions(bars: pd.DataFrame, calendar: TradingCalendar) -> pd.DataFrame:
