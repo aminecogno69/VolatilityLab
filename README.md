@@ -83,13 +83,6 @@ To use real prices, import `MarketData` from `volatilitylab`:
 
 ## Compare models
 
-This part, GJR-GARCH and APARCH are new in version 0.2, which is not on PyPI yet. Until then, install
-the development version:
-
-```bash
-pip install git+https://github.com/aminecogno69/VolatilityLab
-```
-
 `walk_forward` asks every model for forecasts at the same dates, with only the returns known at each
 date, and `evaluate` compares them with what happened:
 
@@ -141,7 +134,7 @@ the protocol, the scores and the tests, and how to run the GARCH benchmark on op
 
 ## Limits
 
-- Daily bars only. Realized volatility and HAR models need intraday data, planned for version 0.2.
+- Daily bars only. Realized volatility and HAR models need intraday data, planned for version 0.3.
 - A better forecast is not a profit. There is no backtest yet, so no result here includes costs.
 - Free sources rarely include delisted assets, so a study on a basket of stocks has survivorship
   bias.

@@ -21,8 +21,9 @@ The engines do not import each other. They exchange pandas objects and the contr
 ## Plan
 
 1. **0.1:** data, historical volatility, EWMA, GARCH, EGARCH.
-2. **0.2:** HAR, more GARCH models, one machine learning model, regimes, out-of-sample comparison, a
-   vectorized backtester and a small dashboard.
-3. **0.3:** experiment manager and research assistant.
-4. **0.4:** options and risk.
-5. **1.0:** event-driven backtester, portfolio and paper trading.
+2. **0.2:** GJR-GARCH, APARCH, out-of-sample comparison and a first benchmark.
+3. **0.3:** intraday data and HAR, one machine learning model, regimes, a vectorized backtester and a
+   small dashboard.
+4. **0.4:** experiment manager and research assistant.
+5. **0.5:** options and risk.
+6. **1.0:** event-driven backtester, portfolio and paper trading.
