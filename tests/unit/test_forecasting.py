@@ -278,6 +278,18 @@ def test_the_confidence_set_of_two_models_is_the_diebold_mariano_test() -> None:
     assert (chosen.observations, chosen.degrees) == (test.observations, test.degrees)
 
 
+@pytest.mark.parametrize("models", [3, 6])
+def test_the_confidence_set_agrees_with_the_studentized_range(models: int) -> None:
+    noise = np.random.default_rng(models).standard_normal((2000, models))
+    losses = pd.DataFrame(noise, columns=list("ABCDEF")[:models])
+    losses["A"] += 0.05
+    chosen = model_confidence_set(losses, simulations=20_000)
+    gaps = [diebold_mariano(losses["A"], losses[name]).statistic for name in losses.columns[1:]]
+    expected = stats.studentized_range.sf(math.sqrt(2) * max(gaps), models, chosen.degrees)
+    assert 0.1 < expected < 0.2
+    assert chosen.p_values["A"] == pytest.approx(expected, abs=0.015)
+
+
 @pytest.mark.parametrize("horizon", [1, 5, 21])
 def test_the_confidence_set_rarely_loses_an_equal_model(horizon: int) -> None:
     rng = np.random.default_rng(horizon)

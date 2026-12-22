@@ -97,8 +97,9 @@ is 10%.
   pair. With `expanding=False`, the estimation sample keeps the same size and the tests compare the
   models as they are used, estimation errors included
   ([Giacomini and White, 2006](https://econometricsociety.org/publications/econometrica/2006/11/01/tests-conditional-predictive-ability)).
-- **Many comparisons.** Among twenty pairs without any real gap, one is expected below 5%. A
-  confidence set covers its own models, not several assets or horizons.
+- **Many comparisons.** Among twenty pairs without any real gap, one is expected below 5%. The
+  confidence set allows for the number of its models, so it can keep a model that is significantly
+  worse than another one. It does not allow for several assets or horizons.
 - **Revised prices.** The returns come from the latest version of each bar. If a source corrected a
   price later, the models see the corrected one.
 - **Speed.** Most of the time goes to the estimations, and to the simulations of EGARCH and APARCH

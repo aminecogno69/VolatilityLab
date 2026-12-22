@@ -102,7 +102,9 @@ The settings were not tuned on these assets.
 
 Each cell sums up {count} comparisons: 3 horizons and 2 measures. `+4 -1 (5)` means significantly
 better than {reference} 4 times, significantly worse once, and 5 times in the confidence set. The
-threshold is {significance:.0%}.
+threshold is {significance:.0%}. The comparisons of a cell share the same prices, so they are not
+separate proofs. A model can be significantly worse and still be in the set, because only the set
+allows for the number of models.
 
 {summaries}
 
