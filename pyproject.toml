@@ -4,14 +4,23 @@ build-backend = "hatchling.build"
 
 [project]
 name = "volatilitylab"
-version = "0.2.0"
+version = "0.3.0.dev0"
 description = "Open-source Python framework for volatility research."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "The VolatilityLab contributors" }]
-keywords = ["volatility", "garch", "egarch", "ewma", "quantitative-finance", "time-series"]
+keywords = [
+    "volatility",
+    "garch",
+    "egarch",
+    "ewma",
+    "har",
+    "realized-volatility",
+    "quantitative-finance",
+    "time-series",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Financial and Insurance Industry",

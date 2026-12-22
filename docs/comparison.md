@@ -54,7 +54,12 @@ one used:
 - `range_variance(data)` adds the squared overnight return to the Parkinson variance of the session,
   `log(high / low)² / (4 * log(2))`. It is much less noisy, but too low when trades are rare because
   the true high and low [are not seen](https://core.ac.uk/download/19185188.pdf).
-- Any other named series works, for example a variance computed from intraday prices.
+- `realized_variance(intraday)` sums the squared returns over each five minutes of the session. It is
+  the least noisy of the three, and hard to beat with
+  [more complex measures](https://econpapers.repec.org/RePEc:eee:econom:v:187:y:2015:i:1:p:293-311). It
+  leaves out the night, and it is too high when trades are rare. To check your data, compare its mean
+  for several values of `step`: it should stay about the same.
+- Any other named series works.
 
 `rescaled(proxy, returns)` multiplies a proxy so that its mean equals the mean squared return, as
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889) do.
