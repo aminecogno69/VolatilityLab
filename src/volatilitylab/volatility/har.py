@@ -12,6 +12,7 @@ import pandas as pd
 
 from volatilitylab.core.errors import ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
+from volatilitylab.core.measures import check_lags, check_measure, measured, windows
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 
 MINIMUM_DAYS = 100
@@ -70,7 +71,7 @@ class HARFit:
         known = len(self._variance) - max(lags) + 1
         if positive_integer("dates", dates) > known:
             raise ModelError(f"only {known} dates have a forecast")
-        past = _windows(self._variance.to_numpy(), max(lags))[-dates:]
+        past = windows(self._variance.to_numpy(), max(lags))[-dates:]
         path = np.hstack([past, np.empty((dates, horizon))])
         for now in range(max(lags), path.shape[1]):
             following = np.full(dates, self.parameters["const"])
@@ -88,7 +89,7 @@ class HARFit:
             self,
             origin=values.index[-1],
             periods_per_year=annualisation(returns),
-            _variance=self._model.at(values.index) * self.parameters["scale"],
+            _variance=measured(self._model.measure, values.index) * self.parameters["scale"],
         )
 
 
@@ -110,43 +111,25 @@ class HARModel:
     lags: tuple[int, ...] = (1, 5, 22)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.measure, pd.Series) or self.measure.name is None:
-            raise ModelError("the measure must be a pandas Series with a name")
-        if not self.measure.index.is_unique:
-            raise ModelError(f"{self.measure.name} has two values for the same date")
-        for lag in self.lags:
-            positive_integer("lags", lag)
-        if not self.lags or list(self.lags) != sorted({*self.lags}):
-            raise ModelError(f"lags must increase, without repetition, got {self.lags}")
+        check_measure(self.measure)
+        check_lags(self.lags)
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
         return f"HAR({','.join(map(str, self.lags))}) on {self.measure.name}"
 
-    def at(self, dates: pd.Index) -> pd.Series:
-        """Measure at some dates, or an error if a date has no positive value."""
-        values = self.measure.reindex(dates).astype(float)
-        unusable = values.index[~(np.isfinite(values) & (values > 0))]
-        if len(unusable):
-            first = unusable[0].date() if isinstance(unusable[0], pd.Timestamp) else unusable[0]
-            raise ModelError(
-                f"{self.measure.name} has no positive value on {len(unusable)} dates, "
-                f"the first is {first}. Leave them out of the returns"
-            )
-        return values
-
     def fit(self, returns: pd.Series) -> HARFit:
         """Estimate the regression by least squares."""
         longest = max(self.lags)
         values = checked(returns, longest + MINIMUM_DAYS)
-        measured = self.at(values.index)
-        if np.ptp(measured.to_numpy()) == 0:
+        variance = measured(self.measure, values.index)
+        if np.ptp(variance.to_numpy()) == 0:
             raise ModelError(f"{self.measure.name} is constant, there is nothing to model")
         # Least squares on a mean of 1, whatever the unit of the returns.
         level = float((values**2).mean())
-        relative = (measured / measured.mean()).to_numpy()
-        past = _windows(relative[:-1], longest)
+        relative = (variance / variance.mean()).to_numpy()
+        past = windows(relative[:-1], longest)
         design = np.column_stack(
             [np.ones(len(past)), *(past[:, -lag:].mean(axis=1) for lag in self.lags)]
         )
@@ -164,7 +147,7 @@ class HARModel:
                 ModelWarning,
                 stacklevel=2,
             )
-        scale = level / float(measured.mean())
+        scale = level / float(variance.mean())
         return HARFit(
             model=self.name,
             origin=values.index[-1],
@@ -183,9 +166,5 @@ class HARModel:
             ),
             periods_per_year=annualisation(returns),
             _model=self,
-            _variance=measured * scale,
+            _variance=variance * scale,
         )
-
-
-def _windows(values: np.ndarray, size: int) -> np.ndarray:
-    return np.lib.stride_tricks.sliding_window_view(values, size)
