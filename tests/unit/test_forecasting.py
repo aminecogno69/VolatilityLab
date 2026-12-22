@@ -256,14 +256,35 @@ def test_a_tiny_probability_is_not_shown_as_zero(gap: float, text: str) -> None:
     assert text in str(diebold_mariano(first + gap, second))
 
 
-def test_diebold_mariano_needs_enough_different_losses() -> None:
+def test_diebold_mariano_needs_enough_finite_losses() -> None:
     losses = np.arange(100.0)
     with pytest.raises(ModelError, match="too few"):
         diebold_mariano(losses, losses + 1, horizon=21)
-    with pytest.raises(ModelError, match="same losses"):
-        diebold_mariano(losses, losses)
     with pytest.raises(ModelError, match="finite"):
         diebold_mariano(losses, np.where(losses == 3, np.nan, losses))
+
+
+def test_identical_models_have_no_gap() -> None:
+    """Boosted trees that find nothing give the forecasts of their base model."""
+    losses = np.random.default_rng(9).gamma(2, size=400)
+    test = diebold_mariano(losses, losses, horizon=5)
+    assert (test.mean_difference, test.statistic, test.p_value) == (0, 0, 1)
+    chosen = model_confidence_set(pd.DataFrame({"A": losses, "B": losses}), horizon=5)
+    assert chosen.p_values == {"A": 1, "B": 1}
+
+
+def test_identical_models_stay_or_leave_the_confidence_set_together() -> None:
+    noise = np.random.default_rng(8).standard_normal((400, 3))
+    losses = pd.DataFrame(noise + np.array([0, 0.1, 0.5]), columns=list("ABC"))
+    alone = model_confidence_set(losses, simulations=50_000)
+    more = losses.assign(D=losses["A"], E=losses["B"], F=losses["C"])
+    chosen = model_confidence_set(more, simulations=50_000)
+    assert 0.1 < alone.p_values["B"] < 0.3
+    assert alone.models == ("A", "B")
+    assert set(chosen.models) == set("ABDE")
+    for name, twin in zip("ABC", "DEF", strict=True):
+        assert chosen.p_values[name] == chosen.p_values[twin]
+        assert chosen.p_values[name] == pytest.approx(alone.p_values[name], abs=0.01)
 
 
 def test_the_confidence_set_of_two_models_is_the_diebold_mariano_test() -> None:
@@ -316,12 +337,10 @@ def test_the_confidence_set_starts_with_the_best_model() -> None:
     assert model_confidence_set(losses[["D"]]).models == ("D",)
 
 
-def test_the_confidence_set_needs_different_losses() -> None:
+def test_the_confidence_set_needs_enough_finite_losses() -> None:
     losses = pd.DataFrame(np.random.default_rng(8).standard_normal((100, 3)), columns=list("ABC"))
     with pytest.raises(ModelError, match="too few"):
         model_confidence_set(losses, horizon=21)
-    with pytest.raises(ModelError, match="same losses"):
-        model_confidence_set(losses.assign(D=losses["A"]))
     with pytest.raises(ModelError, match="finite"):
         model_confidence_set(losses.mask(losses > 2))
     with pytest.raises(ModelError, match="level"):

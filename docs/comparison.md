@@ -89,6 +89,8 @@ one at the 5% level in 5% to 6% of cases, for horizons up to 21 periods.
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
 while the largest gap is too large to be luck, the worse model leaves. The set that remains contains
 the best model with a probability of 90%. A large set means that the data cannot separate the models.
+Models that make the same forecasts have a p-value of 1 against each other, and they stay or leave
+together.
 
 The original method uses a bootstrap, which excludes good models too often when horizons overlap. This
 one uses the same variance estimator as the Diebold-Mariano test. On 500 simulated losses or more,

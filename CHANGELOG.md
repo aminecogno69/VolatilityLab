@@ -12,6 +12,8 @@ The API can change between minor versions until 1.0.
   range.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
+- The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
+  boosted trees that find nothing to correct.
 
 ## 0.2.0 (2026-12-22)
 
