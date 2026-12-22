@@ -75,10 +75,27 @@ class FittedVolatilityModel(Protocol):
         """Forecast the variance of the next ``horizon`` periods."""
         ...
 
+    def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
+        """Forecast from each of the last ``dates`` dates, with one column per step.
+
+        A row only depends on the returns up to its date and on the parameters. The last row
+        is the same as :meth:`forecast`, up to simulation error.
+        """
+        ...
+
+    def apply(self, returns: pd.Series) -> FittedVolatilityModel:
+        """Run the model over other returns, with the parameters already estimated."""
+        ...
+
 
 @runtime_checkable
 class VolatilityModel(Protocol):
     """Configuration of a model, separate from anything it learns."""
+
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        ...
 
     def fit(self, returns: pd.Series) -> FittedVolatilityModel:
         """Estimate the model on decimal log returns, without changing ``self``."""

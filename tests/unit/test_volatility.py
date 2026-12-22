@@ -1,9 +1,11 @@
 import math
+import warnings
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
 import pytest
+from arch.utility.exceptions import StartingValueWarning
 
 from volatilitylab.core import (
     ConvergenceError,
@@ -13,9 +15,24 @@ from volatilitylab.core import (
     VarianceForecast,
     VolatilityModel,
 )
-from volatilitylab.volatility import EWMA, EGARCHModel, GARCHModel, HistoricalVolatility
+from volatilitylab.volatility import (
+    EWMA,
+    APARCHModel,
+    EGARCHModel,
+    GARCHModel,
+    GJRGARCHModel,
+    HistoricalVolatility,
+)
+from volatilitylab.volatility.garch import _error_growth, _second_start, _Specification
 
-MODELS = [HistoricalVolatility(), EWMA(), GARCHModel(), EGARCHModel()]
+MODELS = [
+    HistoricalVolatility(),
+    EWMA(),
+    GARCHModel(),
+    GJRGARCHModel(),
+    EGARCHModel(),
+    APARCHModel(),
+]
 
 
 @pytest.fixture(scope="module")
@@ -28,12 +45,36 @@ def egarch(simulated):
     return EGARCHModel().fit(simulated)
 
 
+@pytest.fixture(scope="module")
+def gjr(asymmetric):
+    return GJRGARCHModel().fit(asymmetric)
+
+
+@pytest.fixture(scope="module")
+def aparch(asymmetric):
+    return APARCHModel().fit(asymmetric)
+
+
+def expected_value(function) -> float:
+    """Integrate a function of a standard normal shock."""
+    z = np.linspace(-10, 10, 200_001)
+    return float(np.trapezoid(np.exp(-(z**2) / 2) / np.sqrt(2 * np.pi) * function(z), z))
+
+
 def test_historical_variance_matches_the_formula(simulated) -> None:
     fit = HistoricalVolatility(21).fit(simulated)
     last = [float(value) for value in simulated.iloc[-21:]]
     mean = math.fsum(last) / 21
     expected = math.fsum((value - mean) ** 2 for value in last) / 20
     assert fit.forecast(3).variance.to_list() == pytest.approx([expected] * 3, rel=1e-12)
+
+
+def test_a_window_that_is_just_full_gives_a_forecast(simulated) -> None:
+    returns = simulated.iloc[:21]
+    fit = HistoricalVolatility(21).fit(returns)
+    expected = math.fsum((returns - returns.mean()) ** 2) / 20
+    assert fit.forecast(2).variance.to_list() == pytest.approx([expected] * 2, rel=1e-12)
+    assert fit.conditional_variance.empty
 
 
 def test_ewma_matches_the_explicit_weighted_sum(simulated) -> None:
@@ -104,12 +145,188 @@ def test_egarch_simulation_is_reproducible(egarch, simulated) -> None:
 def test_egarch_simulation_agrees_with_numerical_integration(egarch) -> None:
     p = egarch.parameters
     first = egarch.forecast(1).variance.iloc[0]
-    z = np.linspace(-10, 10, 200_001)
-    density = np.exp(-(z**2) / 2) / np.sqrt(2 * np.pi)
-    shock = p["alpha[1]"] * (np.abs(z) - np.sqrt(2 / np.pi)) + p["gamma[1]"] * z
-    expected = np.trapezoid(density * np.exp(p["omega"] + p["beta[1]"] * np.log(first) + shock), z)
+
+    def second(z: np.ndarray) -> np.ndarray:
+        shock = p["alpha[1]"] * (np.abs(z) - np.sqrt(2 / np.pi)) + p["gamma[1]"] * z
+        return np.exp(p["omega"] + p["beta[1]"] * np.log(first) + shock)
+
     simulated = egarch.forecast(2, simulations=100_000).variance.iloc[1]
-    assert simulated == pytest.approx(expected, rel=0.005)
+    assert simulated == pytest.approx(expected_value(second), rel=0.005)
+
+
+def test_gjr_recovers_known_parameters(gjr) -> None:
+    assert gjr.parameters["alpha[1]"] == pytest.approx(0.03, abs=0.015)
+    assert gjr.parameters["gamma[1]"] == pytest.approx(0.10, abs=0.03)
+    assert gjr.parameters["beta[1]"] == pytest.approx(0.90, abs=0.02)
+    assert gjr.diagnostics.persistence == pytest.approx(0.98, abs=0.01)
+
+
+def test_gjr_forecast_matches_our_recursion(gjr, asymmetric) -> None:
+    p = gjr.parameters
+    path = gjr.conditional_variance.to_numpy()
+    shocks = asymmetric.to_numpy() - p["mu"]
+    reaction = p["alpha[1]"] + p["gamma[1]"] * (shocks < 0)
+    step = p["omega"] + reaction * shocks**2 + p["beta[1]"] * path
+    np.testing.assert_allclose(path[1:], step[:-1], rtol=1e-10)
+
+    expected = [step[-1]]
+    for _ in range(9):
+        persistence = p["alpha[1]"] + p["gamma[1]"] / 2 + p["beta[1]"]
+        expected.append(p["omega"] + persistence * expected[-1])
+    np.testing.assert_allclose(gjr.forecast(10).variance, expected, rtol=1e-10)
+
+
+def test_aparch_forecast_matches_our_recursion(aparch, asymmetric) -> None:
+    p = aparch.parameters
+    delta = p["delta"]
+    path = aparch.conditional_variance.to_numpy()
+    shocks = asymmetric.to_numpy() - p["mu"]
+    power = (
+        p["omega"]
+        + p["alpha[1]"] * (np.abs(shocks) - p["gamma[1]"] * shocks) ** delta
+        + p["beta[1]"] * path ** (delta / 2)
+    )
+    np.testing.assert_allclose(path[1:], power[:-1] ** (2 / delta), rtol=1e-8)
+    assert aparch.forecast(1).variance.iloc[0] == pytest.approx(power[-1] ** (2 / delta), rel=1e-8)
+
+
+def test_aparch_simulation_agrees_with_numerical_integration(aparch) -> None:
+    p = aparch.parameters
+    delta = p["delta"]
+    first = aparch.forecast(1).variance.iloc[0]
+
+    def reaction(z: np.ndarray) -> np.ndarray:
+        return p["alpha[1]"] * (np.abs(z) - p["gamma[1]"] * z) ** delta + p["beta[1]"]
+
+    second = expected_value(
+        lambda z: (p["omega"] + reaction(z) * first ** (delta / 2)) ** (2 / delta)
+    )
+    forecast = aparch.forecast(2, simulations=100_000)
+    assert forecast.method == "simulation"
+    assert forecast.variance.iloc[1] == pytest.approx(second, rel=0.005)
+    assert aparch.diagnostics.persistence == pytest.approx(expected_value(reaction), rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        EGARCHModel(3, 1, 2),
+        EGARCHModel(1, 2, 0),
+        EGARCHModel(distribution="t"),
+        APARCHModel(2, 1, 2),
+        APARCHModel(1, 0, 3),
+        APARCHModel(distribution="t"),
+    ],
+    ids=str,
+)
+def test_simulated_variances_agree_with_arch(model, asymmetric) -> None:
+    """Our simulation shares its shocks between dates, the one of ``arch`` does not."""
+    fit = model.fit(asymmetric.iloc[:2000])
+    ours = fit.rolling_forecast(4, 3, seed=1, simulations=100_000)
+    generator, degrees = np.random.default_rng(2), fit.parameters.get("nu")
+    scale = 1.0 if degrees is None else math.sqrt((degrees - 2) / degrees)
+
+    def shocks(size: tuple[int, int]) -> np.ndarray:
+        if degrees is None:
+            return generator.standard_normal(size)
+        return generator.standard_t(degrees, size) * scale
+
+    options = {"method": "simulation", "simulations": 100_000, "rng": shocks}
+    theirs = fit._result.forecast(horizon=4, start=1997, **options).variance / 100**2
+    np.testing.assert_allclose(ours, theirs, rtol=0.01)
+    np.testing.assert_allclose(ours[1], theirs.iloc[:, 0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("model", [EGARCHModel(3, 1, 1), APARCHModel(3, 1, 1)], ids=str)
+def test_long_memory_leaves_out_the_very_first_dates(model, asymmetric) -> None:
+    fit = model.fit(asymmetric.iloc[:300])
+    assert len(fit.rolling_forecast(1, 300)) == 300
+    assert len(fit.rolling_forecast(2, 299)) == 299
+    with pytest.raises(ModelError, match="only 299 dates"):
+        fit.rolling_forecast(2, 300)
+
+
+def test_aparch_persistence_with_student_t_shocks(asymmetric) -> None:
+    fit = APARCHModel(distribution="t").fit(asymmetric.iloc[:3000])
+    p = fit.parameters
+    degrees = p["nu"]
+    draws = np.random.default_rng(0).standard_t(degrees, 1_000_000)
+    z = draws * np.sqrt((degrees - 2) / degrees)
+    reaction = p["alpha[1]"] * (np.abs(z) - p["gamma[1]"] * z) ** p["delta"] + p["beta[1]"]
+    assert fit.diagnostics.persistence == pytest.approx(reaction.mean(), rel=0.002)
+
+
+@pytest.mark.parametrize("model", [GJRGARCHModel(), EGARCHModel(), APARCHModel()], ids=str)
+def test_losses_raise_volatility_more_than_gains(model, asymmetric) -> None:
+    fit = model.fit(asymmetric)
+    after = {}
+    for sign in (-1, 1):
+        shocked = asymmetric.copy()
+        shocked.iloc[-1] = sign * 0.03
+        after[sign] = fit.apply(shocked).forecast(1).variance.iloc[0]
+    assert after[-1] > 1.1 * after[1]
+
+
+@pytest.mark.parametrize("model", MODELS, ids=str)
+def test_apply_keeps_the_parameters_and_updates_the_state(model, asymmetric) -> None:
+    earlier, later = asymmetric.iloc[:1500], asymmetric.iloc[:1501]
+    fit = model.fit(earlier)
+    applied = fit.apply(later)
+    expected = fit.forecast(1).variance.iloc[0]
+    assert applied.conditional_variance.iloc[-1] == pytest.approx(expected, rel=1e-12)
+    assert applied.forecast(1).origin == later.index[-1]
+    assert applied.forecast(1).variance.iloc[0] != expected
+    assert fit.forecast(1).origin == earlier.index[-1]
+    if hasattr(fit, "parameters"):
+        assert applied.parameters == fit.parameters
+        assert applied.diagnostics == fit.diagnostics
+
+
+@pytest.mark.parametrize("model", MODELS, ids=str)
+def test_rolling_forecast_matches_one_forecast_per_date(model, asymmetric) -> None:
+    returns = asymmetric.iloc[:1000]
+    fit = model.fit(returns)
+    for horizon in (1, 4):
+        table = fit.rolling_forecast(horizon, 3)
+        assert list(table.index) == list(returns.index[-3:])
+        assert list(table.columns) == list(range(1, horizon + 1))
+        for back in range(3):
+            earlier = fit.apply(returns.iloc[: 1000 - back]).forecast(horizon).variance
+            np.testing.assert_allclose(table.iloc[-1 - back], earlier, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", MODELS, ids=str)
+@pytest.mark.parametrize("dates", [0, 100_000])
+def test_impossible_number_of_dates(model, dates: int, asymmetric) -> None:
+    with pytest.raises(ModelError, match="dates"):
+        model.fit(asymmetric.iloc[:300]).rolling_forecast(1, dates)
+
+
+@pytest.mark.parametrize("model", MODELS, ids=str)
+def test_apply_on_the_same_returns_changes_nothing(model, asymmetric) -> None:
+    returns = asymmetric.iloc[:1000]
+    fit = model.fit(returns)
+    pd.testing.assert_series_equal(
+        fit.apply(returns).forecast(3).variance, fit.forecast(3).variance, rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (HistoricalVolatility(10), "HistoricalVolatility(10)"),
+        (EWMA(0.97), "EWMA(0.97)"),
+        (GARCHModel(2, 1), "GARCH(2,1)"),
+        (GARCHModel(distribution="t"), "GARCH(1,1)-t"),
+        (GARCHModel(mean="zero", distribution="t"), "GARCH(1,1)-t, zero mean"),
+        (GJRGARCHModel(), "GJR-GARCH(1,1,1)"),
+        (EGARCHModel(), "EGARCH(1,1,1)"),
+        (APARCHModel(), "APARCH(1,1,1)"),
+    ],
+)
+def test_names_describe_the_configuration(model, name: str, simulated) -> None:
+    assert model.name == name
+    assert model.fit(simulated.iloc[:300]).forecast(1).model == name
 
 
 def test_student_t_forecasts_are_reproducible(simulated) -> None:
@@ -163,6 +380,8 @@ def test_bad_horizon(horizon, garch) -> None:
         lambda: EWMA(0.9, 0),
         lambda: GARCHModel(p=0),
         lambda: EGARCHModel(o=-1),
+        lambda: GJRGARCHModel(o=0),
+        lambda: APARCHModel(p=1, o=2),
     ],
 )
 def test_bad_configuration(build) -> None:
@@ -170,12 +389,100 @@ def test_bad_configuration(build) -> None:
         build()
 
 
-def test_non_convergence_is_an_error(monkeypatch: pytest.MonkeyPatch, simulated) -> None:
-    failed = SimpleNamespace(convergence_flag=9)
-    model = SimpleNamespace(fit=lambda **options: failed)
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"convergence_flag": 9}, "code 9"),
+        ({"params": {"omega": math.nan}}, "not finite"),
+        ({"loglikelihood": -1e9}, "constant variance"),
+        ({"loglikelihood": math.nan}, "constant variance"),
+    ],
+)
+def test_two_unusable_estimates_are_an_error(
+    change: dict, message: str, monkeypatch: pytest.MonkeyPatch, simulated
+) -> None:
+    usable = {"convergence_flag": 0, "params": {"omega": 1.0}, "loglikelihood": 0.0}
+    starts = []
+
+    def fit(starting_values, **options) -> SimpleNamespace:
+        starts.append(starting_values)
+        return SimpleNamespace(**usable | change)
+
+    model = SimpleNamespace(fit=fit)
     monkeypatch.setattr("volatilitylab.volatility.garch.arch_model", lambda *a, **k: model)
-    with pytest.raises(ConvergenceError, match="code 9"):
+    with pytest.raises(ConvergenceError, match=message):
         GARCHModel().fit(simulated)
+    assert len(starts) == 2
+    assert starts[0] is None
+
+
+@pytest.mark.parametrize("mean", ["constant", "zero"])
+@pytest.mark.parametrize("distribution", ["normal", "t"])
+@pytest.mark.parametrize(
+    ("kind", "lags"),
+    [("garch", (1, 0, 0)), ("garch", (2, 1, 2)), ("egarch", (2, 1, 2)), ("aparch", (2, 1, 2))],
+)
+def test_arch_accepts_the_second_start(kind, lags, distribution, mean, simulated) -> None:
+    specification = _Specification("model", kind, lags, mean, distribution)
+    start = _second_start(specification, 0.0, 1.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        warnings.simplefilter("error", StartingValueWarning)
+        model = specification.on(simulated.iloc[:500])
+        result = model.fit(disp="off", starting_values=start, options={"maxiter": 1})
+    assert len(result.params) == len(start)
+
+
+def calm(seed: int, count: int = 1000) -> pd.Series:
+    """Returns whose variance never changes, so the likelihood says little about the parameters."""
+    values = np.random.default_rng(seed).normal(0, 0.007, count)
+    return pd.Series(values, index=pd.bdate_range("2015-01-01", periods=count))
+
+
+@pytest.mark.parametrize(
+    ("model", "seed"), [(EGARCHModel(), 75), (APARCHModel(), 15), (APARCHModel(), 26)], ids=str
+)
+def test_a_calm_market_has_an_estimate(model, seed: int) -> None:
+    variance = model.fit(calm(seed)).forecast(1).variance.iloc[0]
+    assert variance == pytest.approx(0.007**2, rel=0.5)
+
+
+@pytest.mark.parametrize("seed", [7, 73])
+def test_egarch_forecasts_do_not_collapse_later(seed: int) -> None:
+    returns = calm(seed, 1250)
+    later = EGARCHModel().fit(returns.iloc[:1000]).apply(returns).rolling_forecast(1, 250)[1]
+    assert later.between(0.007**2 / 3, 0.007**2 * 3).all()
+
+
+@pytest.mark.parametrize(
+    ("alphas", "gammas", "betas"),
+    [
+        ((0.15,), (-0.10,), (0.95,)),
+        ((-0.06,), (0.01,), (0.995,)),
+        ((0.10, 0.05), (-0.10, 0.0), (0.50, 0.40)),
+        ((-0.05, 0.02), (0.02, 0.03), (0.60, 0.39)),
+    ],
+)
+def test_error_growth_matches_two_replays_of_an_egarch(alphas, gammas, betas) -> None:
+    returns, lags = np.random.default_rng(0).normal(size=40), len(betas)
+
+    def replay(error: float) -> np.ndarray:
+        """Log variances when the first ones are wrong by ``error``."""
+        logs = [error] * lags
+        for now in range(lags, len(returns) + 1):
+            past = np.array(logs[now - lags : now][::-1])
+            shocks = returns[now - lags : now][::-1] * np.exp(-past / 2)
+            logs.append(np.dot(alphas, abs(shocks)) + np.dot(gammas, shocks) + np.dot(betas, past))
+        return np.array(logs)
+
+    parameters = {
+        f"{name}[{lag}]": value
+        for name, values in {"alpha": alphas, "gamma": gammas, "beta": betas}.items()
+        for lag, value in enumerate(values, start=1)
+    }
+    growth = _error_growth(parameters, returns * np.exp(-replay(0.0)[:-1] / 2))
+    gap = np.abs(replay(1e-6) - replay(0.0))[-lags:].max() / 1e-6
+    assert growth * (len(returns) - lags + 1) == pytest.approx(math.log(gap), rel=1e-3)
 
 
 def test_high_persistence_warns(monkeypatch: pytest.MonkeyPatch, simulated) -> None:

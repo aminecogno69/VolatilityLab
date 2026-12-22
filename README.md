@@ -5,9 +5,10 @@
 
 Open-source Python framework for reproducible volatility research.
 
-Version 0.1 imports daily market data, tracks when each value became available, and forecasts
-volatility with four models: historical, EWMA, GARCH and EGARCH. It is alpha software: the API can
-change, and the results have not been independently validated.
+VolatilityLab imports daily market data, tracks when each value became available, forecasts volatility
+with six models (historical, EWMA, GARCH, GJR-GARCH, EGARCH and APARCH) and compares them out of
+sample. It is alpha software: the API can change, and the results have not been independently
+validated.
 
 ## Install
 
@@ -69,19 +70,68 @@ To use real prices, import `MarketData` from `volatilitylab`:
   and `close`, with prices as traded.
 - `MarketData.from_yahoo("SPY", start="2015-01-01", calendar="XNYS")` needs the Yahoo extra.
 
+## Compare models
+
+This part, GJR-GARCH and APARCH are new in version 0.2, which is not on PyPI yet. Until then, install
+the development version:
+
+```bash
+pip install git+https://github.com/aminecogno69/VolatilityLab
+```
+
+`walk_forward` asks every model for forecasts at the same dates, with only the returns known at each
+date, and `evaluate` compares them with what happened:
+
+```python
+from volatilitylab.forecasting import walk_forward
+from volatilitylab.volatility import GJRGARCHModel
+
+models = [HistoricalVolatility(), EWMA(), GARCHModel(), GJRGARCHModel()]
+result = walk_forward(models, data.returns, refit_every=63).evaluate()
+print(result)
+print(result.diebold_mariano("GARCH(1,1)", "EWMA(0.94)"))
+print(result.confidence_set())
+```
+
+```text
+1515 forecasts from 2018-12-21 to 2024-12-30, horizon 1
+Proxy: squared return
+Estimation: every 63 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+                           qlike       mse mae_volatility rmse_volatility
+GARCH(1,1)               -8.3778 1.915e-08         0.0793          0.0967
+GJR-GARCH(1,1,1)         -8.3775 1.917e-08         0.0793          0.0967
+EWMA(0.94)               -8.3665 1.924e-08         0.0782          0.0959
+HistoricalVolatility(21) -8.3480 1.979e-08         0.0782          0.0970
+GARCH(1,1) against EWMA(0.94): QLIKE difference -0.01129, t = -1.82, p = 0.074, 1515 forecasts
+90% confidence set, QLIKE, 1515 forecasts: GARCH(1,1), GJR-GARCH(1,1,1), EWMA(0.94)
+```
+
+Lower is better. `qlike` and `mse` rank models, while a noisy proxy distorts the errors on volatility.
+The model that generated the sample comes first, as it should, but its gap with EWMA could still be
+luck. The confidence set keeps every model that could be the best one.
+[Comparing models](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/comparison.md) explains
+the protocol, the scores and the tests, and how to run the GARCH benchmark on five assets.
+
 ## What it guards against
 
 - **Look-ahead bias.** Each bar has an availability time, and `as_of` hides everything later. A
-  later split never changes an earlier return.
+  later split never changes an earlier return. `walk_forward` refuses a model whose forecast changes
+  when later returns are added.
 - **Wrong timestamp units.** Microseconds read as milliseconds land in the year 56971 without any
   error in pandas 3. VolatilityLab refuses dates outside a plausible range.
 - **Silent assumptions.** Assumed values are recorded in `data.provenance`. Suspicious data is
   reported in `data.quality`, never corrected.
-- **Hidden randomness.** EGARCH forecasts beyond one step are simulated, and record their seed.
+- **Hidden randomness.** EGARCH and APARCH forecasts beyond one step are simulated, and record their
+  seed.
+- **Lucky rankings.** Every comparison names its proxy, its dates and its settings, and tests show
+  whether a gap could be luck.
 
 ## Limits
 
 - Daily bars only. Realized volatility and HAR models need intraday data, planned for version 0.2.
+- A better forecast is not a profit. There is no backtest yet, so no result here includes costs.
 - Free sources rarely include delisted assets, so a study on a basket of stocks has survivorship
   bias.
 - Availability times are assumed, one hour after the close by default, unless a bar was revised.

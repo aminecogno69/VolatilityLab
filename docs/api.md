@@ -8,6 +8,10 @@
 
 ::: volatilitylab.volatility
 
+## Comparison
+
+::: volatilitylab.forecasting
+
 ## Core
 
 ::: volatilitylab.core

@@ -1,4 +1,4 @@
-"""GARCH and EGARCH models, estimated with the ``arch`` library.
+"""Models of the GARCH family, estimated with the ``arch`` library.
 
 ``arch`` works best on returns in percent. The conversion stays inside this module:
 every public value is in decimal returns.
@@ -7,8 +7,10 @@ every public value is in decimal returns.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Hashable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass, field, replace
+from itertools import zip_longest
+from math import exp, inf, lgamma, log, pi, sqrt
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -18,14 +20,16 @@ from arch import arch_model
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
-from volatilitylab.volatility._returns import annualisation, checked, checked_horizon, steps
+from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 
 SCALE = 100.0
 MINIMUM_RETURNS = 100
+# SciPy stops after 100 by default, which is too early when volatility hardly varies.
+MAXIMUM_ITERATIONS = 1000
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
-Kind = Literal["garch", "egarch"]
+Kind = Literal["garch", "egarch", "aparch"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,9 +41,33 @@ class FitDiagnostics:
     observations: int
 
 
+@dataclass(frozen=True, slots=True)
+class _Specification:
+    """Settings of one ``arch`` model."""
+
+    name: str
+    kind: Kind
+    lags: tuple[int, int, int]
+    mean: Mean
+    distribution: Distribution
+
+    def on(self, returns: pd.Series) -> Any:
+        p, o, q = self.lags
+        return arch_model(
+            returns * SCALE,
+            mean=self.mean,
+            vol=self.kind,
+            p=p,
+            o=o,
+            q=q,
+            dist=self.distribution,
+            rescale=False,
+        )
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class GARCHFit:
-    """Estimated GARCH or EGARCH model.
+    """Estimated model of the GARCH family.
 
     ``conditional_variance`` uses parameters estimated on the whole sample. It describes
     the past and is not an out-of-sample forecast.
@@ -51,6 +79,7 @@ class GARCHFit:
     parameters: Mapping[str, float]
     diagnostics: FitDiagnostics
     periods_per_year: int | None
+    _specification: _Specification = field(repr=False)
     _result: Any = field(repr=False)
 
     @property
@@ -64,31 +93,99 @@ class GARCHFit:
     ) -> VarianceForecast:
         """Forecast the variance of the next periods.
 
-        EGARCH has no closed form beyond one step, so longer horizons are simulated.
-        ``seed`` and ``simulations`` only matter in that case, and are recorded.
+        EGARCH and APARCH have no closed form beyond one step, so longer horizons are
+        simulated. ``seed`` and ``simulations`` only matter in that case, and are recorded.
         """
-        index = steps(checked_horizon(horizon))
-        simulated = self.kind == "egarch" and horizon > 1
-        if simulated:
-            if simulations < 1:
-                raise ModelError("simulations must be positive")
-            raw = self._result.forecast(
-                horizon=horizon,
-                method="simulation",
-                simulations=simulations,
-                rng=_shocks(seed, self.parameters.get("nu")),
-            )
-        else:
-            raw = self._result.forecast(horizon=horizon, method="analytic")
-        values = raw.variance.iloc[-1].to_numpy(dtype=float) / SCALE**2
+        table = self.rolling_forecast(horizon, seed=seed, simulations=simulations)
+        simulated = self._simulated(horizon)
         return VarianceForecast(
             model=self.model,
             origin=self.origin,
-            variance=pd.Series(values, index=index, name="variance"),
+            variance=table.iloc[-1].rename("variance"),
             periods_per_year=self.periods_per_year,
             method="simulation" if simulated else "analytic",
             seed=seed if simulated else None,
             simulations=simulations if simulated else None,
+        )
+
+    def rolling_forecast(
+        self, horizon: int = 1, dates: int = 1, *, seed: int = 0, simulations: int = 10_000
+    ) -> pd.DataFrame:
+        """Forecast from each of the last ``dates`` dates, with one column per step.
+
+        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``.
+        """
+        columns = steps(positive_integer("horizon", horizon))
+        known = len(self._result.conditional_volatility)
+        if positive_integer("dates", dates) > known:
+            raise ModelError(f"only {known} dates have a forecast")
+        simulated = self._simulated(horizon)
+        raw = self._result.forecast(horizon=1 if simulated else horizon, start=known - dates)
+        table: pd.DataFrame = raw.variance
+        if simulated:
+            draws = _shocks(
+                seed,
+                self.parameters.get("nu"),
+                (horizon - 1, positive_integer("simulations", simulations)),
+            )
+            table = pd.DataFrame(self._simulate(table.to_numpy(), draws), index=table.index)
+        return (table / SCALE**2).set_axis(columns, axis=1)
+
+    def _simulate(self, first: np.ndarray, draws: np.ndarray) -> np.ndarray:
+        """Mean variance at each step, from the variance of step 1 and a row of shocks per step.
+
+        Every date uses the same shocks, so two dates only differ by what was known.
+        """
+        raw = {str(key): float(value) for key, value in self._result.params.items()}
+        alphas, gammas, betas = (_values(raw, name) for name in ("alpha", "gamma", "beta"))
+        logarithmic, delta = self.kind == "egarch", raw.get("delta", 0.0)
+
+        def level(variance: np.ndarray) -> np.ndarray:
+            return np.log(variance) if logarithmic else variance ** (delta / 2)
+
+        # Column vectors hold what is known at each date, and row vectors the simulated shocks.
+        dates, known = len(first), len(self._result.conditional_volatility)
+        past = max(self._specification.lags) - 1
+        ends = range(known - past + 1, known + 1)
+        if past and ends[0] < dates:
+            raise ModelError(f"only {ends[0]} dates have a forecast beyond one step")
+        volatility = np.asarray(self._result.conditional_volatility)[:, None]
+        residuals = np.asarray(self._result.resid)[:, None] / volatility
+        levels = [level(volatility[end - dates : end] ** 2) for end in ends] + [level(first)]
+        shocks = [residuals[end - dates : end] for end in ends] + [row[None, :] for row in draws]
+
+        means = [first[:, 0]]
+        for now in range(past, past + len(draws)):
+            following = np.full((dates, 1), raw["omega"])
+            for lag, beta in enumerate(betas):
+                following = following + beta * levels[now - lag]
+            for lag, (alpha, gamma) in enumerate(zip_longest(alphas, gammas, fillvalue=0.0)):
+                z = shocks[now - lag]
+                if logarithmic:
+                    following = following + alpha * (np.abs(z) - sqrt(2 / pi)) + gamma * z
+                else:
+                    following = (
+                        following + alpha * (np.abs(z) - gamma * z) ** delta * levels[now - lag]
+                    )
+            levels.append(following)
+            variance = np.exp(following) if logarithmic else following ** (2 / delta)
+            means.append(variance.mean(axis=1))
+        return np.stack(means, axis=1)
+
+    def _simulated(self, horizon: int) -> bool:
+        return self.kind != "garch" and horizon > 1
+
+    def apply(self, returns: pd.Series) -> GARCHFit:
+        """Run the model over other returns without estimating it again.
+
+        ``parameters`` and ``diagnostics`` still describe the original estimation.
+        """
+        values = checked(returns, MINIMUM_RETURNS)
+        return replace(
+            self,
+            origin=values.index[-1],
+            periods_per_year=annualisation(returns),
+            _result=self._specification.on(values).fix(self._result.params),
         )
 
 
@@ -109,10 +206,48 @@ class GARCHModel:
         if self.p < 1 or self.q < 0:
             raise ModelError("GARCH needs p >= 1 and q >= 0")
 
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return _name(f"GARCH({self.p},{self.q})", self.mean, self.distribution)
+
     def fit(self, returns: pd.Series) -> GARCHFit:
         """Estimate the parameters by maximum likelihood."""
-        name = f"GARCH({self.p},{self.q})"
-        return _estimate(returns, "garch", name, (self.p, 0, self.q), self.mean, self.distribution)
+        lags = (self.p, 0, self.q)
+        return _estimate(
+            returns, _Specification(self.name, "garch", lags, self.mean, self.distribution)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class GJRGARCHModel:
+    """GJR-GARCH(p, o, q), where ``o`` counts the lags that react more to losses.
+
+    It adds ``sum(gamma[k] * shock[t-k] ** 2)`` to the GARCH variance, only after negative
+    shocks. A positive ``gamma`` means that losses raise volatility more than gains.
+    """
+
+    p: int = 1
+    o: int = 1
+    q: int = 1
+    mean: Mean = "constant"
+    distribution: Distribution = "normal"
+
+    def __post_init__(self) -> None:
+        if self.p < 1 or self.o < 1 or self.q < 0:
+            raise ModelError("GJR-GARCH needs p >= 1, o >= 1 and q >= 0")
+
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return _name(f"GJR-GARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+
+    def fit(self, returns: pd.Series) -> GARCHFit:
+        """Estimate the parameters by maximum likelihood."""
+        lags = (self.p, self.o, self.q)
+        return _estimate(
+            returns, _Specification(self.name, "garch", lags, self.mean, self.distribution)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,51 +270,89 @@ class EGARCHModel:
         if self.p < 1 or self.o < 0 or self.q < 0:
             raise ModelError("EGARCH needs p >= 1, o >= 0 and q >= 0")
 
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return _name(f"EGARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+
     def fit(self, returns: pd.Series) -> GARCHFit:
         """Estimate the parameters by maximum likelihood."""
-        name = f"EGARCH({self.p},{self.o},{self.q})"
         lags = (self.p, self.o, self.q)
-        return _estimate(returns, "egarch", name, lags, self.mean, self.distribution)
+        return _estimate(
+            returns, _Specification(self.name, "egarch", lags, self.mean, self.distribution)
+        )
 
 
-def _shocks(seed: int, degrees: float | None) -> Callable[[int | tuple[int, ...]], np.ndarray]:
-    """Draw unit-variance shocks from a seeded generator.
+@dataclass(frozen=True, slots=True)
+class APARCHModel:
+    """APARCH(p, o, q), a GARCH whose power ``delta`` is estimated instead of fixed at 2.
 
-    ``arch`` ignores its ``random_state`` argument when it simulates: only an explicit
-    ``rng`` makes the forecast reproducible.
+    ``volatility[t] ** delta = omega
+    + sum(alpha[i] * (abs(shock[t-i]) - gamma[i] * shock[t-i]) ** delta)
+    + sum(beta[j] * volatility[t-j] ** delta)``, where the first ``o`` lags have a
+    ``gamma``. A positive ``gamma`` means that losses raise volatility more than gains.
     """
+
+    p: int = 1
+    o: int = 1
+    q: int = 1
+    mean: Mean = "constant"
+    distribution: Distribution = "normal"
+
+    def __post_init__(self) -> None:
+        if self.p < 1 or not 0 <= self.o <= self.p or self.q < 0:
+            raise ModelError("APARCH needs p >= 1, 0 <= o <= p and q >= 0")
+
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return _name(f"APARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+
+    def fit(self, returns: pd.Series) -> GARCHFit:
+        """Estimate the parameters by maximum likelihood."""
+        lags = (self.p, self.o, self.q)
+        return _estimate(
+            returns, _Specification(self.name, "aparch", lags, self.mean, self.distribution)
+        )
+
+
+def _name(base: str, mean: Mean, distribution: Distribution) -> str:
+    return base + ("-t" if distribution == "t" else "") + (", zero mean" if mean == "zero" else "")
+
+
+def _shocks(seed: int, degrees: float | None, size: tuple[int, int]) -> np.ndarray:
+    """Draw unit-variance shocks, normal or Student t."""
     generator = np.random.default_rng(seed)
     if degrees is None:
-        return generator.standard_normal
-    scale = np.sqrt((degrees - 2) / degrees)
-    return lambda size: generator.standard_t(degrees, size) * scale
+        return generator.standard_normal(size)
+    return generator.standard_t(degrees, size) * sqrt((degrees - 2) / degrees)
 
 
-def _estimate(
-    returns: pd.Series,
-    kind: Kind,
-    name: str,
-    lags: tuple[int, int, int],
-    mean: Mean,
-    distribution: Distribution,
-) -> GARCHFit:
+def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     values = checked(returns, MINIMUM_RETURNS)
-    p, o, q = lags
-    specification = arch_model(
-        values * SCALE, mean=mean, vol=kind, p=p, o=o, q=q, dist=distribution, rescale=False
-    )
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        result = specification.fit(disp="off", show_warning=False)
-    if result.convergence_flag != 0:
-        raise ConvergenceError(f"{name} did not converge (code {result.convergence_flag})")
-    if not np.isfinite(result.params).all():
-        raise ConvergenceError(f"{name} converged to invalid parameters")
+    name, kind = specification.name, specification.kind
+    model = specification.on(values)
+    percent = values * SCALE
+    mean = float(percent.mean()) if specification.mean == "constant" else 0.0
+    variance = float(((percent - mean) ** 2).mean())
+    constant = -len(values) / 2 * (log(2 * pi * variance) + 1)
+    for start in (None, _second_start(specification, mean, variance)):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.fit(
+                disp="off",
+                show_warning=False,
+                starting_values=start,
+                options={"maxiter": MAXIMUM_ITERATIONS},
+            )
+        raw = {str(key): float(value) for key, value in result.params.items()}
+        flaw = _flaw(result, raw, kind, constant)
+        if flaw is None:
+            break
+    else:
+        raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
 
-    raw = {str(key): float(value) for key, value in result.params.items()}
-    betas = sum(value for key, value in raw.items() if key.startswith("beta"))
-    alphas = sum(value for key, value in raw.items() if key.startswith("alpha"))
-    persistence = betas if kind == "egarch" else alphas + betas
+    persistence = _persistence(raw, kind)
     if persistence >= 1:
         warnings.warn(
             f"{name}: persistence is {persistence:.4f}, long horizons are unreliable",
@@ -190,20 +363,108 @@ def _estimate(
         model=name,
         kind=kind,
         origin=values.index[-1],
-        parameters=MappingProxyType(_decimal(raw, kind, betas)),
+        parameters=MappingProxyType(_decimal(raw, kind)),
         diagnostics=FitDiagnostics(persistence, float(result.loglikelihood), len(values)),
         periods_per_year=annualisation(returns),
+        _specification=specification,
         _result=result,
     )
 
 
-def _decimal(raw: dict[str, float], kind: Kind, betas: float) -> dict[str, float]:
+def _second_start(specification: _Specification, mean: float, variance: float) -> list[float]:
+    """Parameters to start again from, where a shock fades within days."""
+    p, o, q = specification.lags
+    alpha, beta = 0.10, 0.50 if q else 0.0
+    egarch = specification.kind == "egarch"
+    omega = (1 - beta) * log(variance) if egarch else (1 - alpha - beta) * variance
+    return [
+        *([mean] if specification.mean == "constant" else []),
+        omega,
+        *[alpha / p] * p,
+        *[0.0] * o,
+        *[beta / q for _ in range(q)],
+        *([2.0] if specification.kind == "aparch" else []),
+        *([8.0] if specification.distribution == "t" else []),
+    ]
+
+
+def _flaw(result: Any, raw: dict[str, float], kind: Kind, constant: float) -> str | None:
+    """Say why an estimate cannot be used, if it cannot.
+
+    ``constant`` is the log-likelihood of a constant variance, which every model can reproduce.
+    """
+    if result.convergence_flag != 0:
+        return f"the optimiser stopped early (code {result.convergence_flag})"
+    if not np.isfinite(list(raw.values())).all():
+        return "a parameter is not finite"
+    if not result.loglikelihood > constant - 1:
+        return "a constant variance is more likely"
+    if kind == "egarch" and _error_growth(raw, np.asarray(result.std_resid)) >= 0:
+        return "its variance would collapse or explode on other returns"
+    return None
+
+
+def _error_growth(raw: dict[str, float], shocks: np.ndarray) -> float:
+    """Average growth per period of an error on the log variance of an EGARCH.
+
+    An error on a past variance also changes the shocks, which are divided by the volatility. If
+    errors grow instead of fading, the forecasts depend on where the recursion starts. See
+    Wintenberger (2013), https://arxiv.org/abs/1211.3292.
+    """
+    parameters = [_values(raw, name) for name in ("alpha", "gamma", "beta")]
+    lags = max(map(len, parameters))
+    alphas, gammas, betas = (np.pad(values, (0, lags - len(values))) for values in parameters)
+    # The latest shock comes first, like the parameters.
+    past = np.lib.stride_tricks.sliding_window_view(shocks, lags)[:, ::-1]
+    weights = betas - (alphas * np.abs(past) + gammas * past) / 2
+    errors, growth = [1.0] * lags, 0.0
+    for row in weights.tolist():
+        latest = sum(weight * error for weight, error in zip(row, errors, strict=True))
+        errors = [latest, *errors[:-1]]
+        size = max(map(abs, errors))
+        if size == 0:
+            return -inf
+        errors = [error / size for error in errors]
+        growth += log(size)
+    return growth / len(weights)
+
+
+def _values(raw: dict[str, float], name: str) -> list[float]:
+    return [value for key, value in raw.items() if key.startswith(name)]
+
+
+def _persistence(raw: dict[str, float], kind: Kind) -> float:
+    """Expected share of a variance shock that remains after one period."""
+    alphas, gammas, betas = (_values(raw, name) for name in ("alpha", "gamma", "beta"))
+    if kind == "egarch":
+        return sum(betas)
+    if kind == "garch":
+        return sum(alphas) + sum(gammas) / 2 + sum(betas)
+    delta = raw["delta"]
+    reactions = (
+        alpha * ((1 + gamma) ** delta + (1 - gamma) ** delta) / 2
+        for alpha, gamma in zip_longest(alphas, gammas, fillvalue=0.0)
+    )
+    return sum(reactions) * _absolute_moment(delta, raw.get("nu")) + sum(betas)
+
+
+def _absolute_moment(power: float, degrees: float | None) -> float:
+    """Mean of ``abs(z) ** power`` for a unit-variance normal or Student t shock."""
+    if degrees is None:
+        return exp(power / 2 * log(2) + lgamma((power + 1) / 2)) / sqrt(pi)
+    if degrees <= power:
+        return inf
+    ratio = lgamma((power + 1) / 2) + lgamma((degrees - power) / 2) - lgamma(degrees / 2)
+    return exp(power / 2 * log(degrees - 2) + ratio) / sqrt(pi)
+
+
+def _decimal(raw: dict[str, float], kind: Kind) -> dict[str, float]:
     """Convert parameters estimated on percent returns to decimal returns."""
     converted = dict(raw)
     if "mu" in converted:
         converted["mu"] /= SCALE
-    if kind == "garch":
-        converted["omega"] /= SCALE**2
+    if kind == "egarch":
+        converted["omega"] -= (1 - sum(_values(raw, "beta"))) * log(SCALE**2)
     else:
-        converted["omega"] -= (1 - betas) * float(np.log(SCALE**2))
+        converted["omega"] /= SCALE ** raw.get("delta", 2.0)
     return converted

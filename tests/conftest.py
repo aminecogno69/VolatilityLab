@@ -22,3 +22,17 @@ def simulated() -> pd.Series:
         values[step] = rng.standard_normal() * np.sqrt(variance)
         variance = omega + alpha * values[step] ** 2 + beta * variance
     return pd.Series(values, index=pd.date_range("1980-01-01", periods=len(values), freq="B"))
+
+
+@pytest.fixture(scope="session")
+def asymmetric() -> pd.Series:
+    """Long GJR-GARCH path with omega=2e-6, alpha=0.03, gamma=0.10, beta=0.90."""
+    rng = np.random.default_rng(1)
+    omega, alpha, gamma, beta = 2e-6, 0.03, 0.10, 0.90
+    values = np.empty(10_000)
+    variance = omega / (1 - alpha - gamma / 2 - beta)
+    for step in range(len(values)):
+        values[step] = rng.standard_normal() * np.sqrt(variance)
+        reaction = alpha + gamma * (values[step] < 0)
+        variance = omega + reaction * values[step] ** 2 + beta * variance
+    return pd.Series(values, index=pd.date_range("1980-01-01", periods=len(values), freq="B"))

@@ -32,11 +32,11 @@ def annualisation(returns: pd.Series) -> int | None:
     return None if value is None else int(value)
 
 
-def checked_horizon(horizon: int) -> int:
-    """Validate a forecast horizon."""
-    if isinstance(horizon, bool) or not isinstance(horizon, int) or horizon < 1:
-        raise ModelError(f"horizon must be a positive integer, got {horizon!r}")
-    return horizon
+def positive_integer(name: str, value: int) -> int:
+    """Return ``value``, or raise if it is not a positive integer."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ModelError(f"{name} must be a positive integer, got {value!r}")
+    return value
 
 
 def steps(horizon: int) -> pd.RangeIndex:

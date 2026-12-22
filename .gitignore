@@ -12,3 +12,6 @@ __pycache__/
 /data/
 .env
 .DS_Store
+
+# Output of the benchmark: it holds prices that cannot be redistributed
+garch-benchmark/

@@ -1,0 +1,324 @@
+"""Walk-forward evaluation of volatility models."""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from math import isclose
+
+import numpy as np
+import numpy.typing as npt
+import pandas as pd
+
+from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
+from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
+from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.forecasting.accuracy import (
+    LOSSES,
+    DieboldMariano,
+    Loss,
+    ModelConfidenceSet,
+    diebold_mariano,
+    model_confidence_set,
+)
+from volatilitylab.forecasting.proxies import squared_returns
+
+FORMATS = {
+    "qlike": "{:.4f}".format,
+    "mse": "{:.3e}".format,
+    "mae_volatility": "{:.4f}".format,
+    "rmse_volatility": "{:.4f}".format,
+}
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Evaluation:
+    """Out-of-sample forecasts of several models, next to what happened.
+
+    ``forecasts`` has one column per model and ``realized`` holds the proxy. Both are mean
+    variances per period over the horizon, indexed by the last return a forecast could use.
+    """
+
+    forecasts: pd.DataFrame
+    realized: pd.Series
+    horizon: int
+    train_size: int
+    expanding: bool
+    refit_every: int
+    periods_per_year: int | None
+
+    def between(self, start: str | None = None, end: str | None = None) -> Evaluation:
+        """Keep the forecasts made from ``start`` to ``end``, both included."""
+        forecasts = self.forecasts.loc[start:end]
+        if forecasts.empty:
+            raise ModelError(f"no forecast was made from {start} to {end}")
+        return replace(self, forecasts=forecasts, realized=self.realized.loc[start:end])
+
+    @property
+    def proxy(self) -> str:
+        """Name of the proxy the forecasts are compared with."""
+        return str(self.realized.name)
+
+    def losses(self, loss: Loss = "qlike") -> pd.DataFrame:
+        """Loss of each forecast, with ``qlike`` or ``mse``."""
+        if loss not in LOSSES:
+            raise ModelError(f"unknown loss {loss!r}, use one of {sorted(LOSSES)}")
+        realized = self.realized.to_numpy()[:, None]
+        table: pd.DataFrame = LOSSES[loss](realized, self.forecasts)
+        return table
+
+    def scores(self) -> pd.DataFrame:
+        """Average errors, best QLIKE first.
+
+        Only ``qlike`` and ``mse`` rank models: a noisy proxy distorts errors on volatility.
+        ``mae_volatility`` and ``rmse_volatility`` are annualised when the returns say how.
+        """
+        scale = self.periods_per_year or 1
+        volatility = (self.forecasts * scale) ** 0.5
+        errors = volatility.sub((self.realized * scale) ** 0.5, axis=0)
+        table = pd.DataFrame(
+            {
+                "qlike": self.losses("qlike").mean(),
+                "mse": self.losses("mse").mean(),
+                "mae_volatility": errors.abs().mean(),
+                "rmse_volatility": (errors**2).mean() ** 0.5,
+            }
+        )
+        return table.sort_values("qlike")
+
+    def diebold_mariano(self, first: str, second: str, loss: Loss = "qlike") -> DieboldMariano:
+        """Test whether two models have the same expected loss."""
+        unknown = [name for name in (first, second) if name not in self.forecasts]
+        if unknown:
+            raise ModelError(f"no model named {unknown[0]!r}, use one of {list(self.forecasts)}")
+        losses = self.losses(loss)
+        return diebold_mariano(
+            losses[first],
+            losses[second],
+            horizon=self.horizon,
+            first=first,
+            second=second,
+            loss=loss,
+        )
+
+    def confidence_set(self, loss: Loss = "qlike", level: float = 0.90) -> ModelConfidenceSet:
+        """Find the models that could be the best one."""
+        return model_confidence_set(self.losses(loss), horizon=self.horizon, level=level, loss=loss)
+
+    def __str__(self) -> str:
+        dates = [_date(self.forecasts.index[position]) for position in (0, -1)]
+        sample = "all past returns, at least" if self.expanding else "the last"
+        unit = (
+            f"annualised with {self.periods_per_year} periods"
+            if self.periods_per_year
+            else "per period"
+        )
+        return "\n".join(
+            [
+                f"{len(self.forecasts)} forecasts from {dates[0]} to {dates[1]}, "
+                f"horizon {self.horizon}",
+                f"Proxy: {self.proxy}",
+                f"Estimation: every {self.refit_every} periods, on {sample} {self.train_size}",
+                f"Volatility errors: {unit}",
+                "",
+                self.scores().to_string(formatters=FORMATS),
+            ]
+        )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RollingForecasts:
+    """Forecasts of several models at the same dates, not compared with anything yet.
+
+    ``variance`` has one row per date, and one column per model and step. A row only uses the
+    returns up to its date.
+    """
+
+    variance: pd.DataFrame
+    returns: pd.Series
+    train_size: int
+    expanding: bool
+    refit_every: int
+
+    @property
+    def horizon(self) -> int:
+        """Number of periods each forecast covers."""
+        return len(self.variance.columns.unique("step"))
+
+    def evaluate(self, proxy: pd.Series | None = None, *, horizon: int | None = None) -> Evaluation:
+        """Compare the forecasts with what happened next.
+
+        Args:
+            proxy: Variance of each period, measured after the fact. Its name appears in every
+                report. Squared returns by default.
+            horizon: Number of periods to compare, all of them by default.
+
+        Raises:
+            ModelError: The proxy is unusable, or the forecasts do not reach the horizon.
+        """
+        horizon = self.horizon if horizon is None else positive_integer("horizon", horizon)
+        if horizon > self.horizon:
+            raise ModelError(f"the forecasts only cover {self.horizon} periods, not {horizon}")
+        proxy = squared_returns(self.returns) if proxy is None else proxy
+        measured = _measured(proxy, self.returns.index)
+        windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
+        realized = windows[self.train_size :].mean(axis=1)
+        known = self.variance.iloc[: len(realized)]
+        return Evaluation(
+            forecasts=pd.DataFrame(
+                {
+                    model: known[[model]].iloc[:, :horizon].mean(axis=1)
+                    for model in known.columns.unique("model")
+                }
+            ),
+            realized=pd.Series(realized, index=known.index, name=measured.name),
+            horizon=horizon,
+            train_size=self.train_size,
+            expanding=self.expanding,
+            refit_every=self.refit_every,
+            periods_per_year=annualisation(self.returns),
+        )
+
+
+def walk_forward(
+    models: Sequence[VolatilityModel],
+    returns: pd.Series,
+    *,
+    horizon: int = 1,
+    train_size: int = 1000,
+    expanding: bool = True,
+    refit_every: int = 21,
+) -> RollingForecasts:
+    """Make the forecasts each model would have made in the past.
+
+    At each date, every model forecasts the next ``horizon`` periods from the returns known
+    at that date. The first forecast comes after ``train_size`` returns, and the last one
+    after the last return.
+
+    Args:
+        models: Models to compare.
+        returns: Decimal log returns, without missing values.
+        horizon: Number of periods each forecast covers.
+        train_size: Number of returns before the first forecast.
+        expanding: Estimate on every past return if true, or on the last ``train_size``.
+        refit_every: Periods between two estimations. In between, the parameters stay the
+            same and the models read the new returns. They also stay the same, with a
+            ``ModelWarning``, when an estimation does not converge.
+
+    Raises:
+        ModelError: The settings or the data are unusable, or a model fails.
+    """
+    positive_integer("horizon", horizon)
+    positive_integer("train_size", train_size)
+    positive_integer("refit_every", refit_every)
+    names = [model.name for model in models]
+    if not names:
+        raise ModelError("pass at least one model")
+    repeated = [name for name in names if names.count(name) > 1]
+    if repeated:
+        raise ModelError(f"two models are named {repeated[0]}")
+    values = checked(returns, train_size + horizon)
+
+    ends = range(train_size, len(values) + 1)
+    tables = [_forecasts(model, values, ends, horizon, expanding, refit_every) for model in models]
+    return RollingForecasts(
+        variance=pd.DataFrame(
+            np.hstack(tables),
+            index=values.index[train_size - 1 :],
+            columns=pd.MultiIndex.from_product([names, steps(horizon)], names=["model", "step"]),
+        ),
+        returns=values,
+        train_size=train_size,
+        expanding=expanding,
+        refit_every=refit_every,
+    )
+
+
+def _forecasts(
+    model: VolatilityModel,
+    returns: pd.Series,
+    ends: range,
+    horizon: int,
+    expanding: bool,
+    refit_every: int,
+) -> npt.NDArray[np.float64]:
+    """Variance at each date and step. ``ends`` counts the returns known at each date."""
+    tables = []
+    failed: list[str] = []
+    warned: list[str] = []
+    fitted: FittedVolatilityModel | None = None
+    starts = ends[::refit_every]
+    for first in starts:
+        begin = 0 if expanding else first - ends.start
+        dates = min(refit_every, ends.stop - first)
+        origin = _date(returns.index[first - 1])
+        try:
+            try:
+                fitted, messages = _estimated(model, returns.iloc[begin:first])
+                warned += [f"{origin}: {message}" for message in messages[:1]]
+            except ConvergenceError as error:
+                if fitted is None:
+                    raise
+                fitted = fitted.apply(returns.iloc[begin:first])
+                failed.append(f"{origin}: {error}")
+            latest = fitted.apply(returns.iloc[begin : first + dates - 1])
+            table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
+            if table.shape != (dates, horizon):
+                raise ModelError(f"expected {dates} dates and {horizon} steps, got {table.shape}")
+            if not (np.isfinite(table) & (table > 0)).all():
+                raise ModelError("a forecast is not positive and finite")
+            # The later returns must not change a forecast made before them. Only step 1 is
+            # compared, because it is never simulated.
+            known = fitted.forecast(1).variance.iloc[0]
+            if not isclose(table[0, 0], known, rel_tol=1e-6):
+                raise ModelError("a rolling forecast uses returns that were not known yet")
+        except ModelError as error:
+            error.add_note(f"{model.name}, estimated on returns up to {origin}")
+            raise
+        tables.append(table)
+    for messages, what in (
+        (failed, "failed and kept the previous parameters"),
+        (warned, "gave a warning"),
+    ):
+        if messages:
+            warnings.warn(
+                f"{model.name}: {len(messages)} of {len(starts)} estimations {what}, "
+                f"the first one on {messages[0]}",
+                ModelWarning,
+                stacklevel=3,
+            )
+    return np.concatenate(tables)
+
+
+def _estimated(
+    model: VolatilityModel, returns: pd.Series
+) -> tuple[FittedVolatilityModel, list[str]]:
+    """Fit a model, and return its warnings instead of showing one per estimation."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ModelWarning)
+        fitted = model.fit(returns)
+    messages = []
+    for item in caught:
+        if issubclass(item.category, ModelWarning):
+            messages.append(str(item.message))
+        else:
+            warnings.warn_explicit(item.message, item.category, item.filename, item.lineno)
+    return fitted, messages
+
+
+def _measured(proxy: pd.Series, index: pd.Index) -> pd.Series:
+    if not isinstance(proxy, pd.Series) or proxy.name is None:
+        raise ModelError("the proxy must be a pandas Series with a name, shown in every report")
+    aligned = proxy.reindex(index).astype(float)
+    if not np.isfinite(aligned).all():
+        raise ModelError(f"the proxy {proxy.name!r} is missing for some returns")
+    if (aligned < 0).any():
+        raise ModelError(f"the proxy {proxy.name!r} has negative values")
+    return aligned
+
+
+def _date(label: object) -> object:
+    if isinstance(label, pd.Timestamp) and label == label.normalize():
+        return label.date()
+    return label

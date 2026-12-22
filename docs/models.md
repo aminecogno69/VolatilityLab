@@ -27,6 +27,12 @@ flat.
 `GARCHModel(p=1, q=1)` applies `variance[t] = omega + alpha * shock[t-1]² + beta * variance[t-1]`.
 Forecasts are analytic. Persistence is `alpha + beta`.
 
+## GJR-GARCH
+
+`GJRGARCHModel(p=1, o=1, q=1)` adds `gamma * shock[t-1]²` to the GARCH variance, only after a loss. A
+positive `gamma` means that losses raise volatility more. Forecasts are analytic. Persistence is
+`alpha + gamma / 2 + beta`, because half of the shocks are losses.
+
 ## EGARCH
 
 `EGARCHModel(p=1, o=1, q=1)` models the logarithm of the variance, so a loss and a gain can have
@@ -34,17 +40,55 @@ different effects. A negative `gamma` means that losses raise volatility more. O
 Longer horizons are simulated with 10,000 paths, and the forecast records its seed. Persistence is
 `beta`.
 
+## APARCH
+
+`APARCHModel(p=1, o=1, q=1)` estimates the power `delta` instead of fixing it at 2:
+
+```text
+volatility[t]^delta = omega + alpha * (|shock[t-1]| - gamma * shock[t-1])^delta
+                            + beta * volatility[t-1]^delta
+```
+
+A positive `gamma` means that losses raise volatility more. With `delta = 2` the model is a GJR-GARCH,
+and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic and longer horizons
+are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
+shock of variance 1.
+
 ## Estimation
 
-GARCH and EGARCH are estimated by maximum likelihood with the
-[arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A fit that does not
-converge raises `ConvergenceError`. A persistence of 1 or more raises a `ModelWarning`.
+The four GARCH models are estimated by maximum likelihood with the
+[arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A persistence of 1
+or more raises a `ModelWarning`.
 
-`conditional_variance` of a GARCH fit uses parameters estimated on the whole sample. To judge
-forecasts, fit on past data only and compare with later returns.
+In a calm market the returns say little about the parameters, and the search can end on a bad answer.
+An estimate is refused when:
+
+- the search stopped before it converged;
+- a constant variance is more likely;
+- an EGARCH is not invertible: an error on a past variance grows instead of fading, so its variance
+  collapses or explodes on later returns ([Wintenberger, 2013](https://arxiv.org/abs/1211.3292)).
+
+The search then starts again from another point. If the second estimate is refused too, `fit` raises
+`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to 13
+EGARCH fits, to one APARCH fit and to no other.
+
+Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
+[have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.
+The simulation still gives a number, only because it never draws the most extreme shocks.
+
+`conditional_variance` of a GARCH fit uses parameters estimated on the whole sample, so it says
+nothing about the quality of the forecasts. [Comparing models](comparison.md) does.
+
+## Reusing a fit
+
+`result.apply(returns)` reads other returns with the parameters already estimated, for example when a
+new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts made at each of the
+last `dates` dates, one per row, and each row only uses the returns up to its date. When the
+forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
 
 ## Checks
 
-The tests recompute historical volatility and EWMA from their definitions, replay the GARCH and EGARCH
-recursions independently, recover known GARCH parameters from a simulation, and compare the simulated
-EGARCH variance with a numerical integral.
+The tests recompute historical volatility and EWMA from their definitions, replay the recursion of
+each GARCH model independently, recover known GARCH and GJR-GARCH parameters from simulations, and
+compare the simulated EGARCH and APARCH variances with numerical integrals and with the simulations of
+`arch`.
