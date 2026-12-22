@@ -13,7 +13,7 @@ The API can change between minor versions until 1.0.
 - Every model has a `name`, and every fit has `apply` and `rolling_forecast`. Custom models need them
   too.
 
-## 0.1.0
+## 0.1.0 (2026-12-22)
 
 First release.
 
