@@ -27,6 +27,12 @@ flat.
 `GARCHModel(p=1, q=1)` applies `variance[t] = omega + alpha * shock[t-1]² + beta * variance[t-1]`.
 Forecasts are analytic. Persistence is `alpha + beta`.
 
+## GJR-GARCH
+
+`GJRGARCHModel(p=1, o=1, q=1)` adds `gamma * shock[t-1]²` to the GARCH variance, only after a loss. A
+positive `gamma` means that losses raise volatility more. Forecasts are analytic. Persistence is
+`alpha + gamma / 2 + beta`, because half of the shocks are losses.
+
 ## EGARCH
 
 `EGARCHModel(p=1, o=1, q=1)` models the logarithm of the variance, so a loss and a gain can have
@@ -34,17 +40,37 @@ different effects. A negative `gamma` means that losses raise volatility more. O
 Longer horizons are simulated with 10,000 paths, and the forecast records its seed. Persistence is
 `beta`.
 
+## APARCH
+
+`APARCHModel(p=1, o=1, q=1)` estimates the power `delta` instead of fixing it at 2:
+
+```text
+volatility[t]^delta = omega + alpha * (|shock[t-1]| - gamma * shock[t-1])^delta
+                            + beta * volatility[t-1]^delta
+```
+
+A positive `gamma` means that losses raise volatility more. With `delta = 2` the model is a GJR-GARCH,
+and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic and longer horizons
+are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
+shock of variance 1.
+
 ## Estimation
 
-GARCH and EGARCH are estimated by maximum likelihood with the
+The four GARCH models are estimated by maximum likelihood with the
 [arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A fit that does not
 converge raises `ConvergenceError`. A persistence of 1 or more raises a `ModelWarning`.
 
-`conditional_variance` of a GARCH fit uses parameters estimated on the whole sample. To judge
-forecasts, fit on past data only and compare with later returns.
+`conditional_variance` of a GARCH fit uses parameters estimated on the whole sample, so it says
+nothing about the quality of the forecasts. [Comparing models](comparison.md) does.
+
+## Reusing a fit
+
+`result.apply(returns)` reads other returns with the parameters already estimated, for example when a
+new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts made at each of the
+last `dates` dates, one per row, and each row only uses the returns up to its date.
 
 ## Checks
 
-The tests recompute historical volatility and EWMA from their definitions, replay the GARCH and EGARCH
-recursions independently, recover known GARCH parameters from a simulation, and compare the simulated
-EGARCH variance with a numerical integral.
+The tests recompute historical volatility and EWMA from their definitions, replay the recursion of
+each GARCH model independently, recover known GARCH and GJR-GARCH parameters from simulations, and
+compare the simulated EGARCH and APARCH variances with numerical integrals.
