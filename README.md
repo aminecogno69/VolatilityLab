@@ -112,7 +112,7 @@ Lower is better. `qlike` and `mse` rank models, while a noisy proxy distorts the
 The model that generated the sample comes first, as it should, but its gap with EWMA could still be
 luck. The confidence set keeps every model that could be the best one.
 [Comparing models](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/comparison.md) explains
-the protocol, the scores and the tests, and how to run the GARCH benchmark on five assets.
+the protocol, the scores and the tests, and how to run the GARCH benchmark on open data.
 
 ## What it guards against
 
@@ -135,7 +135,9 @@ the protocol, the scores and the tests, and how to run the GARCH benchmark on fi
 - Free sources rarely include delisted assets, so a study on a basket of stocks has survivorship
   bias.
 - Availability times are assumed, one hour after the close by default, unless a bar was revised.
-- Yahoo Finance data is for personal use. No market data is distributed with this project.
+- Yahoo Finance data is for personal use, and
+  [its terms](https://legal.yahoo.com/xw/en/yahoo/terms/otos/index.html) restrict automated downloads
+  and derivative works. No market data is distributed with this project.
 - Nothing here is investment advice.
 
 ## Contributing

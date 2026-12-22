@@ -2,32 +2,43 @@
 
     python experiments/volatility_forecasting/garch_benchmark.py
 
-It downloads daily prices from Yahoo Finance, for personal use only, and compares six models on
-several assets, horizons and periods. The results go to the folder ``garch-benchmark``:
+It downloads daily returns from sources that allow anyone to publish statistics about them, and
+compares six models on several assets, horizons and periods. The results go to the folder
+``garch-benchmark``:
 
 - ``report.md``: the protocol, the main results and their limits.
 - ``results.csv``: every score and every test.
-- ``snapshots``: the exact data. Pass a snapshot id instead of a symbol to use it again.
+- ``downloads``: the exact files, which the next run in this folder uses again.
 
-Pass ``sample`` to try the script offline, on synthetic prices.
+Pass Yahoo symbols instead, such as ``SPY GLD``, to use prices with a high and a low. They need the
+``yahoo`` extra and are for personal use only. The exact prices go to ``snapshots``, and a snapshot
+id can replace a symbol. Pass ``sample`` to try the script offline, on synthetic prices.
 """
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import platform
+import re
 import time
+import urllib.request
 import warnings
+import zipfile
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from functools import partial
 from importlib.metadata import distribution, version
 from itertools import product
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from volatilitylab import MarketData
-from volatilitylab.core import DataQualityWarning, ModelWarning, VolatilityLabError
+from volatilitylab.core import DataError, DataQualityWarning, ModelWarning, VolatilityLabError
 from volatilitylab.forecasting import (
     RollingForecasts,
     range_variance,
@@ -45,14 +56,8 @@ from volatilitylab.volatility import (
     HistoricalVolatility,
 )
 
-ASSETS = {
-    "SPY": "US stocks",
-    "EEM": "emerging market stocks",
-    "TLT": "long US Treasuries",
-    "GLD": "gold",
-    "BTC-USD": "bitcoin",
-}
-START, END = "2005-01-01", "2025-12-31"
+START, END = "1990-07-01", "2025-12-31"
+YAHOO_START = "2005-01-01"
 REFERENCE = GARCHModel()
 MODELS = (
     REFERENCE,
@@ -66,12 +71,104 @@ HORIZONS = (1, 5, 21)
 TRAIN_SIZE, REFIT_EVERY = 1000, 21
 PERIODS = {
     "all": (None, None),
-    "to 2014": (None, "2014-12-31"),
+    "to 2004": (None, "2004-12-31"),
+    "2005 to 2014": ("2005-01-01", "2014-12-31"),
     "2015 to 2019": ("2015-01-01", "2019-12-31"),
     "from 2020": ("2020-01-01", None),
 }
 SHORTEST_PERIOD = 250
 LEVEL, SIGNIFICANCE = 0.90, 0.05
+MEASURES = {
+    "squared return": "squared returns",
+    "range": "the range, which is the squared overnight return plus the Parkinson variance of the "
+    "session, multiplied by a constant so that both have the same mean",
+}
+
+
+@dataclass(frozen=True)
+class Asset:
+    """Returns to forecast, measures of what happened, and what the reader must know."""
+
+    name: str
+    returns: pd.Series
+    measures: dict[str, pd.Series]
+    notes: list[str]
+
+
+def stock_market(content: bytes) -> pd.Series:
+    """Log returns of a whole market, dividends included, in the layout of Kenneth French."""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        lines = archive.read(archive.namelist()[0]).decode("latin-1").splitlines()
+    (header,) = (line for line in lines if "Mkt-RF" in line)
+    rows = [line.split(",") for line in lines if re.match(r"\s*\d{8}\s*,", line)]
+    table = pd.DataFrame(rows, columns=[name.strip() for name in header.split(",")])
+    percent = table[["Mkt-RF", "RF"]].astype(float)
+    if (percent <= -99).any(axis=None):
+        raise DataError("some returns are missing")
+    dates = pd.to_datetime(table.iloc[:, 0].str.strip(), format="%Y%m%d")
+    return pd.Series(np.log1p(percent.sum(axis=1).to_numpy() / 100), pd.DatetimeIndex(dates))
+
+
+def exchange_rate(content: bytes, currency: str) -> pd.Series:
+    """Log returns of a currency in US dollars, from the reference rates of the ECB."""
+    table = pd.read_csv(io.BytesIO(content), compression="zip", index_col="Date", parse_dates=True)
+    rates = table.sort_index()
+    dollars = rates["USD"] if currency == "EUR" else rates["USD"] / rates[currency]
+    return np.log(dollars.dropna()).diff().iloc[1:]
+
+
+def bitcoin(content: bytes) -> pd.Series:
+    """Log returns of bitcoin in US dollars, from the community data of Coin Metrics."""
+    table = pd.read_csv(io.BytesIO(content), index_col="time", parse_dates=True)
+    return np.log(table["PriceUSD"].dropna()).diff().iloc[1:]
+
+
+@dataclass(frozen=True)
+class Source:
+    """File whose terms allow anyone to publish statistics about it."""
+
+    title: str
+    url: str
+    read: Callable[[bytes], pd.Series]
+    note: str
+
+
+def french(title: str, name: str) -> Source:
+    """Stock market of the library of Kenneth French."""
+    return Source(
+        title,
+        f"https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/{name}_CSV.zip",
+        stock_market,
+        "Source: data library of Kenneth R. French. Return of the stocks that it covers, weighted "
+        "by value, in US dollars and rounded to 0.01%. The library allows statistics, but no copy "
+        "of its data",
+    )
+
+
+def ecb(title: str, currency: str) -> Source:
+    """Exchange rate published by the European Central Bank."""
+    return Source(
+        title,
+        "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip",
+        partial(exchange_rate, currency=currency),
+        "Source: ECB statistics, euro reference rates at 14:15 CET",
+    )
+
+
+OPEN = {
+    "US": french("US stocks", "F-F_Research_Data_Factors_daily"),
+    "Europe": french("European stocks", "Europe_3_Factors_Daily"),
+    "Japan": french("Japanese stocks", "Japan_3_Factors_Daily"),
+    "Pacific": french("Asia-Pacific stocks without Japan", "Asia_Pacific_ex_Japan_3_Factors_Daily"),
+    "Euro": ecb("Euro in US dollars", "EUR"),
+    "Yen": ecb("Yen in US dollars", "JPY"),
+    "Bitcoin": Source(
+        "Bitcoin in US dollars",
+        "https://raw.githubusercontent.com/coinmetrics/data/master/csv/btc.csv",
+        bitcoin,
+        "Source: Coin Metrics community data, under the CC BY-NC 4.0 licence",
+    ),
+}
 
 TEXT = """# GARCH benchmark
 
@@ -79,17 +176,15 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 
 ## Protocol
 
-- **Data:** daily prices. The returns include splits and dividends. The source, the dates and the
-  quality of the prices are given for each asset.
+- **Data:** daily returns, with the dividends of stocks and funds. The source and the dates are
+  given for each asset.
 - **Forecasts:** mean variance of the next 1, 5 and 21 sessions, made every session with only the
   returns known that day.
 - **Models:** {models}. The GARCH family has a constant mean and normal shocks.
 - **Estimation:** every {refit} sessions, on the last {train} returns. The tests need a constant
   size, because some models contain others. A second run uses every past return. When an estimation
   fails, the model keeps its previous parameters, and the notes of the asset say how often.
-- **What happened** is measured in two ways: squared returns, and the range, which is the squared
-  overnight return plus the Parkinson variance of the session. The range is multiplied by a
-  constant, so that both have the same mean.
+- **What happened** is measured with {measures}.
 - **Score:** QLIKE, the lower the better. `results.csv` also has the MSE.
 - **Tests:** Diebold-Mariano against {reference}, and a {level:.0%} model confidence set. This set
   contains the best model nine times out of ten.
@@ -100,11 +195,11 @@ The settings were not tuned on these assets.
 
 ## Summary
 
-Each cell sums up {count} comparisons: 3 horizons and 2 measures. `+4 -1 (5)` means significantly
-better than {reference} 4 times, significantly worse once, and 5 times in the confidence set. The
-threshold is {significance:.0%}. The comparisons of a cell share the same prices, so they are not
-separate proofs. A model can be significantly worse and still be in the set, because only the set
-allows for the number of models.
+Each cell sums up {horizons} comparisons{each}, one for each horizon. `+2 -1 (3)` means
+significantly better than {reference} twice, significantly worse once, and 3 times in the confidence
+set. The threshold is {significance:.0%}. The comparisons of a cell share the same returns, so they
+are not separate proofs. A model can be significantly worse and still be in the set, because only
+the set allows for the number of models.
 
 {summaries}
 
@@ -117,28 +212,93 @@ model is better, and the p-value of the test. Bold values are in the confidence 
 
 ## Limits
 
-- Volatility is never observed. Both measures are noisy, and the constant applied to the range uses
-  every date.
+- Volatility is never observed, and its measures are noisy: a real gap can go unnoticed.{constant}
 - Forecasts of 21 sessions overlap: 1,000 of them hold fewer than 50 independent ones.
 - Each p-value covers one comparison. Without any real gap, one in twenty would still be below 5%.
-- The models see the latest version of each price, even if it was corrected later.
-- Assets that disappeared are not represented.
+- The models see the latest version of each return, even if it was corrected later. A later download
+  can therefore give slightly different numbers.
+- The assets were chosen today. Markets that disappeared are not represented.
 - Another computer can give slightly different numbers, because a search can end at another point.
 - Other settings, such as Student t shocks or another window, can change the ranking.
 """
 
 
-def read(name: str, store: SnapshotStore) -> MarketData:
-    """Load the synthetic sample or a snapshot, or download a symbol."""
+def read(name: str, folder: Path) -> Asset:
+    """Read an open source, the synthetic sample, a snapshot or a Yahoo symbol."""
+    if name in OPEN:
+        return published(name, folder / "downloads")
+    store = SnapshotStore(folder / "snapshots")
     if name == "sample":
-        return load_sample()
-    if (store.root / name).is_dir():
-        return store.load(name)
-    calendar = "24/7" if name.endswith("-USD") else "XNYS"
-    return MarketData.from_yahoo(name, start=START, end=END, calendar=calendar)
+        data = load_sample()
+    elif (store.root / name).is_dir():
+        data = store.load(name)
+    else:
+        calendar = "24/7" if name.endswith("-USD") else "XNYS"
+        data = MarketData.from_yahoo(name, start=YAHOO_START, end=END, calendar=calendar)
+    return priced(data, [f"Snapshot `{store.save(data)}`"])
 
 
-def forecast(data: MarketData, expanding: bool) -> tuple[RollingForecasts, list[str]]:
+def published(name: str, folder: Path) -> Asset:
+    """Read an open source, and keep its file for the next run."""
+    source = OPEN[name]
+    path = folder / source.url.rpartition("/")[2]
+    if not path.exists():
+        content = download(source.url)
+        source.read(content)  # an error page must not be kept
+        folder.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    content = path.read_bytes()
+    returns = source.read(content).loc[START:END]
+    first, last = (returns.index[place].date() for place in (0, -1))
+    return Asset(
+        name,
+        returns,
+        {"squared return": squared_returns(returns)},
+        [
+            f"{len(returns)} returns from {first} to {last}",
+            f"Quality: {quality(returns)}",
+            source.note,
+            f"File {source.url}, SHA-256 `{hashlib.sha256(content).hexdigest()}`",
+        ],
+    )
+
+
+def quality(returns: pd.Series) -> str:
+    """Give the numbers that reveal missing days, or days when the market was closed."""
+    days = returns.index.to_series().diff().dt.days.iloc[1:]
+    a_year = round(len(returns) / days.sum() * 365.25)
+    flat = (returns.abs() < 0.00005).sum()
+    return f"{a_year} returns a year, {flat} below 0.005%, longest gap in days: {days.max():.0f}"
+
+
+def download(url: str) -> bytes:
+    """Download a file."""
+    with urllib.request.urlopen(url, timeout=60) as response:
+        content: bytes = response.read()
+    return content
+
+
+def priced(data: MarketData, notes: list[str]) -> Asset:
+    """Use prices with a high and a low, which give a second measure."""
+    span = range_variance(data)
+    scaled = rescaled(span, data.returns)
+    first, last = (data.bars.index[place].date() for place in (0, -1))
+    quality = "; ".join(line.removeprefix("- ") for line in str(data.quality).splitlines())
+    return Asset(
+        data.symbol,
+        data.returns,
+        {"range": scaled, "squared return": squared_returns(data.returns)},
+        [
+            f"Prices from {first} to {last}, source `{data.provenance.source}` "
+            f"({data.provenance.license_note})",
+            f"Quality: {quality}",
+            f"Range multiplied by {scaled.name.rpartition(' ')[2]}",
+            *notes,
+        ],
+    )
+
+
+def forecast(asset: Asset, expanding: bool) -> tuple[RollingForecasts, list[str]]:
     """Make the forecasts of every model, and list the failures and the warnings."""
     results, messages = [], []
     for model in MODELS:
@@ -147,7 +307,7 @@ def forecast(data: MarketData, expanding: bool) -> tuple[RollingForecasts, list[
             try:
                 result = walk_forward(
                     [model],
-                    data.returns,
+                    asset.returns,
                     horizon=max(HORIZONS),
                     train_size=TRAIN_SIZE,
                     expanding=expanding,
@@ -168,15 +328,11 @@ def explain(error: Exception) -> str:
     return "; ".join([str(error), *getattr(error, "__notes__", [])])
 
 
-def compare(data: MarketData, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
+def compare(asset: Asset, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
     """Return one row per comparison and model, and the messages of :func:`forecast`."""
-    forecasts, messages = forecast(data, expanding)
-    measures = {
-        "range": rescaled(range_variance(data), data.returns),
-        "squared return": squared_returns(data.returns),
-    }
+    forecasts, messages = forecast(asset, expanding)
     rows = []
-    for (measure, proxy), horizon in product(measures.items(), HORIZONS):
+    for (measure, proxy), horizon in product(asset.measures.items(), HORIZONS):
         whole = forecasts.evaluate(proxy, horizon=horizon)
         for (period, (start, end)), loss in product(PERIODS.items(), ("qlike", "mse")):
             if len(whole.forecasts.loc[start:end]) < SHORTEST_PERIOD:
@@ -186,7 +342,7 @@ def compare(data: MarketData, expanding: bool) -> tuple[pd.DataFrame, list[str]]
             confidence = part.confidence_set(loss).p_values
             for model in part.forecasts:
                 row = {
-                    "asset": data.symbol,
+                    "asset": asset.name,
                     "estimation": "expanding" if expanding else "rolling",
                     "measure": measure,
                     "horizon": horizon,
@@ -266,20 +422,25 @@ def report(results: pd.DataFrame, notes: dict[str, list[str]]) -> str:
     qlike, rolling = results["loss"] == "qlike", results["estimation"] == "rolling"
     sections = []
     for asset, lines in notes.items():
-        title = f"### {asset}, {ASSETS[asset]}" if asset in ASSETS else f"### {asset}"
-        sections += [title, "\n".join(f"- {line}" for line in lines)]
+        title = OPEN[asset].title if asset in OPEN else asset
+        sections += [f"### {title}", "\n".join(f"- {line}." for line in lines)]
         rows = results[qlike & rolling & (results["asset"] == asset)]
         if rows.empty:
             continue
         rows = rows.assign(sessions=rows["horizon"].map("{} ahead".format))
-        whole, spread = rows["period"] == "all", rows["measure"] == "range"
-        sections += [
-            f"By horizon, measured with the range:\n\n{details(rows[whole & spread], 'sessions')}",
-            f"By horizon, measured with squared returns:\n\n"
-            f"{details(rows[whole & ~spread], 'sessions')}",
-            f"By period, 1 session ahead, measured with the range:\n\n"
-            f"{details(rows[(rows['horizon'] == 1) & spread], 'period')}",
-        ]
+        measures = list(rows["measure"].unique())
+        for measure in measures:
+            whole = rows[(rows["period"] == "all") & (rows["measure"] == measure)]
+            sections.append(
+                f"By horizon, measured with the {measure}:\n\n{details(whole, 'sessions')}"
+            )
+        nearest = rows[(rows["horizon"] == 1) & (rows["measure"] == measures[0])]
+        sections.append(
+            f"By period, 1 session ahead, measured with the {measures[0]}:\n\n"
+            f"{details(nearest, 'period')}"
+        )
+    measures = [measure for measure in MEASURES if measure in set(results["measure"])]
+    several = len(measures) > 1
     return TEXT.format(
         models=", ".join(results["model"].unique()),
         refit=REFIT_EVERY,
@@ -288,7 +449,10 @@ def report(results: pd.DataFrame, notes: dict[str, list[str]]) -> str:
         level=LEVEL,
         significance=SIGNIFICANCE,
         software=software(),
-        count=2 * len(HORIZONS),
+        measures=", and with ".join(MEASURES[measure] for measure in measures),
+        horizons=len(HORIZONS),
+        each=" per measure" if several else "",
+        constant=" The constant applied to the range uses every date." if several else "",
         summaries="\n\n".join(summaries(results)),
         assets="\n\n".join(sections),
     )
@@ -305,21 +469,21 @@ def software() -> str:
     return ", ".join([f"Python {platform.python_version()}", *versions])
 
 
-def compare_all(runs: list[tuple[MarketData, bool]]) -> list[tuple[pd.DataFrame, list[str]]]:
+def compare_all(runs: list[tuple[Asset, bool]]) -> list[tuple[pd.DataFrame, list[str]]]:
     """Run :func:`compare` in parallel. A run that fails has an empty table."""
     print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in a few minutes", flush=True)
     began, outcomes = time.perf_counter(), {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as pool:
         tasks = {pool.submit(compare, *run): place for place, run in enumerate(runs)}
         for task in as_completed(tasks):
-            data, expanding = runs[tasks[task]]
+            asset, expanding = runs[tasks[task]]
             try:
                 outcomes[tasks[task]] = task.result()
             except VolatilityLabError as error:
                 outcomes[tasks[task]] = pd.DataFrame(), [f"no result: {explain(error)}"]
             seconds = time.perf_counter() - began
             print(
-                f"{len(outcomes)}/{len(runs)} {data.symbol}, {sample(expanding)}, {seconds:.0f} s",
+                f"{len(outcomes)}/{len(runs)} {asset.name}, {sample(expanding)}, {seconds:.0f} s",
                 flush=True,
             )
     return [outcomes[place] for place in range(len(runs))]
@@ -333,43 +497,34 @@ def sample(expanding: bool) -> str:
 def main() -> None:
     """Read the data, compare the models and write the results."""
     parser = argparse.ArgumentParser(description="Compare volatility models with GARCH(1,1).")
-    parser.add_argument("assets", nargs="*", help="Yahoo symbols, snapshot ids or 'sample'")
+    parser.add_argument(
+        "assets", nargs="*", help=f"{', '.join(OPEN)}, Yahoo symbols, snapshot ids or 'sample'"
+    )
     parser.add_argument("--output", type=Path, default=Path("garch-benchmark"))
     options = parser.parse_args()
-    store = SnapshotStore(options.output / "snapshots")
 
-    datasets, notes = [], {}
-    for name in options.assets or ASSETS:
+    assets = []
+    for name in options.assets or OPEN:
         print(f"Reading {name}", flush=True)
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", DataQualityWarning)
-                data = read(name, store)
+                asset = read(name, options.output)
         except Exception as error:
             print(f"{name} is left out: {error}", flush=True)
             continue
-        first, last = (data.bars.index[place].date() for place in (0, -1))
-        quality = "; ".join(line.removeprefix("- ") for line in str(data.quality).splitlines())
-        print(f"{data.symbol}: {quality}", flush=True)
-        factor = rescaled(range_variance(data), data.returns).name.rpartition(" ")[2]
-        notes[data.symbol] = [
-            f"Prices from {first} to {last}, source `{data.provenance.source}` "
-            f"({data.provenance.license_note}).",
-            f"Snapshot `{store.save(data)}`.",
-            f"Quality: {quality}.",
-            f"Range multiplied by {factor}.",
-        ]
-        datasets.append(data)
+        print(f"{asset.name}: {asset.notes[0]}", flush=True)
+        assets.append(asset)
 
-    runs = [(data, expanding) for expanding in (False, True) for data in datasets]
-    tables = []
-    for (data, expanding), (table, messages) in zip(runs, compare_all(runs), strict=True):
+    runs = [(asset, expanding) for expanding in (False, True) for asset in assets]
+    tables, notes = [], {asset.name: list(asset.notes) for asset in assets}
+    for (asset, expanding), (table, messages) in zip(runs, compare_all(runs), strict=True):
         tables.append(table)
         if len(table):
             dates = "{forecasts} forecasts from {first} to {last}".format(**table.iloc[0])
             messages = [dates, *messages]
-        notes[data.symbol] += [
-            f"Estimated on {sample(expanding)}: {message}." for message in messages
+        notes[asset.name] += [
+            f"Estimated on {sample(expanding)}: {message}" for message in messages
         ]
     if not any(map(len, tables)):
         raise SystemExit("nothing to compare")

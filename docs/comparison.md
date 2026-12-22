@@ -109,13 +109,21 @@ is 10%.
 ## The GARCH benchmark
 
 [garch_benchmark.py](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/garch_benchmark.py)
-follows this protocol with six models, on US and emerging stocks, Treasuries, gold and bitcoin. From a
-clone of the repository:
+follows this protocol with six models, on the stocks of four regions, the euro, the yen and bitcoin.
+From a clone of the repository:
 
 ```bash
-uv run --extra yahoo experiments/volatility_forecasting/garch_benchmark.py
+uv run experiments/volatility_forecasting/garch_benchmark.py
 ```
 
-It writes a report with its limits, a table of every score, and snapshots of the prices. The prices
-come from Yahoo Finance, for personal use only. Add `sample` at the end to try it offline, on
-synthetic prices.
+It writes a report with its limits and a table of every score, and keeps the files that it downloads.
+They come from the
+[library of Kenneth R. French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html),
+the [European Central Bank](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html)
+and [Coin Metrics](https://github.com/coinmetrics/data). You can publish statistics about them if you
+name the source, but Coin Metrics excludes commercial use. They have no high and no low, so squared
+returns are the only measure of what happened.
+
+Add Yahoo symbols, such as `SPY GLD`, for prices that also have a high and a low. This needs
+`--extra yahoo` after `uv run`, and [the terms of Yahoo](data.md#yahoo-finance) apply. Add `sample` to
+try the script offline, on synthetic prices.

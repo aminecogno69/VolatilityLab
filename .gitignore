@@ -14,4 +14,4 @@ __pycache__/
 .DS_Store
 
 # Output of the benchmark: it holds prices that cannot be redistributed
-garch-benchmark/
+garch-benchmark*/

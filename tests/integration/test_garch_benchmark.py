@@ -1,15 +1,17 @@
 """The benchmark script, with fast models and no network."""
 
 import importlib.util
+import io
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 
+import numpy as np
 import pandas as pd
 import pytest
 from tests.helpers import Stub
 
-from volatilitylab import MarketData
 from volatilitylab.core import DataError, ModelError
 from volatilitylab.forecasting import range_variance, rescaled, walk_forward
 from volatilitylab.market_data import yahoo
@@ -41,9 +43,109 @@ def run(script: ModuleType, monkeypatch: pytest.MonkeyPatch, *arguments: str) ->
     script.main()
 
 
+def zipped(name: str, text: str) -> bytes:
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w") as archive:
+        archive.writestr(name, text)
+    return content.getvalue()
+
+
+def french(rows: str) -> bytes:
+    """A file with the layout of the library of Kenneth French."""
+    return zipped(
+        "Market.csv",
+        "This file was created using the 202510 Bloomberg database.\r\n"
+        "Missing data are indicated by -99.99.\r\n\r\n"
+        f",Mkt-RF,SMB,HML,RF\r\n{rows}\r\n"
+        "Copyright 2025 Eugene F. Fama and Kenneth R. French\r\n",
+    )
+
+
+def test_a_stock_market_return_includes_the_riskless_rate(script: ModuleType) -> None:
+    rows = "19900702,   -1.55,    0.10,    0.20,    0.030\r\n19900703,    0.97, 0.1, 0.2, 0.030\r\n"
+    returns = script.stock_market(french(rows))
+    assert list(returns.index) == [pd.Timestamp("1990-07-02"), pd.Timestamp("1990-07-03")]
+    assert returns.to_list() == pytest.approx([np.log(0.9848), np.log(1.01)])
+    with pytest.raises(DataError, match="missing"):
+        script.stock_market(french(rows + "19900704, -99.99, 0.1, 0.2, 0.030\r\n"))
+
+
+def test_exchange_rates_are_in_dollars_and_in_time_order(script: ModuleType) -> None:
+    content = zipped(
+        "eurofxref-hist.csv",
+        "Date,USD,JPY,CYP,\n"
+        "1999-01-07,1.1632,129.43,N/A,\n"
+        "1999-01-06,N/A,N/A,N/A,\n"
+        "1999-01-05,1.1790,130.96,0.58230,\n"
+        "1999-01-04,1.1789,133.73,0.58231,\n",
+    )
+    euro, yen = (script.exchange_rate(content, currency) for currency in ("EUR", "JPY"))
+    assert list(euro.index) == list(yen.index) == list(pd.to_datetime(["1999-01-05", "1999-01-07"]))
+    assert euro.to_list() == pytest.approx([np.log(1.1790 / 1.1789), np.log(1.1632 / 1.1790)])
+    assert yen.iloc[0] == pytest.approx(np.log((1.1790 / 130.96) / (1.1789 / 133.73)))
+
+
+def test_bitcoin_returns_skip_the_days_without_a_price(script: ModuleType) -> None:
+    days = ("2010-07-17,5,", "2010-07-18,6,0.10", "2010-07-19,7,0.11", "2010-07-20,8,")
+    content = "\n".join(["time,AdrActCnt,PriceUSD", *days]).encode()
+    returns = script.bitcoin(content)
+    assert returns.to_dict() == {pd.Timestamp("2010-07-19"): pytest.approx(np.log(1.1))}
+
+
+def test_the_default_run_uses_open_data(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+) -> None:
+    dates = pd.bdate_range("2004-01-01", "2010-12-31")
+    percent = np.random.default_rng(0).normal(scale=1.0, size=len(dates)).round(2)
+    rows = "".join(
+        f"{d:%Y%m%d}, {r:.2f}, 0.1, 0.1, 0.01\r\n" for d, r in zip(dates, percent, strict=True)
+    )
+    monkeypatch.setattr(script, "download", lambda url: french(rows))
+    monkeypatch.setattr(script, "OPEN", {name: script.OPEN[name] for name in ("US", "Japan")})
+    monkeypatch.setattr(script, "START", "2004-06-01")
+    monkeypatch.setattr(script, "END", "2010-06-30")
+    run(script, monkeypatch, "--output", str(tmp_path))
+    count = len(pd.bdate_range("2004-06-01", "2010-06-30"))
+    assert f"US: {count} returns from 2004-06-01 to 2010-06-30" in capsys.readouterr().out
+
+    results = pd.read_csv(tmp_path / "results.csv")
+    assert set(results["asset"]) == {"US", "Japan"}
+    assert set(results["measure"]) == {"squared return"}
+    assert set(results["period"]) == {"all", "2005 to 2014"}
+    report = (tmp_path / "report.md").read_text(encoding="utf-8")
+    for text in (
+        "Kenneth R. French",
+        "in US dollars",
+        "SHA-256",
+        "3 comparisons, one for each horizon",
+    ):
+        assert text in report
+    flat = (percent == -0.01)[(dates >= "2004-06-01") & (dates <= "2010-06-30")].sum()
+    assert f"Quality: 261 returns a year, {flat} below 0.005%, longest gap in days: 3." in report
+    assert "range" not in report.lower().replace("arrange", "")
+
+    def refuse(url: str) -> bytes:
+        raise AssertionError("the files are already there")
+
+    monkeypatch.setattr(script, "download", refuse)
+    run(script, monkeypatch, "--output", str(tmp_path))
+    pd.testing.assert_frame_equal(pd.read_csv(tmp_path / "results.csv"), results)
+
+
+def test_an_error_page_is_not_kept(
+    script: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys
+) -> None:
+    monkeypatch.setattr(script, "download", lambda url: b"<html>Try again later</html>")
+    with pytest.raises(SystemExit, match="nothing to compare"):
+        run(script, monkeypatch, "US", "Euro", "Bitcoin", "--output", str(tmp_path))
+    printed = capsys.readouterr().out
+    assert all(f"{name} is left out" in printed for name in ("US", "Euro", "Bitcoin"))
+    assert not list(tmp_path.rglob("*.*"))
+
+
 @pytest.mark.parametrize("expanding", [True, False])
 def test_the_rows_match_direct_comparisons(expanding: bool, script: ModuleType, sample) -> None:
-    results, _ = script.compare(sample, expanding)
+    results, _ = script.compare(script.priced(sample, []), expanding)
     results = results.set_index(["measure", "horizon", "period", "loss", "model"])
     assert results.index.is_unique
     forecasts = walk_forward([Stub(), EWMA()], sample.returns, horizon=5, expanding=expanding)
@@ -96,6 +198,7 @@ def test_the_report_names_the_failures(
     report = (tmp_path / "report.md").read_text(encoding="utf-8")
     for text in ("Failing is left out: no estimate", "Apache-2.0", "2516 rows", "Limits"):
         assert text in report
+    assert "3 comparisons per measure, one for each horizon" in report
     assert "nan" not in report
 
     (snapshot,) = (tmp_path / "snapshots").iterdir()
@@ -109,8 +212,8 @@ def test_a_model_missing_from_the_first_run_keeps_its_place(
 ) -> None:
     compare = script.compare
 
-    def incomplete(data: MarketData, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
-        table, messages = compare(data, expanding)
+    def incomplete(asset: object, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
+        table, messages = compare(asset, expanding)
         return table[expanding | (table["model"] != "Stub")], messages
 
     monkeypatch.setattr(script, "compare", incomplete)
