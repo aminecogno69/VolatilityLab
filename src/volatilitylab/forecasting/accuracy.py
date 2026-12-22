@@ -53,9 +53,10 @@ class DieboldMariano:
     degrees: int
 
     def __str__(self) -> str:
+        probability = "p < 0.001" if self.p_value < 0.001 else f"p = {self.p_value:.3f}"
         return (
             f"{self.first} against {self.second}: {self.loss.upper()} difference "
-            f"{self.mean_difference:+.4g}, t = {self.statistic:.2f}, p = {self.p_value:.3f}, "
+            f"{self.mean_difference:+.4g}, t = {self.statistic:.2f}, {probability}, "
             f"{self.observations} forecasts"
         )
 

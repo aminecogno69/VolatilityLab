@@ -240,6 +240,12 @@ def test_diebold_mariano_rarely_separates_equal_forecasts(horizon: int) -> None:
     assert 0.03 < np.mean(rejected) < 0.075
 
 
+@pytest.mark.parametrize(("gap", "text"), [(1.0, "p < 0.001"), (0.0, "p = 0.")])
+def test_a_tiny_probability_is_not_shown_as_zero(gap: float, text: str) -> None:
+    first, second = np.random.default_rng(2).standard_normal((2, 400))
+    assert text in str(diebold_mariano(first + gap, second))
+
+
 def test_diebold_mariano_needs_enough_different_losses() -> None:
     losses = np.arange(100.0)
     with pytest.raises(ModelError, match="too few"):
