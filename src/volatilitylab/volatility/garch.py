@@ -7,7 +7,7 @@ every public value is in decimal returns.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable, Hashable, Mapping
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 from math import exp, inf, lgamma, log, pi, sqrt
@@ -117,17 +117,58 @@ class GARCHFit:
         known = len(self._result.conditional_volatility)
         if positive_integer("dates", dates) > known:
             raise ModelError(f"only {known} dates have a forecast")
-        if self._simulated(horizon):
-            options = {
-                "method": "simulation",
-                "simulations": positive_integer("simulations", simulations),
-                "rng": _shocks(seed, self.parameters.get("nu")),
-            }
-        else:
-            options = {"method": "analytic"}
-        raw = self._result.forecast(horizon=horizon, start=known - dates, **options)
-        table: pd.DataFrame = raw.variance / SCALE**2
-        return table.set_axis(columns, axis=1)
+        simulated = self._simulated(horizon)
+        raw = self._result.forecast(horizon=1 if simulated else horizon, start=known - dates)
+        table: pd.DataFrame = raw.variance
+        if simulated:
+            draws = _shocks(
+                seed,
+                self.parameters.get("nu"),
+                (horizon - 1, positive_integer("simulations", simulations)),
+            )
+            table = pd.DataFrame(self._simulate(table.to_numpy(), draws), index=table.index)
+        return (table / SCALE**2).set_axis(columns, axis=1)
+
+    def _simulate(self, first: np.ndarray, draws: np.ndarray) -> np.ndarray:
+        """Mean variance at each step, from the variance of step 1 and a row of shocks per step.
+
+        Every date uses the same shocks, so two dates only differ by what was known.
+        """
+        raw = {str(key): float(value) for key, value in self._result.params.items()}
+        alphas, gammas, betas = (_values(raw, name) for name in ("alpha", "gamma", "beta"))
+        logarithmic, delta = self.kind == "egarch", raw.get("delta", 0.0)
+
+        def level(variance: np.ndarray) -> np.ndarray:
+            return np.log(variance) if logarithmic else variance ** (delta / 2)
+
+        # Column vectors hold what is known at each date, and row vectors the simulated shocks.
+        dates, known = len(first), len(self._result.conditional_volatility)
+        past = max(self._specification.lags) - 1
+        ends = range(known - past + 1, known + 1)
+        if past and ends[0] < dates:
+            raise ModelError(f"only {ends[0]} dates have a forecast beyond one step")
+        volatility = np.asarray(self._result.conditional_volatility)[:, None]
+        residuals = np.asarray(self._result.resid)[:, None] / volatility
+        levels = [level(volatility[end - dates : end] ** 2) for end in ends] + [level(first)]
+        shocks = [residuals[end - dates : end] for end in ends] + [row[None, :] for row in draws]
+
+        means = [first[:, 0]]
+        for now in range(past, past + len(draws)):
+            following = np.full((dates, 1), raw["omega"])
+            for lag, beta in enumerate(betas):
+                following = following + beta * levels[now - lag]
+            for lag, (alpha, gamma) in enumerate(zip_longest(alphas, gammas, fillvalue=0.0)):
+                z = shocks[now - lag]
+                if logarithmic:
+                    following = following + alpha * (np.abs(z) - sqrt(2 / pi)) + gamma * z
+                else:
+                    following = (
+                        following + alpha * (np.abs(z) - gamma * z) ** delta * levels[now - lag]
+                    )
+            levels.append(following)
+            variance = np.exp(following) if logarithmic else following ** (2 / delta)
+            means.append(variance.mean(axis=1))
+        return np.stack(means, axis=1)
 
     def _simulated(self, horizon: int) -> bool:
         return self.kind != "garch" and horizon > 1
@@ -277,17 +318,12 @@ def _name(base: str, mean: Mean, distribution: Distribution) -> str:
     return base + ("-t" if distribution == "t" else "") + (", zero mean" if mean == "zero" else "")
 
 
-def _shocks(seed: int, degrees: float | None) -> Callable[[int | tuple[int, ...]], np.ndarray]:
-    """Draw unit-variance shocks from a seeded generator.
-
-    ``arch`` ignores its ``random_state`` argument when it simulates: only an explicit
-    ``rng`` makes the forecast reproducible.
-    """
+def _shocks(seed: int, degrees: float | None, size: tuple[int, int]) -> np.ndarray:
+    """Draw unit-variance shocks, normal or Student t."""
     generator = np.random.default_rng(seed)
     if degrees is None:
-        return generator.standard_normal
-    scale = np.sqrt((degrees - 2) / degrees)
-    return lambda size: generator.standard_t(degrees, size) * scale
+        return generator.standard_normal(size)
+    return generator.standard_t(degrees, size) * sqrt((degrees - 2) / degrees)
 
 
 def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:

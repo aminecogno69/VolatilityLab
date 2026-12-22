@@ -60,6 +60,10 @@ The four GARCH models are estimated by maximum likelihood with the
 [arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A fit that does not
 converge raises `ConvergenceError`. A persistence of 1 or more raises a `ModelWarning`.
 
+Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
+[have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.
+The simulation still gives a number, only because it never draws the most extreme shocks.
+
 `conditional_variance` of a GARCH fit uses parameters estimated on the whole sample, so it says
 nothing about the quality of the forecasts. [Comparing models](comparison.md) does.
 
@@ -67,10 +71,12 @@ nothing about the quality of the forecasts. [Comparing models](comparison.md) do
 
 `result.apply(returns)` reads other returns with the parameters already estimated, for example when a
 new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts made at each of the
-last `dates` dates, one per row, and each row only uses the returns up to its date.
+last `dates` dates, one per row, and each row only uses the returns up to its date. When the
+forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
 
 ## Checks
 
 The tests recompute historical volatility and EWMA from their definitions, replay the recursion of
 each GARCH model independently, recover known GARCH and GJR-GARCH parameters from simulations, and
-compare the simulated EGARCH and APARCH variances with numerical integrals.
+compare the simulated EGARCH and APARCH variances with numerical integrals and with the simulations of
+`arch`.

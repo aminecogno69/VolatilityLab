@@ -204,6 +204,45 @@ def test_aparch_simulation_agrees_with_numerical_integration(aparch) -> None:
     assert aparch.diagnostics.persistence == pytest.approx(expected_value(reaction), rel=1e-6)
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        EGARCHModel(3, 1, 2),
+        EGARCHModel(1, 2, 0),
+        EGARCHModel(distribution="t"),
+        APARCHModel(2, 1, 2),
+        APARCHModel(1, 0, 3),
+        APARCHModel(distribution="t"),
+    ],
+    ids=str,
+)
+def test_simulated_variances_agree_with_arch(model, asymmetric) -> None:
+    """Our simulation shares its shocks between dates, the one of ``arch`` does not."""
+    fit = model.fit(asymmetric.iloc[:2000])
+    ours = fit.rolling_forecast(4, 3, seed=1, simulations=100_000)
+    generator, degrees = np.random.default_rng(2), fit.parameters.get("nu")
+    scale = 1.0 if degrees is None else math.sqrt((degrees - 2) / degrees)
+
+    def shocks(size: tuple[int, int]) -> np.ndarray:
+        if degrees is None:
+            return generator.standard_normal(size)
+        return generator.standard_t(degrees, size) * scale
+
+    options = {"method": "simulation", "simulations": 100_000, "rng": shocks}
+    theirs = fit._result.forecast(horizon=4, start=1997, **options).variance / 100**2
+    np.testing.assert_allclose(ours, theirs, rtol=0.01)
+    np.testing.assert_allclose(ours[1], theirs.iloc[:, 0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("model", [EGARCHModel(3, 1, 1), APARCHModel(3, 1, 1)], ids=str)
+def test_long_memory_leaves_out_the_very_first_dates(model, asymmetric) -> None:
+    fit = model.fit(asymmetric.iloc[:300])
+    assert len(fit.rolling_forecast(1, 300)) == 300
+    assert len(fit.rolling_forecast(2, 299)) == 299
+    with pytest.raises(ModelError, match="only 299 dates"):
+        fit.rolling_forecast(2, 300)
+
+
 def test_aparch_persistence_with_student_t_shocks(asymmetric) -> None:
     fit = APARCHModel(distribution="t").fit(asymmetric.iloc[:3000])
     p = fit.parameters
@@ -248,11 +287,9 @@ def test_rolling_forecast_matches_one_forecast_per_date(model, asymmetric) -> No
         table = fit.rolling_forecast(horizon, 3)
         assert list(table.index) == list(returns.index[-3:])
         assert list(table.columns) == list(range(1, horizon + 1))
-        simulated = horizon > 1 and isinstance(model, EGARCHModel | APARCHModel)
         for back in range(3):
             earlier = fit.apply(returns.iloc[: 1000 - back]).forecast(horizon).variance
-            tolerance = 0.01 if simulated else 1e-10
-            np.testing.assert_allclose(table.iloc[-1 - back], earlier, rtol=tolerance)
+            np.testing.assert_allclose(table.iloc[-1 - back], earlier, rtol=1e-10)
 
 
 @pytest.mark.parametrize("model", MODELS, ids=str)
