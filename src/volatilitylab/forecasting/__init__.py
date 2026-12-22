@@ -8,6 +8,7 @@ from volatilitylab.forecasting.accuracy import (
     qlike,
     squared_error,
 )
+from volatilitylab.forecasting.boosting import BoostedDiagnostics, BoostedFit, BoostedModel
 from volatilitylab.forecasting.evaluation import Evaluation, RollingForecasts, walk_forward
 from volatilitylab.forecasting.proxies import (
     range_variance,
@@ -17,6 +18,9 @@ from volatilitylab.forecasting.proxies import (
 )
 
 __all__ = [
+    "BoostedDiagnostics",
+    "BoostedFit",
+    "BoostedModel",
     "DieboldMariano",
     "Evaluation",
     "ModelConfidenceSet",
