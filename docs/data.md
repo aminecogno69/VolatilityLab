@@ -40,9 +40,13 @@ A table that contains already adjusted prices gives wrong results if it also lis
 Traded prices, dividends and volumes are therefore rebuilt from the splits, and the provenance records
 this assumption.
 
-A download of December 2026 confirmed it for the prices of Apple around the split of 31 August 2020.
-Dividends have not been checked this way yet. If the assumption were wrong for the prices of an asset,
-the `extreme_return` check would flag its split dates.
+The split of Apple on 31 August 2020 confirms it. A download of December 2026 returned prices divided
+by four before that date. For the dividend of August 2020, a
+[published yfinance output](https://zoo.cs.yale.edu/classes/cs458/lectures/yfinance.html) shows 0.205
+where Apple
+[declared 0.82 dollars](https://www.apple.com/newsroom/2020/07/apple-reports-third-quarter-results/).
+If the assumption were wrong for the prices of an asset, the `extreme_return` check would flag its split
+dates.
 
 ## Quality
 
