@@ -23,3 +23,9 @@ documentation.
 - **Numbers.** A new calculation is tested against an independent one, not against its own output.
 - **Data.** Do not commit market data. Tests use synthetic or fabricated values and no network.
 - **Assumptions.** Record them in the provenance or raise an error. Never guess silently.
+
+## Releases
+
+Set the version in `pyproject.toml`, run `uv lock`, describe the changes in `CHANGELOG.md` and merge.
+Then publish a GitHub release with the tag `v` followed by the version. The `Release` workflow runs
+every check on that tag and publishes the package to PyPI.

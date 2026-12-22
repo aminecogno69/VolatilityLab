@@ -1,13 +1,12 @@
 """Write the synthetic sample dataset: a simulated GARCH(1,1) price, not a real asset."""
 
-from pathlib import Path
-
 import exchange_calendars as xcals
 import numpy as np
 import pandas as pd
 
+from volatilitylab.market_data.sample import SAMPLE_PATH
+
 OMEGA, ALPHA, BETA, DRIFT = 2e-6, 0.08, 0.90, 3e-4
-TARGET = Path(__file__).parents[1] / "datasets" / "sample" / "synthetic_daily.csv"
 
 
 def main() -> None:
@@ -34,8 +33,7 @@ def main() -> None:
     frame = pd.DataFrame({"open": opening, "high": high, "low": low, "close": close}).round(4)
     frame.insert(0, "date", sessions.strftime("%Y-%m-%d"))
     frame["volume"] = rng.integers(1_000_000, 5_000_000, size=count)
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    frame.to_csv(TARGET, index=False, lineterminator="\n")
+    frame.to_csv(SAMPLE_PATH, index=False, lineterminator="\n")
 
 
 if __name__ == "__main__":

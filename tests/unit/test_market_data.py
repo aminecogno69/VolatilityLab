@@ -15,6 +15,7 @@ from volatilitylab.core import (
     TimestampError,
 )
 from volatilitylab.market_data import SnapshotStore
+from volatilitylab.market_data.sample import SAMPLE_PATH
 
 WEEK = {"2024-01-02": 100.0, "2024-01-03": 101.0, "2024-01-04": 99.0, "2024-01-05": 102.0}
 
@@ -119,8 +120,8 @@ def test_anomalies_are_reported_not_fixed(change, code: str) -> None:
     np.testing.assert_array_equal(data.bars["low"], frame["low"])
 
 
-def test_unrecorded_split_is_flagged(sample_path: Path) -> None:
-    frame = pd.read_csv(sample_path)
+def test_unrecorded_split_is_flagged() -> None:
+    frame = pd.read_csv(SAMPLE_PATH)
     frame.loc[1000:, ["open", "high", "low", "close"]] /= 4
     with pytest.warns(DataQualityWarning, match="extreme_return"):
         data = load(frame)
