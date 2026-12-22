@@ -10,7 +10,7 @@ import pandas as pd
 
 from volatilitylab.core.errors import ModelError
 from volatilitylab.core.forecasts import VarianceForecast
-from volatilitylab.volatility._returns import annualisation, checked, checked_horizon, steps
+from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -24,22 +24,35 @@ class FlatVarianceFit:
     origin: Hashable
     next_variance: float
     periods_per_year: int | None
-    _conditional: pd.Series = field(repr=False)
+    _model: HistoricalVolatility | EWMA = field(repr=False)
+    _next: pd.Series = field(repr=False)
 
     @property
     def conditional_variance(self) -> pd.Series:
         """Variance of each period given the periods before it."""
-        return self._conditional.copy()
+        return self._next.shift(1).iloc[1:]
 
     def forecast(self, horizon: int = 1) -> VarianceForecast:
         """Repeat the latest variance over the horizon."""
-        index = steps(checked_horizon(horizon))
         return VarianceForecast(
             model=self.model,
             origin=self.origin,
-            variance=pd.Series(self.next_variance, index=index, name="variance"),
+            variance=self.rolling_forecast(horizon).iloc[-1].rename("variance"),
             periods_per_year=self.periods_per_year,
         )
+
+    def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
+        """Forecast from each of the last ``dates`` dates, with one column per step."""
+        columns = steps(positive_integer("horizon", horizon))
+        if positive_integer("dates", dates) > len(self._next):
+            raise ModelError(f"only {len(self._next)} dates have a forecast")
+        latest = self._next.iloc[-dates:]
+        values = np.repeat(latest.to_numpy()[:, None], horizon, axis=1)
+        return pd.DataFrame(values, index=latest.index, columns=columns)
+
+    def apply(self, returns: pd.Series) -> FlatVarianceFit:
+        """Run the same model over other returns."""
+        return self._model.fit(returns)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +64,11 @@ class HistoricalVolatility:
     def __post_init__(self) -> None:
         if self.window < 2:
             raise ModelError("window must be at least 2")
+
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return f"HistoricalVolatility({self.window})"
 
     def variance(self, returns: pd.Series) -> pd.Series:
         """Variance over the window ending at each date, that date included."""
@@ -64,11 +82,12 @@ class HistoricalVolatility:
         """Use the latest window as the forecast."""
         rolling = self.variance(returns)
         return FlatVarianceFit(
-            model=f"HistoricalVolatility({self.window})",
+            model=self.name,
             origin=returns.index[-1],
             next_variance=float(rolling.iloc[-1]),
             periods_per_year=annualisation(returns),
-            _conditional=rolling.shift(1).iloc[1:],
+            _model=self,
+            _next=rolling,
         )
 
 
@@ -89,6 +108,11 @@ class EWMA:
         if self.warmup < 1:
             raise ModelError("warmup must be at least 1")
 
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return f"EWMA({self.decay})"
+
     def fit(self, returns: pd.Series) -> FlatVarianceFit:
         """Run the recursion over the returns."""
         values = checked(returns, self.warmup + 1)
@@ -98,9 +122,10 @@ class EWMA:
         for step, square in enumerate(squares[self.warmup :]):
             path[step + 1] = self.decay * path[step] + (1 - self.decay) * square
         return FlatVarianceFit(
-            model=f"EWMA({self.decay})",
+            model=self.name,
             origin=values.index[-1],
             next_variance=float(path[-1]),
             periods_per_year=annualisation(returns),
-            _conditional=pd.Series(path[:-1], index=values.index[self.warmup :], name="variance"),
+            _model=self,
+            _next=pd.Series(path, index=values.index[self.warmup - 1 :], name="variance"),
         )
