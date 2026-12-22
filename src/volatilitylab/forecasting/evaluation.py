@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import warnings
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isclose
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from volatilitylab.core.errors import ModelError, ModelWarning
 from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
-from volatilitylab.core.returns import annualisation, checked, positive_integer
-from volatilitylab.forecasting.accuracy import LOSSES, DieboldMariano, Loss, diebold_mariano
+from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.forecasting.accuracy import (
+    LOSSES,
+    DieboldMariano,
+    Loss,
+    ModelConfidenceSet,
+    diebold_mariano,
+    model_confidence_set,
+)
 from volatilitylab.forecasting.proxies import squared_returns
 
 FORMATS = {
@@ -39,6 +47,13 @@ class Evaluation:
     expanding: bool
     refit_every: int
     periods_per_year: int | None
+
+    def between(self, start: str | None = None, end: str | None = None) -> Evaluation:
+        """Keep the forecasts made from ``start`` to ``end``, both included."""
+        forecasts = self.forecasts.loc[start:end]
+        if forecasts.empty:
+            raise ModelError(f"no forecast was made from {start} to {end}")
+        return replace(self, forecasts=forecasts, realized=self.realized.loc[start:end])
 
     @property
     def proxy(self) -> str:
@@ -87,6 +102,10 @@ class Evaluation:
             loss=loss,
         )
 
+    def confidence_set(self, loss: Loss = "qlike", level: float = 0.90) -> ModelConfidenceSet:
+        """Find the models that could be the best one."""
+        return model_confidence_set(self.losses(loss), horizon=self.horizon, level=level, loss=loss)
+
     def __str__(self) -> str:
         dates = [_date(self.forecasts.index[position]) for position in (0, -1)]
         sample = "all past returns, at least" if self.expanding else "the last"
@@ -108,26 +127,78 @@ class Evaluation:
         )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class RollingForecasts:
+    """Forecasts of several models at the same dates, not compared with anything yet.
+
+    ``variance`` has one row per date, and one column per model and step. A row only uses the
+    returns up to its date.
+    """
+
+    variance: pd.DataFrame
+    returns: pd.Series
+    train_size: int
+    expanding: bool
+    refit_every: int
+
+    @property
+    def horizon(self) -> int:
+        """Number of periods each forecast covers."""
+        return len(self.variance.columns.unique("step"))
+
+    def evaluate(self, proxy: pd.Series | None = None, *, horizon: int | None = None) -> Evaluation:
+        """Compare the forecasts with what happened next.
+
+        Args:
+            proxy: Variance of each period, measured after the fact. Its name appears in every
+                report. Squared returns by default.
+            horizon: Number of periods to compare, all of them by default.
+
+        Raises:
+            ModelError: The proxy is unusable, or the forecasts do not reach the horizon.
+        """
+        horizon = self.horizon if horizon is None else positive_integer("horizon", horizon)
+        if horizon > self.horizon:
+            raise ModelError(f"the forecasts only cover {self.horizon} periods, not {horizon}")
+        proxy = squared_returns(self.returns) if proxy is None else proxy
+        measured = _measured(proxy, self.returns.index)
+        windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
+        realized = windows[self.train_size :].mean(axis=1)
+        known = self.variance.iloc[: len(realized)]
+        return Evaluation(
+            forecasts=pd.DataFrame(
+                {
+                    model: known[[model]].iloc[:, :horizon].mean(axis=1)
+                    for model in known.columns.unique("model")
+                }
+            ),
+            realized=pd.Series(realized, index=known.index, name=measured.name),
+            horizon=horizon,
+            train_size=self.train_size,
+            expanding=self.expanding,
+            refit_every=self.refit_every,
+            periods_per_year=annualisation(self.returns),
+        )
+
+
 def walk_forward(
     models: Sequence[VolatilityModel],
     returns: pd.Series,
     *,
-    proxy: pd.Series | None = None,
     horizon: int = 1,
     train_size: int = 1000,
     expanding: bool = True,
     refit_every: int = 21,
-) -> Evaluation:
-    """Compare models on periods they have not seen.
+) -> RollingForecasts:
+    """Make the forecasts each model would have made in the past.
 
     At each date, every model forecasts the next ``horizon`` periods from the returns known
-    at that date. The first forecast comes after ``train_size`` returns.
+    at that date. The first forecast comes after ``train_size`` returns, and the last one
+    after the last return.
 
     Args:
         models: Models to compare.
         returns: Decimal log returns, without missing values.
-        proxy: Variance of each period, measured after the fact. Its name appears in every
-            report. Squared returns by default.
         horizon: Number of periods each forecast covers.
         train_size: Number of returns before the first forecast.
         expanding: Estimate on every past return if true, or on the last ``train_size``.
@@ -147,23 +218,19 @@ def walk_forward(
     if repeated:
         raise ModelError(f"two models are named {repeated[0]}")
     values = checked(returns, train_size + horizon)
-    measured = _measured(squared_returns(values) if proxy is None else proxy, values.index)
 
-    ends = range(train_size, len(values) - horizon + 1)
-    origins = values.index[train_size - 1 : len(values) - horizon]
-    forecasts = {
-        model.name: _forecasts(model, values, ends, horizon, expanding, refit_every)
-        for model in models
-    }
-    windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
-    return Evaluation(
-        forecasts=pd.DataFrame(forecasts, index=origins),
-        realized=pd.Series(windows[train_size:].mean(axis=1), index=origins, name=measured.name),
-        horizon=horizon,
+    ends = range(train_size, len(values) + 1)
+    tables = [_forecasts(model, values, ends, horizon, expanding, refit_every) for model in models]
+    return RollingForecasts(
+        variance=pd.DataFrame(
+            np.hstack(tables),
+            index=values.index[train_size - 1 :],
+            columns=pd.MultiIndex.from_product([names, steps(horizon)], names=["model", "step"]),
+        ),
+        returns=values,
         train_size=train_size,
         expanding=expanding,
         refit_every=refit_every,
-        periods_per_year=annualisation(returns),
     )
 
 
@@ -174,9 +241,9 @@ def _forecasts(
     horizon: int,
     expanding: bool,
     refit_every: int,
-) -> list[float]:
-    """Mean variance forecast at each date. ``ends`` counts the returns known at each one."""
-    means: list[float] = []
+) -> npt.NDArray[np.float64]:
+    """Variance at each date and step. ``ends`` counts the returns known at each date."""
+    tables = []
     warned: list[str] = []
     starts = ends[::refit_every]
     for first in starts:
@@ -187,6 +254,8 @@ def _forecasts(
             warned += messages[:1]
             latest = fitted.apply(returns.iloc[begin : first + dates - 1])
             table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
+            if table.shape != (dates, horizon):
+                raise ModelError(f"expected {dates} dates and {horizon} steps, got {table.shape}")
             if not (np.isfinite(table) & (table > 0)).all():
                 raise ModelError("a forecast is not positive and finite")
             # The later returns must not change a forecast made before them. Only step 1 is
@@ -197,7 +266,7 @@ def _forecasts(
         except ModelError as error:
             error.add_note(f"{model.name}, estimated on returns up to {returns.index[first - 1]}")
             raise
-        means += table.mean(axis=1).tolist()
+        tables.append(table)
     if warned:
         warnings.warn(
             f"{model.name}: {len(warned)} of {len(starts)} estimations gave a warning, "
@@ -205,7 +274,7 @@ def _forecasts(
             ModelWarning,
             stacklevel=3,
         )
-    return means
+    return np.concatenate(tables)
 
 
 def _estimated(

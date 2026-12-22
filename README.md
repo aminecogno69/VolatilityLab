@@ -80,16 +80,17 @@ pip install git+https://github.com/aminecogno69/VolatilityLab
 ```
 
 `walk_forward` asks every model for forecasts at the same dates, with only the returns known at each
-date:
+date, and `evaluate` compares them with what happened:
 
 ```python
 from volatilitylab.forecasting import walk_forward
 from volatilitylab.volatility import GJRGARCHModel
 
 models = [HistoricalVolatility(), EWMA(), GARCHModel(), GJRGARCHModel()]
-result = walk_forward(models, data.returns, refit_every=63)
+result = walk_forward(models, data.returns, refit_every=63).evaluate()
 print(result)
 print(result.diebold_mariano("GARCH(1,1)", "EWMA(0.94)"))
+print(result.confidence_set())
 ```
 
 ```text
@@ -104,12 +105,14 @@ GJR-GARCH(1,1,1)         -8.3775 1.917e-08         0.0793          0.0967
 EWMA(0.94)               -8.3665 1.924e-08         0.0782          0.0959
 HistoricalVolatility(21) -8.3480 1.979e-08         0.0782          0.0970
 GARCH(1,1) against EWMA(0.94): QLIKE difference -0.01129, t = -1.82, p = 0.074, 1515 forecasts
+90% confidence set, QLIKE, 1515 forecasts: GARCH(1,1), GJR-GARCH(1,1,1), EWMA(0.94)
 ```
 
 Lower is better. `qlike` and `mse` rank models, while a noisy proxy distorts the errors on volatility.
 The model that generated the sample comes first, as it should, but its gap with EWMA could still be
-luck. [Comparing models](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/comparison.md)
-explains the protocol, the scores and the test.
+luck. The confidence set keeps every model that could be the best one.
+[Comparing models](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/comparison.md) explains
+the protocol, the scores and the tests.
 
 ## What it guards against
 
@@ -122,7 +125,7 @@ explains the protocol, the scores and the test.
   reported in `data.quality`, never corrected.
 - **Hidden randomness.** EGARCH and APARCH forecasts beyond one step are simulated, and record their
   seed.
-- **Lucky rankings.** Every comparison names its proxy, its dates and its settings, and a test shows
+- **Lucky rankings.** Every comparison names its proxy, its dates and its settings, and tests show
   whether a gap could be luck.
 
 ## Limits

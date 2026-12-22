@@ -1,18 +1,19 @@
 import math
 import warnings
-from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
 import pytest
 from scipy import stats
-from tests.helpers import utc
+from tests.helpers import Fitted, Stub, utc
 
 from volatilitylab import MarketData
-from volatilitylab.core import ModelError, ModelWarning, VarianceForecast
+from volatilitylab.core import ModelError, ModelWarning
 from volatilitylab.forecasting import (
     diebold_mariano,
+    model_confidence_set,
     range_variance,
+    rescaled,
     squared_returns,
     walk_forward,
 )
@@ -20,45 +21,11 @@ from volatilitylab.forecasting.accuracy import LOSSES
 from volatilitylab.volatility import (
     EWMA,
     APARCHModel,
+    EGARCHModel,
     GARCHModel,
     GJRGARCHModel,
     HistoricalVolatility,
 )
-
-
-@dataclass(frozen=True)
-class Fitted:
-    """Fitted stub: step k is k times (mean square seen by ``fit`` + latest square)."""
-
-    level: float
-    seen: pd.Series
-    calls: list
-
-    def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
-        latest = self.level + self.seen.iloc[-dates:] ** 2
-        return pd.DataFrame({step: step * latest for step in range(1, horizon + 1)})
-
-    def forecast(self, horizon: int = 1) -> VarianceForecast:
-        values = self.rolling_forecast(horizon).iloc[-1]
-        return VarianceForecast("Stub", self.seen.index[-1], values)
-
-    def apply(self, returns: pd.Series) -> "Fitted":
-        self.calls.append(("apply", returns))
-        return type(self)(self.level, returns, self.calls)
-
-
-@dataclass(frozen=True)
-class Stub:
-    name: str = "Stub"
-    result: type = Fitted
-    calls: list = field(default_factory=list)
-
-    def fit(self, returns: pd.Series) -> Fitted:
-        self.calls.append(("fit", returns))
-        return self.result(float((returns**2).mean()), returns, self.calls)
-
-    def seen(self, kind: str) -> list[pd.Series]:
-        return [returns for name, returns in self.calls if name == kind]
 
 
 def series(size: int = 60, seed: int = 0) -> pd.Series:
@@ -68,11 +35,14 @@ def series(size: int = 60, seed: int = 0) -> pd.Series:
 
 def test_forecasts_are_dated_and_aligned_with_what_happened_next() -> None:
     returns, model = series(), Stub()
-    result = walk_forward([model], returns, horizon=2, train_size=50, refit_every=4)
+    forecasts = walk_forward([model], returns, horizon=2, train_size=50, refit_every=4)
     assert [len(known) for known in model.seen("fit")] == [50, 54, 58]
-    assert [len(known) for known in model.seen("apply")] == [53, 57, 58]
+    assert [len(known) for known in model.seen("apply")] == [53, 57, 60]
     for known in model.seen("fit") + model.seen("apply"):
         pd.testing.assert_series_equal(known, returns.iloc[: len(known)])
+    assert forecasts.variance.index.equals(returns.index[49:])
+    assert list(forecasts.variance.columns) == [("Stub", 1), ("Stub", 2)]
+    result = forecasts.evaluate()
     assert result.forecasts.index.equals(returns.index[49:58])
     assert result.realized.index.equals(returns.index[49:58])
 
@@ -84,6 +54,36 @@ def test_forecasts_are_dated_and_aligned_with_what_happened_next() -> None:
         assert result.forecasts["Stub"].iloc[row] == pytest.approx(expected, rel=1e-12)
         happened = (squares[last + 1] + squares[last + 2]) / 2
         assert result.realized.iloc[row] == pytest.approx(happened, rel=1e-12)
+
+
+def test_the_same_forecasts_serve_shorter_horizons_and_other_proxies(asymmetric) -> None:
+    returns = asymmetric.iloc[:310]
+    models = [EWMA(), GJRGARCHModel(), EGARCHModel(), APARCHModel()]
+    proxy = (returns.abs() / 100).rename("another proxy")
+    longest = walk_forward(models, returns, horizon=3, train_size=300)
+    for horizon in (1, 2, 3):
+        direct = walk_forward(models, returns, horizon=horizon, train_size=300).evaluate(proxy)
+        reused = longest.evaluate(proxy, horizon=horizon)
+        assert (reused.horizon, reused.proxy, len(reused.forecasts)) == (
+            horizon,
+            "another proxy",
+            11 - horizon,
+        )
+        pd.testing.assert_frame_equal(reused.forecasts, direct.forecasts, rtol=1e-12)
+        pd.testing.assert_series_equal(reused.realized, direct.realized)
+    with pytest.raises(ModelError, match="only cover 3 periods"):
+        longest.evaluate(horizon=4)
+
+
+def test_a_period_keeps_the_forecasts_made_in_it() -> None:
+    result = walk_forward([EWMA(), HistoricalVolatility(5)], series(), train_size=30).evaluate()
+    part = result.between("2024-02-05", "2024-02-10")
+    pd.testing.assert_frame_equal(part.forecasts, result.forecasts.iloc[6:12])
+    pd.testing.assert_series_equal(part.realized, result.realized.iloc[6:12])
+    assert "6 forecasts from 2024-02-05 to 2024-02-10" in str(part)
+    assert len(result.between(end="2024-02-10").forecasts) == 12
+    with pytest.raises(ModelError, match="no forecast"):
+        result.between("2025-01-01")
 
 
 def test_rolling_estimation_has_a_constant_size() -> None:
@@ -102,7 +102,7 @@ def test_forecasts_match_the_models_used_one_date_at_a_time(
     models = [HistoricalVolatility(), EWMA(), GARCHModel(), GJRGARCHModel(), APARCHModel()]
     result = walk_forward(
         models, returns, horizon=horizon, train_size=300, refit_every=3, expanding=expanding
-    )
+    ).evaluate()
     assert len(result.forecasts) == 5
     for model in models:
         simulated = horizon > 1 and isinstance(model, APARCHModel)
@@ -139,10 +139,19 @@ def test_one_impossible_variance_is_refused(value: float) -> None:
     assert "2024-01-30" in error.value.__notes__[0]
 
 
+def test_a_table_of_the_wrong_shape_is_refused() -> None:
+    class Short(Fitted):
+        def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
+            return super().rolling_forecast(horizon, 1)
+
+    with pytest.raises(ModelError, match="expected 21 dates and 1 steps"):
+        walk_forward([Stub(result=Short)], series(), train_size=30)
+
+
 def test_the_shortest_training_sample_is_enough() -> None:
     result = walk_forward([HistoricalVolatility(21)], series(), train_size=21, refit_every=30)
-    expected = series().rolling(21).var().iloc[20:-1]
-    np.testing.assert_allclose(result.forecasts.iloc[:, 0], expected, rtol=1e-12)
+    expected = series().rolling(21).var().iloc[20:]
+    np.testing.assert_allclose(result.variance.iloc[:, 0], expected, rtol=1e-12)
 
 
 def test_later_returns_never_change_a_forecast(asymmetric) -> None:
@@ -155,15 +164,15 @@ def test_later_returns_never_change_a_forecast(asymmetric) -> None:
     )
     known = returns.index[309]
     pd.testing.assert_frame_equal(
-        first.forecasts.loc[:known], second.forecasts.loc[:known], check_exact=True
+        first.variance.loc[:known], second.variance.loc[:known], check_exact=True
     )
-    assert not first.forecasts.loc[known:].iloc[1:].equals(second.forecasts.loc[known:].iloc[1:])
+    assert not first.variance.loc[known:].iloc[1:].equals(second.variance.loc[known:].iloc[1:])
 
 
 def test_scores_match_their_definitions() -> None:
     returns = series()
     returns.attrs["periods_per_year"] = 252
-    result = walk_forward([EWMA(), HistoricalVolatility(5)], returns, train_size=30)
+    result = walk_forward([EWMA(), HistoricalVolatility(5)], returns, train_size=30).evaluate()
     scores = result.scores()
     assert list(scores["qlike"]) == sorted(scores["qlike"])
     for name in ("EWMA(0.94)", "HistoricalVolatility(5)"):
@@ -200,9 +209,10 @@ def test_a_noisy_unbiased_proxy_keeps_the_true_ranking(loss: str) -> None:
 
 def test_the_model_that_made_the_data_wins(asymmetric) -> None:
     models = [HistoricalVolatility(), EWMA(), GARCHModel(), GJRGARCHModel()]
-    result = walk_forward(models, asymmetric, train_size=2000, refit_every=1000)
+    result = walk_forward(models, asymmetric, train_size=2000, refit_every=1000).evaluate()
     names = [model.name for model in reversed(models)]
     assert list(result.scores().index) == names
+    assert result.confidence_set().models == ("GJR-GARCH(1,1,1)",)
     for name in names[1:]:
         test = result.diebold_mariano(names[0], name)
         assert test.mean_difference < 0
@@ -256,8 +266,58 @@ def test_diebold_mariano_needs_enough_different_losses() -> None:
         diebold_mariano(losses, np.where(losses == 3, np.nan, losses))
 
 
+def test_the_confidence_set_of_two_models_is_the_diebold_mariano_test() -> None:
+    first, second = np.random.default_rng(6).gamma(2, size=(2, 400))
+    second += 0.2
+    test = diebold_mariano(first, second, horizon=5)
+    losses = pd.DataFrame({"A": second, "B": first})
+    chosen = model_confidence_set(losses, horizon=5, simulations=100_000)
+    assert 0.001 < test.p_value < 0.1
+    assert list(chosen.p_values) == ["B", "A"]
+    assert chosen.p_values["A"] == pytest.approx(test.p_value, abs=0.003)
+    assert (chosen.observations, chosen.degrees) == (test.observations, test.degrees)
+
+
+@pytest.mark.parametrize("horizon", [1, 5, 21])
+def test_the_confidence_set_rarely_loses_an_equal_model(horizon: int) -> None:
+    rng = np.random.default_rng(horizon)
+    lost = 0
+    for seed in range(400):
+        noise = rng.standard_normal((500 + horizon, 5)) * [0.2, 0.5, 1, 1, 2]
+        paths = np.lib.stride_tricks.sliding_window_view(noise, horizon, axis=0).mean(axis=2)
+        losses = pd.DataFrame(paths)
+        chosen = model_confidence_set(losses, horizon=horizon, simulations=500, seed=seed)
+        lost += len(chosen.models) < 5
+    assert 0.06 < lost / 400 < 0.16
+
+
+def test_the_confidence_set_starts_with_the_best_model() -> None:
+    rng = np.random.default_rng(7)
+    common = rng.standard_normal((1000, 1))
+    noise = common + 0.1 * rng.standard_normal((1000, 4))
+    losses = pd.DataFrame(noise + np.array([0.05, 0.0, 0.002, 0.2]), columns=list("ABCD"))
+    chosen = model_confidence_set(losses, loss="qlike")
+    assert list(chosen.p_values) == ["B", "C", "A", "D"]
+    assert chosen.models == ("B", "C")
+    assert str(chosen) == "90% confidence set, QLIKE, 1000 forecasts: B, C"
+    assert model_confidence_set(losses, loss="qlike") == chosen
+    assert model_confidence_set(losses[["D"]]).models == ("D",)
+
+
+def test_the_confidence_set_needs_different_losses() -> None:
+    losses = pd.DataFrame(np.random.default_rng(8).standard_normal((100, 3)), columns=list("ABC"))
+    with pytest.raises(ModelError, match="too few"):
+        model_confidence_set(losses, horizon=21)
+    with pytest.raises(ModelError, match="same losses"):
+        model_confidence_set(losses.assign(D=losses["A"]))
+    with pytest.raises(ModelError, match="finite"):
+        model_confidence_set(losses.mask(losses > 2))
+    with pytest.raises(ModelError, match="level"):
+        model_confidence_set(losses, level=90)
+
+
 def test_unknown_names_are_refused() -> None:
-    result = walk_forward([EWMA(), HistoricalVolatility(5)], series(80), train_size=30)
+    result = walk_forward([EWMA(), HistoricalVolatility(5)], series(80), train_size=30).evaluate()
     with pytest.raises(ModelError, match="GARCH"):
         result.diebold_mariano("EWMA(0.94)", "GARCH(1,1)")
     with pytest.raises(ModelError, match="mae"):
@@ -267,7 +327,8 @@ def test_unknown_names_are_refused() -> None:
 def test_the_report_states_the_protocol() -> None:
     returns = series(80)
     returns.attrs["periods_per_year"] = 365
-    result = walk_forward([EWMA(), HistoricalVolatility(5)], returns, horizon=2, train_size=30)
+    forecasts = walk_forward([EWMA(), HistoricalVolatility(5)], returns, horizon=2, train_size=30)
+    result = forecasts.evaluate()
     report = str(result)
     for text in (
         "49 forecasts",
@@ -296,9 +357,6 @@ def test_the_report_states_the_protocol() -> None:
         ({"refit_every": 0}, "refit_every"),
         ({"horizon": 0}, "horizon"),
         ({"returns": series().mask(series().index == "2024-02-20")}, "missing"),
-        ({"proxy": (series() ** 2).rename("p").iloc[:-1]}, "proxy"),
-        ({"proxy": series().rename("p")}, "negative"),
-        ({"proxy": series() ** 2}, "name"),
     ],
 )
 def test_unusable_settings_are_refused(options: dict, message: str) -> None:
@@ -306,6 +364,20 @@ def test_unusable_settings_are_refused(options: dict, message: str) -> None:
     models, returns = settings.pop("models"), settings.pop("returns")
     with pytest.raises(ModelError, match=message):
         walk_forward(models, returns, **settings)
+
+
+@pytest.mark.parametrize(
+    ("proxy", "message"),
+    [
+        ((series() ** 2).rename("p").iloc[:-1], "proxy"),
+        (series().rename("p"), "negative"),
+        (series() ** 2, "name"),
+    ],
+)
+def test_unusable_proxies_are_refused(proxy: pd.Series, message: str) -> None:
+    forecasts = walk_forward([EWMA()], series(), train_size=30)
+    with pytest.raises(ModelError, match=message):
+        forecasts.evaluate(proxy)
 
 
 def test_a_failed_estimation_says_when() -> None:
@@ -334,10 +406,10 @@ def test_repeated_warnings_become_one() -> None:
         walk_forward([Worried()], series(), train_size=30, refit_every=10)
     doubts = [item for item in caught if item.category is ModelWarning]
     assert len(doubts) == 1
-    assert "2 of 3" in str(doubts[0].message)
+    assert "3 of 4" in str(doubts[0].message)
     assert "doubt after 40 returns" in str(doubts[0].message)
     assert doubts[0].filename == __file__
-    assert sum(item.category is FutureWarning for item in caught) == 3
+    assert sum(item.category is FutureWarning for item in caught) == 4
 
 
 def test_range_variance_matches_the_formula() -> None:
@@ -384,3 +456,11 @@ def test_proxies_are_unbiased_and_the_range_is_less_noisy() -> None:
     assert square.mean() == pytest.approx(truth, rel=0.08)
     assert spread.mean() == pytest.approx(truth, rel=0.06)
     assert spread.std() < 0.6 * square.std()
+
+
+def test_a_rescaled_proxy_has_the_level_of_squared_returns() -> None:
+    returns = series()
+    proxy = (returns**2 * 0.8).rename("half a day")
+    corrected = rescaled(proxy, returns)
+    assert corrected.name == "half a day, multiplied by 1.250"
+    np.testing.assert_allclose(corrected, returns**2, rtol=1e-12)

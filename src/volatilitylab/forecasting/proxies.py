@@ -26,3 +26,13 @@ def range_variance(data: MarketData) -> pd.Series:
     session = np.log(bars["high"] / bars["low"]) ** 2 / (4 * np.log(2))
     variance: pd.Series = overnight**2 + session
     return variance.rename("squared overnight return plus Parkinson range")
+
+
+def rescaled(proxy: pd.Series, returns: pd.Series) -> pd.Series:
+    """Multiply a proxy so that its mean equals the mean squared return.
+
+    It removes a constant bias, as Hansen and Lunde (2005) do for intraday data. The factor
+    uses every date, and is part of the new name.
+    """
+    factor = float((returns**2).mean() / proxy.mean())
+    return (proxy * factor).rename(f"{proxy.name}, multiplied by {factor:.3f}")

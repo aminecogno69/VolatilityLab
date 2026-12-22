@@ -5,8 +5,10 @@ The API can change between minor versions until 1.0.
 ## 0.2.0 (unreleased)
 
 - GJR-GARCH and APARCH models.
-- `walk_forward` compares models out of sample, with QLIKE and MSE scores, a named proxy and a
-  Diebold-Mariano test.
+- `walk_forward` makes the forecasts of several models out of sample. `evaluate` compares them with a
+  named proxy, with QLIKE and MSE scores, a Diebold-Mariano test and a model confidence set.
+- EGARCH forecasts beyond one step use other random draws. With the same seed, they differ slightly
+  from version 0.1.0.
 - Every model has a `name`, and every fit has `apply` and `rolling_forecast`. Custom models need them
   too.
 
