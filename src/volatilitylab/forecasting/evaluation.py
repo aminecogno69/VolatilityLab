@@ -11,7 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
-from volatilitylab.core.errors import ModelError, ModelWarning
+from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 from volatilitylab.forecasting.accuracy import (
@@ -203,7 +203,8 @@ def walk_forward(
         train_size: Number of returns before the first forecast.
         expanding: Estimate on every past return if true, or on the last ``train_size``.
         refit_every: Periods between two estimations. In between, the parameters stay the
-            same and the models read the new returns.
+            same and the models read the new returns. They also stay the same, with a
+            ``ModelWarning``, when an estimation does not converge.
 
     Raises:
         ModelError: The settings or the data are unusable, or a model fails.
@@ -244,14 +245,23 @@ def _forecasts(
 ) -> npt.NDArray[np.float64]:
     """Variance at each date and step. ``ends`` counts the returns known at each date."""
     tables = []
+    failed: list[str] = []
     warned: list[str] = []
+    fitted: FittedVolatilityModel | None = None
     starts = ends[::refit_every]
     for first in starts:
         begin = 0 if expanding else first - ends.start
         dates = min(refit_every, ends.stop - first)
+        origin = _date(returns.index[first - 1])
         try:
-            fitted, messages = _estimated(model, returns.iloc[begin:first])
-            warned += messages[:1]
+            try:
+                fitted, messages = _estimated(model, returns.iloc[begin:first])
+                warned += [f"{origin}: {message}" for message in messages[:1]]
+            except ConvergenceError as error:
+                if fitted is None:
+                    raise
+                fitted = fitted.apply(returns.iloc[begin:first])
+                failed.append(f"{origin}: {error}")
             latest = fitted.apply(returns.iloc[begin : first + dates - 1])
             table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
             if table.shape != (dates, horizon):
@@ -264,16 +274,20 @@ def _forecasts(
             if not isclose(table[0, 0], known, rel_tol=1e-6):
                 raise ModelError("a rolling forecast uses returns that were not known yet")
         except ModelError as error:
-            error.add_note(f"{model.name}, estimated on returns up to {returns.index[first - 1]}")
+            error.add_note(f"{model.name}, estimated on returns up to {origin}")
             raise
         tables.append(table)
-    if warned:
-        warnings.warn(
-            f"{model.name}: {len(warned)} of {len(starts)} estimations gave a warning, "
-            f"the first one is '{warned[0]}'",
-            ModelWarning,
-            stacklevel=3,
-        )
+    for messages, what in (
+        (failed, "failed and kept the previous parameters"),
+        (warned, "gave a warning"),
+    ):
+        if messages:
+            warnings.warn(
+                f"{model.name}: {len(messages)} of {len(starts)} estimations {what}, "
+                f"the first one on {messages[0]}",
+                ModelWarning,
+                stacklevel=3,
+            )
     return np.concatenate(tables)
 
 

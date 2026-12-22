@@ -32,7 +32,8 @@ print(next_day.between("2020-01-01", "2020-12-31"))
 1. The first forecast is made after `train_size` returns, 1000 by default.
 2. Parameters are estimated every `refit_every` periods, 21 by default, on every past return. With
    `expanding=False`, only the last `train_size` returns are used.
-3. Between two estimations, the parameters stay the same and the models read each new return.
+3. Between two estimations, the parameters stay the same and the models read each new return. They
+   also stay the same when an estimation does not converge, and a warning says how often it happened.
 4. Each forecast is the mean variance over the next `horizon` periods. It is dated by the last return
    it could use.
 

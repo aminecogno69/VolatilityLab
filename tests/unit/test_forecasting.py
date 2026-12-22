@@ -8,7 +8,7 @@ from scipy import stats
 from tests.helpers import Fitted, Stub, utc
 
 from volatilitylab import MarketData
-from volatilitylab.core import ModelError, ModelWarning
+from volatilitylab.core import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.forecasting import (
     diebold_mariano,
     model_confidence_set,
@@ -380,16 +380,40 @@ def test_unusable_proxies_are_refused(proxy: pd.Series, message: str) -> None:
         forecasts.evaluate(proxy)
 
 
-def test_a_failed_estimation_says_when() -> None:
+@pytest.mark.parametrize(
+    ("error", "size", "date"),
+    [(ModelError, 41, "2024-02-10"), (ConvergenceError, 30, "2024-01-30")],
+)
+def test_a_failed_estimation_says_when(error: type[ModelError], size: int, date: str) -> None:
     class Failing(Stub):
         def fit(self, returns: pd.Series) -> Fitted:
-            if len(returns) > 40:
-                raise ModelError("no solution")
+            if len(returns) == size:
+                raise error("no solution")
             return super().fit(returns)
 
-    with pytest.raises(ModelError, match="no solution") as error:
+    with pytest.raises(error, match="no solution") as caught:
         walk_forward([Failing()], series(), train_size=30, refit_every=11)
-    assert "2024-02-10" in error.value.__notes__[0]
+    assert date in caught.value.__notes__[0]
+
+
+@pytest.mark.parametrize("expanding", [True, False])
+def test_a_model_that_does_not_converge_keeps_its_parameters(expanding: bool) -> None:
+    class Unsure(Stub):
+        def fit(self, returns: pd.Series) -> Fitted:
+            if returns.index[-1] == pd.Timestamp("2024-02-09"):
+                raise ConvergenceError("no solution")
+            return super().fit(returns)
+
+    returns, options = series(), {"train_size": 30, "refit_every": 10, "expanding": expanding}
+    with pytest.warns(ModelWarning, match="1 of 4 estimations failed") as caught:
+        table = walk_forward([Unsure()], returns, **options).variance["Stub"]
+    assert "2024-02-09: no solution" in str(caught[0].message)
+    assert caught[0].filename == __file__
+    kept = table.loc["2024-02-09":"2024-02-18"]
+    expected = (returns.iloc[:30] ** 2).mean() + returns.loc[kept.index] ** 2
+    np.testing.assert_allclose(kept[1], expected)
+    usual = walk_forward([Stub()], returns, **options).variance["Stub"]
+    pd.testing.assert_frame_equal(table.drop(kept.index), usual.drop(kept.index))
 
 
 def test_repeated_warnings_become_one() -> None:
@@ -407,7 +431,7 @@ def test_repeated_warnings_become_one() -> None:
     doubts = [item for item in caught if item.category is ModelWarning]
     assert len(doubts) == 1
     assert "3 of 4" in str(doubts[0].message)
-    assert "doubt after 40 returns" in str(doubts[0].message)
+    assert "2024-02-09: doubt after 40 returns" in str(doubts[0].message)
     assert doubts[0].filename == __file__
     assert sum(item.category is FutureWarning for item in caught) == 4
 
