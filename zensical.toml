@@ -1,6 +1,7 @@
 [project]
 site_name = "VolatilityLab"
 site_description = "Reproducible volatility research in Python"
+site_url = "https://aminecogno69.github.io/VolatilityLab/"
 repo_url = "https://github.com/aminecogno69/VolatilityLab"
 nav = [
     { "Home" = "index.md" },
@@ -15,6 +16,9 @@ nav = [
     { "Architecture" = "architecture.md" },
     { "API" = "api.md" },
 ]
+
+[project.theme]
+font = false # the fonts of the reader, so no page asks Google for a file
 
 [project.plugins.mkdocstrings.handlers.python]
 paths = ["src"]
