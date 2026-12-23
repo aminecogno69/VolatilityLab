@@ -12,9 +12,13 @@ data = load_sample()
 forecasts = walk_forward([EWMA(), GARCHModel()], data.returns, horizon=5)
 result = forecasts.evaluate()
 print(result)
-print(result.diebold_mariano("GARCH(1,1)", "EWMA(0.94)"))
+print(result.compare("GARCH(1,1)", "EWMA(0.94)"))
 print(result.confidence_set())
 ```
+
+`compare` asks three tests whether the gap between two models can be luck. Its answer is a gap, no gap, or
+that statistical inference is not reliable, and it says why. [Which test to trust](accuracy-tests.md)
+explains its criteria.
 
 The report gives the dates, the horizon, the proxy and the estimation settings with the scores. Quote
 them with any number you publish.
@@ -122,7 +126,7 @@ still finds a gap. The columns give the number of forecasts and the horizon:
 With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
 Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
 But the test has two weak points. [Which test to trust](accuracy-tests.md) compares it with six others, and
-gives a rule for the gaps that matter.
+gives a rule for the gaps that matter. `result.compare(first, second)` applies this rule.
 
 **Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
 Student t distribution with 3.2 degrees of freedom, close to the daily returns of bitcoin, and squared
@@ -148,8 +152,9 @@ believes. With normal shocks and errors of the same size:
 
 So when the forecasts of two models stay apart for months, a p-value just below 5% is weak evidence
 too. The autocorrelation of the logarithm of their ratio shows how long they do. With a precise measure,
-such as a realized variance, less noise hides these gaps, and the test is wrong up to 38% of the time.
-`degrees=8` corrects most of it, in `diebold_mariano` and in `confidence_set`.
+such as a realized variance, less noise hides these gaps, and the test is wrong much more often.
+`degrees=8` corrects a part of it, in `diebold_mariano` and in `confidence_set`, but not when the gaps last
+for a large part of the sample.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
@@ -180,6 +185,8 @@ aim is 10%:
 - **Many comparisons.** Among twenty pairs without any real gap, one is expected below 5%. The
   confidence set allows for the number of its models, so it can keep a model that is significantly
   worse than another one. It does not allow for several assets or horizons.
+- **Other periods.** Every test describes the period studied. A gap that holds in one period can disappear
+  or change its sign in another one.
 - **Revised prices.** The returns come from the latest version of each bar. If a source corrected a
   price later, the models see the corrected one.
 - **Speed.** Most of the time goes to the estimations, and to the simulations of EGARCH and APARCH

@@ -9,7 +9,7 @@ how often the confidence set loses one of six. docs/comparison.md explains the r
 about a minute and downloads nothing.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 
@@ -29,6 +29,13 @@ SIZES, HORIZONS = (365, 2000), (1, 5, 21)
 ARCH, GARCH, WARM_UP = 0.10, 0.88, 500
 FREEDOM = 3.2  # of the extreme shocks: the estimate of GARCH(1,1) on bitcoin, with a Student t
 SHOCKS = ("Normal", "Extreme")
+# What multiplies the variance of a whole day, with a mean of 1. No forecast can know it, and both
+# the return of the day and the precise measure of its variance contain it.
+SURPRISES: dict[str, Callable[[np.random.Generator, int], FloatArray]] = {
+    "Normal": lambda rng, markets: np.ones(markets),
+    "Moderate": lambda rng, markets: np.exp(0.5 * rng.standard_normal(markets) - 0.125),
+    "Extreme": lambda rng, markets: (FREEDOM - 2) / rng.chisquare(FREEDOM, markets),
+}
 # Each forecaster multiplies the true variance by the exponential of an error, with this mean and
 # this standard deviation. Both have the same expected QLIKE: mean + exp(deviation**2 / 2 - mean),
 # beyond the logarithm of the variance.
@@ -37,7 +44,8 @@ FORECASTERS = {
     "one noisy, one 27% too low": ((0.06125, 0.35), (-0.31266, 0.1)),
 }
 # Share of the errors that remains after a day, by the time that they need to halve.
-REMAINS = {"7 days": 0.9, "23 days": 0.97, "69 days": 0.99}
+REMAINS = {"7 days": 0.9, "23 days": 0.97, "69 days": 0.99, "139 days": 0.995, "231 days": 0.997}
+TABLE = ("7 days", "23 days", "69 days")
 
 
 def simulate(
@@ -54,8 +62,9 @@ def simulate(
     """Measured variance of each day, and mean variance that each forecaster expects before it.
 
     The variance follows a GARCH(1,1). The measure is the squared return of the day, or the
-    realized variance of several returns in the day. The first axis of the forecasts has one row
-    per forecaster. The last axis of both arrays has one column per market.
+    realized variance of several returns in the day, and an extreme day is extreme for both. The
+    first axis of the forecasts has one row per forecaster. The last axis of both arrays has one
+    column per market.
     """
     mean, deviation = np.array(forecasters).T[:, :, None]
     remains = REMAINS[halving]
@@ -65,14 +74,17 @@ def simulate(
     measured, forecasts = [], []
     for _ in range(WARM_UP + size + horizon):
         forecasts.append((1 + fall * (variance - 1)) * np.exp(mean + error))
-        if shocks == "Normal":
-            shock = rng.standard_normal(markets)
-        else:
-            shock = rng.standard_t(FREEDOM, markets) * np.sqrt(1 - 2 / FREEDOM)
-        square = variance * shock**2
         if prices > 1:
-            measured.append(variance * rng.chisquare(prices, markets) / prices)
+            surprise = SURPRISES[shocks](rng, markets)
+            square = variance * surprise * rng.standard_normal(markets) ** 2
+            others = variance * surprise * rng.chisquare(prices - 1, markets)
+            measured.append((square + others) / prices)
         else:
+            if shocks == "Extreme":
+                shock = rng.standard_t(FREEDOM, markets) * np.sqrt(1 - 2 / FREEDOM)
+            else:
+                shock = np.sqrt(SURPRISES[shocks](rng, markets)) * rng.standard_normal(markets)
+            square = variance * shock**2
             measured.append(square)
         variance = 1 - ARCH - GARCH + ARCH * square + GARCH * variance
         fresh = np.sqrt(1 - remains**2) * deviation * rng.standard_normal(error.shape)
@@ -208,7 +220,7 @@ def main() -> None:
     """Simulate every setting, and print the tables."""
     cases, settings = list(product(SHOCKS, FORECASTERS)), list(product(SIZES, HORIZONS))
     jobs = [(*setting, *case) for case in cases for setting in settings]
-    usual, *longer = REMAINS
+    usual, *longer = TABLE
     slow = [(*setting, *cases[0], halving) for halving in longer for setting in settings]
     with ProcessPoolExecutor() as pool:
         gaps = dict(zip(jobs, pool.map(alarms, *zip(*jobs, strict=True)), strict=True))

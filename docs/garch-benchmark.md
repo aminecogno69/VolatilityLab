@@ -72,6 +72,9 @@ On the euro and the yen, each cell covers 4 comparisons:
   often move together.
 - The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 31 of 32
   cases when the years are split into four periods.
+- These results come from the usual test alone. [Which test to trust](accuracy-tests.md) shows that a p-value
+  just below 5% is weak evidence when returns are extreme, or when the forecasts of two models stay apart for
+  months. The next version of this benchmark will ask the three tests of `compare`.
 - A larger gap can still be luck. On the yen, EWMA is ahead by 0.033 with the last 1,000 returns, but
   the p-value is 0.267, and GARCH(1,1) is ahead with every past return.
 

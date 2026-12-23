@@ -30,10 +30,13 @@ The API can change between minor versions until 1.0.
 - The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
   boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
   the small sample correction of the test, and how often it finds a gap that does not exist.
-- `subsampling_test` is a second test of accuracy, for extreme returns, and `degrees=8` makes the
-  Diebold-Mariano test and the confidence set allow gaps that last for months. The usual tests do not
-  change. A new page of the documentation compares seven tests on invented markets, with their false gaps
-  and the real ones that they miss.
+- `result.compare(first, second)` asks three tests whether the gap between two models can be luck. It
+  answers a gap, no gap, or that statistical inference is not reliable, from criteria that are written
+  in the documentation. A new page shows how often the tests are wrong on invented markets, and what
+  no criterion can see.
+- `subsampling_test` is a second test of accuracy, for extreme returns. `degrees=8` gives fewer false gaps
+  with the Diebold-Mariano test and the confidence set when gaps last. The usual tests do not change.
+- `model_confidence_set` refuses two columns with the same name, instead of dropping one of them.
 - `losses(loss, by_period=True)` shares the loss of each forecast between the periods that it covers.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.

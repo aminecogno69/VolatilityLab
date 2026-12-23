@@ -31,6 +31,7 @@ MARKETS, MARKETS_FOR_THE_SET = 4000, 1000
 SETTINGS = ((500, 1), (500, 21), (2000, 1), (2000, 21))
 LONGER = tuple(product((1, 21), (500, 1000, 2000, 4000)))
 FEW, GROUPS, DRAWS = 8, 8, 399
+MANY = 20  # forecasters in the largest confidence set
 LENGTHS = (1.5, 3, 4.5)  # of the blocks, in square roots of the number of days
 GAP = 2  # size of the real gaps, in standard errors of the mean gap
 GAPS = (1, 2, 3, 4, 5)
@@ -281,13 +282,13 @@ def by_length(name: str, size: int, horizon: int) -> dict[float, list[float]]:
     return found
 
 
-def lost(name: str, size: int, horizon: int, degrees: int | None) -> float:
-    """Share of the markets where the 90% confidence set loses one of six forecasters."""
+def lost(name: str, size: int, horizon: int, degrees: int | None, models: int = 6) -> float:
+    """Share of the markets where the 90% confidence set loses one of the forecasters."""
     case = SITUATIONS[name]
-    rng = np.random.default_rng([size, horizon, list(SITUATIONS).index(name), 6])
+    rng = np.random.default_rng([size, horizon, list(SITUATIONS).index(name), models])
     measured, known = simulate(
         rng,
-        case.forecasters * 3,
+        case.forecasters * (models // 2),
         size,
         horizon,
         shocks=case.shocks,
@@ -304,7 +305,7 @@ def lost(name: str, size: int, horizon: int, degrees: int | None) -> float:
         )
         for one in losses
     ]
-    return float(np.mean(np.array(kept) < 6))
+    return float(np.mean(np.array(kept) < models))
 
 
 def table(head: list[str], rows: dict[str, list[float]]) -> str:
@@ -329,8 +330,8 @@ def main() -> None:
     hard = ("Extreme returns, one model too low", "Errors halve in 69 days, precise measure")
     more = [(name, size, horizon, OURS, False) for name in SITUATIONS for horizon, size in LONGER]
     sets = [
-        (name, *setting, most)
-        for name in ("Ordinary", *hard)
+        (name, *setting, most, models)
+        for name, models in (("Ordinary", 6), ("Ordinary", MANY), *((name, 6) for name in hard))
         for most in (None, FEW)
         for setting in SETTINGS
     ]
@@ -378,12 +379,12 @@ def main() -> None:
     print(table(["Situation", *head], rows))
     print("\nReal gaps found in the ordinary situation, by size in standard errors: 2,000, 1 day\n")
     print(table(["Test", *map(str, GAPS)], real))
-    print("\nThe confidence set loses at least one of six good forecasters\n")
+    print("\nThe confidence set loses at least one good forecaster\n")
     rows = {
-        f"{name}, {'8 cosines' if most else 'cosines'}": [
-            without[name, *setting, most] for setting in SETTINGS
+        f"{name}, {models} models, {'8 cosines' if most else 'cosines'}": [
+            without[name, *setting, most, models] for setting in SETTINGS
         ]
-        for name, *_, most in sets
+        for name, *_, most, models in sets
     }
     print(
         table(

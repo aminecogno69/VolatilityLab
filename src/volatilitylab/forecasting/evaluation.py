@@ -14,13 +14,16 @@ from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 from volatilitylab.forecasting.accuracy import (
+    CAUTIOUS_DEGREES,
     LOSSES,
+    Comparison,
     DieboldMariano,
     Loss,
     ModelConfidenceSet,
     SubsamplingTest,
     diebold_mariano,
     model_confidence_set,
+    remembered,
     subsampling_test,
 )
 from volatilitylab.forecasting.proxies import squared_returns
@@ -122,6 +125,27 @@ class Evaluation:
         )
         return table.sort_values("qlike")
 
+    def compare(self, first: str, second: str) -> Comparison:
+        """Say whether two models have a different QLIKE, or that the data cannot tell.
+
+        It asks :meth:`diebold_mariano`, the same test with ``degrees=8``, and
+        :meth:`subsampling_test`. Statistical inference is not reliable when there are fewer than
+        1,000 forecasts, when the gap between the two forecasts lasts too long for this number, or
+        when one test finds a gap at 5% and another does not.
+
+        Raises:
+            ModelError: A name is unknown, or the forecasts are too few for one of the tests.
+        """
+        usual = self.diebold_mariano(first, second)
+        memory, lag = remembered(self.forecasts[first], self.forecasts[second])
+        return Comparison(
+            usual=usual,
+            cautious=self.diebold_mariano(first, second, degrees=CAUTIOUS_DEGREES),
+            blocks=self.subsampling_test(first, second),
+            memory=memory,
+            lag=lag,
+        )
+
     def diebold_mariano(
         self, first: str, second: str, loss: Loss = "qlike", *, degrees: int | None = None
     ) -> DieboldMariano:
@@ -146,7 +170,7 @@ class Evaluation:
         """Test whether two models have the same expected loss, even with extreme returns.
 
         This second opinion on :meth:`diebold_mariano` gives fewer false gaps when returns are
-        extreme or when gaps last, but misses more real ones. It uses the losses of each period.
+        extreme, but misses more real ones. It uses the losses of each period.
         """
         self._check_names(first, second)
         shares = self.losses(loss, by_period=True)

@@ -1,6 +1,7 @@
 """Out-of-sample comparison of volatility models."""
 
 from volatilitylab.forecasting.accuracy import (
+    Comparison,
     DieboldMariano,
     ModelConfidenceSet,
     SubsamplingTest,
@@ -23,6 +24,7 @@ __all__ = [
     "BoostedDiagnostics",
     "BoostedFit",
     "BoostedModel",
+    "Comparison",
     "DieboldMariano",
     "Evaluation",
     "ModelConfidenceSet",

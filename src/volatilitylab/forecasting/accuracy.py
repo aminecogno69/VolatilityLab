@@ -24,6 +24,10 @@ MINIMUM_DEGREES = 4
 # Subsampling test: length of a block in square roots of the number of periods, and number of
 # blocks that the sample must hold without overlap.
 BLOCK_LENGTH, MINIMUM_BLOCKS = 3, 5
+# Criteria of a comparison, chosen on invented markets: see docs/accuracy-tests.md.
+SIGNIFICANCE, CAUTIOUS_DEGREES = 0.05, 8
+FEWEST_FORECASTS = 1000
+MEMORY_PART, MOST_MEMORY = 20, 0.2
 
 
 def qlike(realized: Any, forecast: Any) -> Any:
@@ -159,11 +163,12 @@ def subsampling_test(
 
     The sum of the gaps, divided by the root of the sum of their squares, is compared with the
     same ratio on every block of ``3 * n ** 0.5`` consecutive periods. No variance is estimated,
-    so it can be infinite, and gaps that last stay together in the blocks. This is the test of
-    Frederiksen, Matsui and Pedersen (2026), with blocks twice as long.
+    so it can be infinite. This is the test of Frederiksen, Matsui and Pedersen (2026), with blocks
+    twice as long.
 
-    It is safer than :func:`diebold_mariano` when returns are extreme or when gaps last, and it
-    misses more real gaps. With ``mse``, it finds almost none.
+    It is safer than :func:`diebold_mariano` when returns are extreme, and it misses more real
+    gaps. With ``mse``, it finds almost none. When the variance is measured precisely and the gaps
+    last for months, it finds false gaps as often as the usual test: ``degrees=8`` is safer there.
 
     Args:
         first_losses: Losses of the first model, in time order.
@@ -195,6 +200,77 @@ def subsampling_test(
         observations=count,
         block=length,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Comparison:
+    """Three tests of the gap between two models, and whether they can be trusted.
+
+    ``usual`` and ``cautious`` are Diebold-Mariano tests, the second one with ``degrees=8``, and
+    ``blocks`` is the subsampling test. ``memory`` is the autocorrelation of the logarithm of the
+    ratio between the two forecasts, after ``lag`` periods, one twentieth of their number.
+
+    The criteria can show that an inference is not reliable. They never prove that it is: a gap
+    describes the period studied, and only other periods and other assets can confirm it.
+    """
+
+    usual: DieboldMariano
+    cautious: DieboldMariano
+    blocks: SubsamplingTest
+    memory: float
+    lag: int
+
+    @property
+    def reasons(self) -> tuple[str, ...]:
+        """Why statistical inference is not reliable here. Empty if no criterion says so."""
+        count, clear = self.usual.observations, self._clear
+        found = []
+        if count < FEWEST_FORECASTS:
+            found.append(f"{count} forecasts are fewer than {FEWEST_FORECASTS:,}")
+        if self.memory > MOST_MEMORY:
+            found.append(
+                "the gap between the forecasts lasts: its autocorrelation after "
+                f"{self.lag} periods is {self.memory:.2f}, above {MOST_MEMORY}"
+            )
+        if 0 < clear < 3:
+            verb = "finds" if clear == 1 else "find"
+            found.append(f"only {clear} of 3 tests {verb} a gap at {SIGNIFICANCE:.0%}")
+        return tuple(found)
+
+    @property
+    def answer(self) -> Literal["gap", "no gap", "not reliable"]:
+        """What can be said about this period."""
+        if self.reasons:
+            return "not reliable"
+        return "gap" if self._clear else "no gap"
+
+    @property
+    def better(self) -> str | None:
+        """Model with the lower loss, if the answer is a gap."""
+        if self.answer != "gap":
+            return None
+        return self.usual.first if self.usual.mean_difference < 0 else self.usual.second
+
+    @property
+    def _clear(self) -> int:
+        """Number of tests that find a gap."""
+        tests = (self.usual, self.cautious, self.blocks)
+        return sum(test.p_value < SIGNIFICANCE for test in tests)
+
+    def __str__(self) -> str:
+        conclusion = {
+            "gap": f"{self.better} has the lower loss over this period.",
+            "no gap": "No gap found.",
+            "not reliable": f"Statistical inference is not reliable: {'; '.join(self.reasons)}.",
+        }
+        return "\n".join(
+            [
+                str(self.usual),
+                f"With {self.cautious.degrees} degrees: {_shown(self.cautious.p_value)}. "
+                f"From blocks of {self.blocks.block} periods: {_shown(self.blocks.p_value)}",
+                conclusion[self.answer],
+            ]
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -257,6 +333,8 @@ def model_confidence_set(
     values = losses.to_numpy(dtype=float)
     if not np.isfinite(values).all():
         raise ModelError("losses must be finite")
+    if not losses.columns.is_unique:
+        raise ModelError(f"two models are named {losses.columns[losses.columns.duplicated()][0]}")
     twins: dict[bytes, list[int]] = {}
     for place, column in enumerate(values.T):
         twins.setdefault(column.tobytes(), []).append(place)
@@ -291,6 +369,19 @@ def model_confidence_set(
         observations=count,
         degrees=used,
     )
+
+
+def remembered(first: npt.ArrayLike, second: npt.ArrayLike) -> tuple[float, int]:
+    """How much of the gap between two forecasts remains after one twentieth of the dates.
+
+    It is the autocorrelation of the logarithm of their ratio, followed by the lag.
+    """
+    ratio = np.log(np.asarray(first, dtype=float) / np.asarray(second, dtype=float))
+    lag, centred = max(1, len(ratio) // MEMORY_PART), ratio - ratio.mean()
+    total = float(centred @ centred)
+    if total <= 1e-20 * len(ratio):  # The ratio never changes.
+        return 0.0, lag
+    return float(centred[lag:] @ centred[:-lag]) / total, lag
 
 
 def _shown(p_value: float) -> str:

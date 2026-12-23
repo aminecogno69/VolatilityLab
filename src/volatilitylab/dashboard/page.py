@@ -207,7 +207,8 @@ def _assumptions(forecasts: RollingForecasts | None, *, benchmark: bool) -> list
         "of the variance. Lower is better for both. A gap is the score of a model minus the score "
         "of the reference. For the MSE, it is in percent of the MSE of the reference.",
         "p comes from a Diebold-Mariano test that two models are equally good. It allows for "
-        "horizons that overlap, but not for the number of comparisons.",
+        "horizons that overlap, but not for the number of comparisons. When a gap matters, "
+        "Evaluation.compare tells whether this test can be trusted.",
         f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability.",
     ]
 

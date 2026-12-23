@@ -10,6 +10,7 @@ from tests.helpers import Fitted, Stub, utc
 from volatilitylab import MarketData
 from volatilitylab.core import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.forecasting import (
+    Comparison,
     Evaluation,
     diebold_mariano,
     model_confidence_set,
@@ -772,3 +773,90 @@ def test_a_rescaled_proxy_has_the_level_of_squared_returns() -> None:
     corrected = rescaled(proxy, returns)
     assert corrected.name == "half a day, multiplied by 1.250"
     np.testing.assert_allclose(corrected, returns**2, rtol=1e-12)
+
+
+def judged(first, second, realized) -> Comparison:
+    """Compare two series of forecasts, one per day, with what happened."""
+    dates = pd.date_range("2010-01-01", periods=len(realized), name="session")
+    result = Evaluation(
+        forecasts=pd.DataFrame({"First": first, "Second": second}, dates),
+        realized=pd.Series(realized, dates, name="variance"),
+        horizon=1,
+        train_size=1,
+        expanding=True,
+        refit_every=1,
+        periods_per_year=None,
+        measured=pd.Series(realized, dates, name="variance"),
+    )
+    return result.compare("First", "Second")
+
+
+def test_a_comparison_asks_three_tests_and_reads_how_long_two_models_disagree() -> None:
+    rng = np.random.default_rng(0)
+    realized = rng.chisquare(5, 1010) / 5
+    first, second = np.exp(0.2 * rng.standard_normal((2, 1010)) * [[1], [4]])
+    found = judged(first, second, realized)
+    gaps = LOSSES["qlike"](realized, first), LOSSES["qlike"](realized, second)
+    names = {"first": "First", "second": "Second", "loss": "qlike"}
+    assert found.usual == diebold_mariano(*gaps, **names)
+    assert found.cautious == diebold_mariano(*gaps, **names, degrees=8)
+    assert found.blocks.p_value == subsampling_test(*gaps).p_value
+    ratio = np.log(first / second)
+    centred = ratio - ratio.mean()
+    assert found.lag == 50
+    assert found.memory == pytest.approx((centred[50:] @ centred[:-50]) / (centred @ centred))
+    assert (found.answer, found.better, found.reasons) == ("gap", "First", ())
+    assert str(found).endswith("First has the lower loss over this period.")
+    swapped = judged(second, first, realized)
+    assert (swapped.answer, swapped.better) == ("gap", "Second")
+
+
+def test_a_comparison_without_any_gap_says_so() -> None:
+    rng = np.random.default_rng(0)
+    first, second = np.exp(0.2 * rng.standard_normal((2, 1000)))
+    found = judged(first, second, rng.chisquare(5, 1000) / 5)
+    assert (found.answer, found.better, found.reasons) == ("no gap", None, ())
+    assert str(found).endswith("No gap found.")
+    same = judged(first, first, rng.chisquare(5, 1000) / 5)
+    assert (same.answer, same.memory) == ("no gap", 0)
+    constant = judged(np.ones(1000), np.full(1000, 1.1), rng.chisquare(5, 1000) / 5)
+    assert constant.memory == 0
+
+
+def test_a_comparison_refuses_to_conclude_from_criteria_written_before() -> None:
+    rng = np.random.default_rng(0)
+    first, second = np.exp(0.2 * rng.standard_normal((2, 999)) * [[1], [4]])
+    short = judged(first, second, rng.chisquare(5, 999) / 5)
+    assert max(short.usual.p_value, short.cautious.p_value, short.blocks.p_value) < 0.05
+    assert (short.answer, short.better) == ("not reliable", None)
+    assert short.reasons == ("999 forecasts are fewer than 1,000",)
+
+    slow = np.exp(0.3 * np.sin(np.arange(2000) * 2 * np.pi / 1000))
+    lasting = judged(slow, np.full(2000, 3.0), rng.chisquare(5, 2000) / 5)
+    assert lasting.answer == "not reliable"
+    assert lasting.reasons == (
+        "the gap between the forecasts lasts: its autocorrelation after 100 periods is 0.82, "
+        "above 0.2",
+    )
+    assert "Statistical inference is not reliable: the gap" in str(lasting)
+
+
+def test_tests_that_disagree_do_not_make_a_conclusion() -> None:
+    rng = np.random.default_rng(3)
+    first, second = np.exp(0.05 * rng.standard_normal((2, 1000)))
+    verbs = {1: "finds", 2: "find"}
+    seen = set()
+    for size in np.arange(1.02, 1.3, 0.02):
+        found = judged(first, second * size, rng.chisquare(20, 1000) / 20)
+        clear = sum(test.p_value < 0.05 for test in (found.usual, found.cautious, found.blocks))
+        if clear in verbs:
+            seen.add(clear)
+            assert found.answer == "not reliable"
+            assert found.reasons == (f"only {clear} of 3 tests {verbs[clear]} a gap at 5%",)
+    assert seen
+
+
+def test_two_columns_with_the_same_name_are_refused() -> None:
+    losses = pd.DataFrame(np.random.default_rng(0).random((200, 3)), columns=["A", "B", "A"])
+    with pytest.raises(ModelError, match="two models are named A"):
+        model_confidence_set(losses)
