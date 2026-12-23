@@ -721,6 +721,15 @@ def test_repeated_warnings_become_one() -> None:
     assert sum(item.category is FutureWarning for item in caught) == 4
 
 
+def test_a_warning_of_every_step_is_shown_once() -> None:
+    # Returns in percent worry the model when it is estimated, and each time it reads new returns.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        walk_forward([GARCHModel(), EWMA()], 100 * series(400), train_size=300, refit_every=10)
+    worries = [str(item.message) for item in caught if "percent" in str(item.message)]
+    assert len(worries) == len(set(worries)) <= 3
+
+
 def test_range_variance_matches_the_formula() -> None:
     frame = pd.DataFrame(
         {
@@ -758,7 +767,8 @@ def test_proxies_are_unbiased_and_the_range_is_less_noisy() -> None:
     }
     frame = pd.DataFrame({name: 100 * np.exp(values) for name, values in logs.items()})
     frame.insert(0, "date", pd.date_range("2015-01-01", periods=days))
-    data = MarketData.from_frame(frame, symbol="X", calendar="24/7", ingested_at=utc("2026-01-01"))
+    options = {"calendar": "24/7", "stamped": "start", "ingested_at": utc("2026-01-01")}
+    data = MarketData.from_frame(frame, symbol="X", **options)
     truth = night**2 + day**2
     square, spread = squared_returns(data.returns), range_variance(data)
     assert square.name == "squared return"

@@ -317,6 +317,7 @@ class IntradayData:
             table.reset_index(),
             symbol=self.symbol,
             calendar=self.calendar.name,
+            stamped="start",
             license_note=self.provenance.license_note,
             ingested_at=self.provenance.ingested_at,
             source=self.provenance.source,

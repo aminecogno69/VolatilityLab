@@ -75,7 +75,7 @@ session
 
 A crypto day starts and ends at midnight UTC, so a bar dated by a midnight can be the day before or the
 day after. The import takes the day after, as if each date were the start of its bar, and says so with a
-warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your source dates each bar by its
+warning. A date without a time, such as `2026-03-02`, names its day and gives no warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your source dates each bar by its
 end. A day of error would let a forecast see the return that it predicts, once these prices are used with
 a variance measured from intraday prices.
 

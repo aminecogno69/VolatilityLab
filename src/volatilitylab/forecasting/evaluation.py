@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -372,33 +373,37 @@ def _forecasts(
         begin = 0 if expanding else first - ends.start
         dates = min(refit_every, ends.stop - first)
         origin = _date(returns.index[first - 1])
+        given: list[str] = []
         try:
-            try:
-                fitted, messages = _estimated(model, returns.iloc[begin:first])
-                warned += [f"{origin}: {message}" for message in messages[:1]]
-            except ConvergenceError as error:
-                if fitted is None:
-                    raise
-                fitted = fitted.apply(returns.iloc[begin:first])
-                failed.append(f"{origin}: {error}")
-            latest = fitted.apply(returns.iloc[begin : first + dates - 1])
-            table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
-            if table.shape != (dates, horizon):
-                raise ModelError(f"expected {dates} dates and {horizon} steps, got {table.shape}")
-            if not (np.isfinite(table) & (table > 0)).all():
-                raise ModelError("a forecast is not positive and finite")
-            # The later returns must not change a forecast made before them.
-            for date in sorted({0, dates // 2}):
-                known = fitted.apply(returns.iloc[begin : first + date]) if date else fitted
-                alone = known.rolling_forecast(horizon, 1).to_numpy(dtype=float)
-                if not np.allclose(table[date], alone, rtol=1e-6, atol=0):
+            with _collecting(given):
+                try:
+                    fitted = model.fit(returns.iloc[begin:first])
+                except ConvergenceError as error:
+                    if fitted is None:
+                        raise
+                    fitted = fitted.apply(returns.iloc[begin:first])
+                    failed.append(f"{origin}: {error}")
+                latest = fitted.apply(returns.iloc[begin : first + dates - 1])
+                table = latest.rolling_forecast(horizon, dates).to_numpy(dtype=float)
+                if table.shape != (dates, horizon):
                     raise ModelError(
-                        "a rolling forecast uses returns that were not known yet, or changes from "
-                        "one call to the next"
+                        f"expected {dates} dates and {horizon} steps, got {table.shape}"
                     )
+                if not (np.isfinite(table) & (table > 0)).all():
+                    raise ModelError("a forecast is not positive and finite")
+                # The later returns must not change a forecast made before them.
+                for date in sorted({0, dates // 2}):
+                    known = fitted.apply(returns.iloc[begin : first + date]) if date else fitted
+                    alone = known.rolling_forecast(horizon, 1).to_numpy(dtype=float)
+                    if not np.allclose(table[date], alone, rtol=1e-6, atol=0):
+                        raise ModelError(
+                            "a rolling forecast uses returns that were not known yet, or changes "
+                            "from one call to the next"
+                        )
         except ModelError as error:
             error.add_note(f"{model.name}, estimated on returns up to {origin}")
             raise
+        warned += [f"{origin}: {message}" for message in given[:1]]
         tables.append(table)
     for messages, what in (
         (failed, "failed and kept the previous parameters"),
@@ -414,20 +419,17 @@ def _forecasts(
     return np.concatenate(tables)
 
 
-def _estimated(
-    model: VolatilityModel, returns: pd.Series
-) -> tuple[FittedVolatilityModel, list[str]]:
-    """Fit a model, and return its warnings instead of showing one per estimation."""
+@contextmanager
+def _collecting(messages: list[str]) -> Iterator[None]:
+    """Put the warnings of a model in a list, instead of showing the same one at each estimation."""
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ModelWarning)
-        fitted = model.fit(returns)
-    messages = []
+        yield
     for item in caught:
         if issubclass(item.category, ModelWarning):
             messages.append(str(item.message))
         else:
             warnings.warn_explicit(item.message, item.category, item.filename, item.lineno)
-    return fitted, messages
 
 
 def _measured(proxy: pd.Series, index: pd.Index) -> pd.Series:

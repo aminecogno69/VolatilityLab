@@ -168,16 +168,18 @@ The picture is the page that `python -m volatilitylab.dashboard demo.html` write
 ## What it guards against
 
 - **Look-ahead bias.** Each bar has an availability time, and `as_of` hides everything later. A
-  later split never changes an earlier return. `walk_forward` refuses a model whose forecast changes
-  when later returns are added.
+  later split never changes an earlier return. Between two estimations, `walk_forward` makes two of the
+  forecasts again without the later returns, and refuses the model if they change.
 - **Wrong timestamp units.** Microseconds read as milliseconds land in the year 56971 without any
   error in pandas 3. VolatilityLab refuses dates outside a plausible range.
 - **Silent assumptions.** Assumed values are recorded in `data.provenance`. Suspicious data is
   reported in `data.quality`, never corrected.
 - **Hidden randomness.** EGARCH and APARCH forecasts beyond one step are simulated, and record their
   seed.
-- **Lucky rankings.** Every comparison names its proxy, its dates and its settings. `compare` says
-  whether a gap could be luck, or that the data cannot tell.
+- **Lucky rankings.** The report of a comparison names its proxy, its dates and its settings. `compare`
+  says whether a gap could be luck, or that the data cannot tell. It can still be wrong:
+  [the documentation](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/accuracy-tests.md)
+  says how often, on invented markets.
 
 ## Limits
 

@@ -219,6 +219,38 @@ def test_midnight_can_be_the_start_or_the_end_of_a_day() -> None:
     assert list(stock.index) == [pd.Timestamp("2023-12-29"), *days[:3].tz_localize(None)]
 
 
+@pytest.mark.parametrize("calendar", ["24/7", "24/5"])
+@pytest.mark.parametrize("timezone", [None, "UTC"])
+@pytest.mark.parametrize("written", ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M", None])
+def test_a_midnight_without_an_offset_is_as_doubtful(calendar, timezone, written) -> None:
+    """It used to be read as the start of a day without a word."""
+    days = pd.date_range("2024-01-02", periods=3)
+    dates = days if written is None else days.strftime(written)
+    frame = bars(dict.fromkeys(dates, 100.0))
+    chosen = {"calendar": calendar, "timezone": timezone}
+    with pytest.warns(AssumptionWarning, match="pass stamped='start' or stamped='end'") as caught:
+        guessed = load(frame, **chosen)
+    assert caught[0].filename == __file__
+    assert any("start of a session" in text for text in guessed.provenance.assumptions)
+    assert list(guessed.bars.index) == list(days)
+    started = load(frame, stamped="start", **chosen)
+    assert not any("start of a session" in text for text in started.provenance.assumptions)
+    ended = load(frame, stamped="end", calendar=calendar, timezone="UTC").bars
+    assert list(ended["event_time"]) == list(days.tz_localize("UTC"))
+
+
+def test_the_name_of_a_day_is_not_a_midnight() -> None:
+    days = pd.date_range("2024-01-02", periods=3)
+    for dates in (days.strftime("%Y-%m-%d"), days.date):
+        data = load(bars(dict.fromkeys(dates, 100.0)), calendar="24/7")
+        assert list(data.bars.index) == list(days)
+        assert not any("start of a session" in text for text in data.provenance.assumptions)
+    # A stock exchange is closed at midnight, so its days cannot be mistaken.
+    assert not any(
+        "start" in text for text in load(bars(dict.fromkeys(days, 1.0))).provenance.assumptions
+    )
+
+
 @pytest.mark.parametrize(
     ("zone", "hour"), [("America/New_York", 17), ("America/New_York", 0), ("Asia/Tokyo", 0)]
 )

@@ -31,8 +31,8 @@ that say when they cannot answer.
   in the documentation. A new page shows how often the tests are wrong on invented markets, and what
   no criterion can see.
 - `subsampling_test` is a second test of accuracy, for extreme returns. `degrees=8` gives fewer false
-  gaps with the Diebold-Mariano test and the confidence set when gaps last. The usual tests do not
-  change.
+  gaps with the Diebold-Mariano test and the confidence set when gaps last. The usual Diebold-Mariano
+  test does not change.
 - `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the
   returns known before each forecast. `rescaled` uses one factor for every date.
 - `losses(loss, by_period=True)` shares the loss of each forecast between the periods that it covers.
@@ -70,14 +70,16 @@ change:
 - The estimates of the GARCH models move a little, because the optimiser now works in another unit.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.
-- On the calendars `24/7` and `24/5`, daily bars dated at midnight UTC give a warning without `stamped`,
-  because the date could be the start or the end of the day. Daily bars that start inside a session,
-  such as at 17:00 in New York, are refused: `as_of` showed them up to 21 hours too early. Date them by
-  their end instead, with `stamped="end"`.
+- On the calendars `24/7` and `24/5`, daily bars dated at midnight give a warning without `stamped`,
+  because the date could be the start or the end of the day. A date without a time names its day, and
+  gives no warning. Daily bars that start inside a session, such as at 17:00 in New York, are refused:
+  `as_of` showed them up to 21 hours too early. Date them by their end instead, with `stamped="end"`.
 - The models refuse a mean or a distribution that they do not document, such as `skewt`. `arch` accepted
   some of them, but the simulated forecasts and the name of the model were then wrong.
+- The p-values of the confidence set can move a little, for example from 0.007 to 0.008.
 - `model_confidence_set` refuses two columns with the same name, instead of dropping one of them.
-- A warning tells when the returns look like percentages or prices.
+- A warning tells when the returns look like percentages or prices. `walk_forward` shows each warning of
+  a model once, with a count.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 
