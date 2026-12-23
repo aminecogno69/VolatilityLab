@@ -81,10 +81,21 @@ def test_the_daily_model_and_the_intraday_model_only_differ_by_their_input(study
     assert (daily.measure > 0).all()
 
 
+def once(study, table: pd.DataFrame) -> list:
+    """The versions of a table that no proof ever changes."""
+    return [study.Version(table.index[0], table)]
+
+
+def scores(study, table: pd.DataFrame, calendar=None):
+    """Scores of a table without any exclusion."""
+    calendar = table.index if calendar is None else calendar
+    return study.score(study.forecast(once(study, table)), table, table, calendar)
+
+
 def test_forecasts_never_read_later_sessions(study, make) -> None:
     table = make(420, crises=[405])
-    known = study.forecast(table.iloc[:400]).variance
-    whole = study.forecast(table).variance
+    known = study.forecast(once(study, table.iloc[:400])).variance
+    whole = study.forecast(once(study, table)).variance
     shared = known.index.intersection(whole.index)
     assert len(shared) == 151
     # An estimation date is counted from the first forecast, so it does not move either.
@@ -95,21 +106,63 @@ def test_a_target_never_reads_later_sessions_for_its_scale(study, make) -> None:
     table = make(420)
     later = table.copy()
     later.iloc[405:, later.columns.get_loc("rv5_ss")] *= 50
-    one, two = (
-        study.losses(study.forecast(frame), frame, "rv5_ss", 5, "qlike") for frame in (table, later)
-    )
+    one, two = (scores(study, frame).losses("rv5_ss", 5, "qlike") for frame in (table, later))
     before = one.index[one.index < table.index[399]]
     pd.testing.assert_frame_equal(one.loc[before], two.loc[before])
 
 
+def test_the_scores_are_those_of_the_library(study, make) -> None:
+    from volatilitylab.forecasting import walk_forward
+
+    table = make()
+    found = scores(study, table)
+    known = walk_forward(
+        study.models(table),
+        study.session_returns(table),
+        horizon=21,
+        train_size=250,
+        expanding=False,
+        refit_every=21,
+    )
+    for target, horizon in (("rv5_ss", 5), ("bv5", 21), (study.SQUARED, 1)):
+        proxy = None if target == study.SQUARED else table[target]
+        expected = known.evaluate(proxy, horizon=horizon, rescale=proxy is not None)
+        pd.testing.assert_frame_equal(
+            found.losses(target, horizon, "qlike"),
+            expected.losses("qlike"),
+            check_names=False,
+            check_freq=False,
+        )
+
+
 def test_a_forecast_over_a_long_closure_is_not_scored(study, make) -> None:
     table = make(500, missing=list(range(400, 410)))
-    forecasts = study.forecast(table)
+    found = scores(study, table)
     for horizon in (1, 5):
-        scored = study.losses(forecasts, table, "rv5_ss", horizon, "qlike").index
+        scored = found.forecasts[horizon].index
         origins = table.index[table.index < "2019-07-15"][-horizon:]
         assert not scored.isin(origins).any()
         assert table.index[380] in scored
+
+
+def test_a_horizon_always_counts_the_sessions_of_the_original_calendar(study, make) -> None:
+    whole = make()
+    days = whole.index
+    found = scores(study, whole.drop(index=days[[300, 350]]), days)
+    for horizon in (1, 5, 21):
+        scored = found.forecasts[horizon].index
+        possible = days[249 : 500 - horizon]
+        covering = [days[n] for d in (300, 350) for n in range(d - horizon, d)]
+        # Nothing is scored over a lost session, and nothing is forecast from one.
+        lost = set(covering) | set(days[[300, 350]])
+        assert set(scored) == set(possible) - lost
+        # The target of the origins that remain is the one of the calendar.
+        origin = 310
+        target = whole["rv5_ss"].iloc[origin + 1 : origin + 1 + horizon].mean()
+        level = found.level.loc[days[origin], "rv5_ss"]
+        value = found.forecasts[horizon].loc[days[origin], study.GARCH]
+        loss = found.losses("rv5_ss", horizon, "qlike").loc[days[origin], study.GARCH]
+        assert loss == pytest.approx(np.log(value) + target * level / value)
 
 
 def test_the_squared_error_does_not_depend_on_the_level_of_the_asset(study, make) -> None:
@@ -118,9 +171,7 @@ def test_the_squared_error_does_not_depend_on_the_level_of_the_asset(study, make
     prices = [f"{name}_price" for name in ("open", "high", "low", "close")]
     louder[prices] = 100 * (table[prices] / 100) ** 3
     louder[["rv5_ss", "rv5", "bv5", "pr"]] *= 9
-    one, two = (
-        study.losses(study.forecast(frame), frame, "rv5_ss", 1, "mse") for frame in (table, louder)
-    )
+    one, two = (scores(study, frame).losses("rv5_ss", 1, "mse") for frame in (table, louder))
     np.testing.assert_allclose(one.mean(), two.mean(), rtol=1e-2)
 
 
@@ -133,7 +184,50 @@ def test_a_class_is_the_mean_of_its_assets_on_each_date(study) -> None:
     }
     # One asset of three is not enough on the first and the last date.
     expected = pd.Series([2.5, 4.0], days[1:3])
-    pd.testing.assert_series_equal(study.class_mean(gaps), expected, check_freq=False)
+    found = study.class_mean(pd.concat(gaps, axis=1))
+    pd.testing.assert_series_equal(found, expected, check_freq=False)
+
+
+def test_a_class_without_each_asset(study) -> None:
+    rng = np.random.default_rng(0)
+    table = pd.DataFrame(rng.standard_normal((300, 5)), columns=list("abcde"))
+    table = table.where(rng.random(table.shape) > 0.4)
+    slow = [study.class_mean(table.drop(columns=name)).mean() for name in table]
+    np.testing.assert_allclose(study.without_each(table), slow)
+    assert np.isnan(study.without_each(table * np.nan)).all()
+
+
+def test_the_simulation_feeds_the_study_as_the_archives_do(study) -> None:
+    import intraday_false_alarms as alarms
+
+    setting = ("Real gain of 0.025", 0.5, True)
+    name = "Exchange rates"
+    market = alarms.markets(name, setting, 0)[0]
+    found = {}
+    for asset in range(5):
+        found[str(asset)] = {}
+        for scenario in study.ANALYSES:
+            measures = {t: one[:, asset] for t, one in market.measures[scenario].items()}
+            measures = pd.DataFrame(measures, market.days)
+            forecasts = {}
+            for horizon, one in market.forecasts[scenario].items():
+                kept = market.kept[scenario][horizon][:, asset] > 0
+                table = {model: values[:, asset] for model, values in one.items()}
+                table = pd.DataFrame(table, market.days[: len(market.days) - horizon])
+                forecasts[horizon] = table[kept]
+            level = pd.DataFrame(1.0, market.days, measures.columns)
+            found[str(asset)][scenario] = study.Scores(forecasts, level, measures, 1.0)
+    panel = study.Panel(found)
+    pd.testing.assert_frame_equal(
+        study.results(name, panel, study.ANALYSES).drop(columns="assets_better"),
+        study.results(name, market, study.ANALYSES).drop(columns="assets_better"),
+    )
+    for analysis in study.ANALYSES:
+        one, two = (
+            study.robustness(name, each, market.days[0], analysis, diagnostics=False)
+            for each in (panel, market)
+        )
+        pd.testing.assert_frame_equal(one, two.assign(check=one["check"]))
 
 
 def test_the_test_of_a_class_is_the_one_of_the_library(study, monkeypatch) -> None:
@@ -148,39 +242,64 @@ def test_the_test_of_a_class_is_the_one_of_the_library(study, monkeypatch) -> No
     assert study.compare(gap, 5).second is None
 
 
-def test_losses_by_target_day_have_the_same_sum(study, make) -> None:
-    table = make(500, missing=list(range(400, 410)))
-    forecasts = study.forecast(table)
-    for target, horizon in (("rv5_ss", 5), ("squared return", 21), ("bv5", 1)):
-        origins = study.losses(forecasts, table, target, horizon, "qlike")
-        days = study.losses_by_day(forecasts, table, target, horizon)
-        np.testing.assert_allclose(days.sum(), origins.sum())
-        assert days.index[0] == table.index[250]
-        assert len(days) > len(origins) - 1
-    # One session ahead, both are the same losses, one session apart.
-    np.testing.assert_allclose(days, origins)
-
-
-def test_overlap_disappears_by_target_day(study) -> None:
+def test_losses_by_target_day_match_a_slow_count(study) -> None:
     rng = np.random.default_rng(0)
-    first, second = np.exp(rng.normal(0, 0.1, (2, 3000)))
-    measure = rng.chisquare(1, 3020)
-    one, two = (study.by_day(np.log(f), 1 / f, measure, 21) for f in (first, second))
-    gap = one - two
-    slow = np.array(
-        [
-            sum(
-                np.log(first[t] / second[t]) + measure[s] * (1 / first[t] - 1 / second[t])
-                for t in range(max(0, s - 20), min(s, 2999) + 1)
-            )
-            / 21
-            for s in range(3020)
+    for horizon in (1, 5, 21):
+        measure = rng.chisquare(1, 200)
+        # Origins at both ends of the calendar, with holes of every size between them.
+        place = np.flatnonzero(rng.random(200 - horizon) < 0.4)
+        place = np.unique([0, *place, 199 - horizon])
+        logs, inverses = rng.standard_normal((2, len(place)))
+        found = study.by_day(place, logs, inverses, measure, horizon)
+        slow = np.full(200, np.nan)
+        for day in range(200):
+            covering = [n for n, p in enumerate(place) if p < day <= p + horizon]
+            if covering:
+                slow[day] = sum(logs[n] + measure[day] * inverses[n] for n in covering) / horizon
+        np.testing.assert_allclose(found, slow, atol=1e-12)
+        origins = [
+            logs[n] + inverses[n] * measure[p + 1 : p + 1 + horizon].mean()
+            for n, p in enumerate(place)
         ]
-    )
-    np.testing.assert_allclose(gap, slow, atol=1e-12)
-    windows = np.lib.stride_tricks.sliding_window_view(measure, 21).mean(axis=1)
-    origins = np.log(first / second) + windows * (1 / first - 1 / second)
-    assert origins.sum() == pytest.approx(gap.sum())
+        assert np.nansum(found) == pytest.approx(sum(origins), abs=1e-10)
+
+
+def invented(study, rng, days: pd.DatetimeIndex, first: int, lost: float):
+    """Scores of an asset that starts late, and lacks sessions at random."""
+    own = days[first:]
+    measures = pd.DataFrame({"rv5_ss": rng.chisquare(1, len(own))}, own)
+    measures[rng.random(len(own)) < lost] = np.nan
+    forecasts = {}
+    for horizon in study.HORIZONS:
+        whole = np.lib.stride_tricks.sliding_window_view(measures["rv5_ss"], horizon)
+        origins = own[: len(own) - horizon][~np.isnan(whole[1:]).any(axis=1)]
+        values = np.exp(rng.normal(0, 0.3, (len(origins), 2)))
+        forecasts[horizon] = pd.DataFrame(values, origins, [study.INTRADAY, study.GARCH])
+    level = pd.DataFrame({"rv5_ss": np.exp(rng.normal(0, 0.2, len(own)))}, own)
+    return study.Scores(forecasts, level, measures, 1.0)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_sum_of_a_class_is_the_same_by_origin_and_by_target_day(study, seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    days = pd.bdate_range("2018-01-01", periods=400)
+    found = {
+        str(n): {study.MAIN: invented(study, rng, days, first, lost)}
+        for n, (first, lost) in enumerate([(0, 0.0), (30, 0.02), (200, 0.01), (0, 0.05)])
+    }
+    for horizon in study.HORIZONS:
+        key = (study.MAIN, "rv5_ss", horizon)
+        table = study.gaps(found, *key, "qlike", study.INTRADAY, study.GARCH)
+        assert table.isna().any().any()
+        origins = study.class_mean(table)
+        by_day = study.class_by_day(found, *key, study.INTRADAY, study.GARCH)
+        assert not by_day.isna().any()
+        assert by_day.sum() == pytest.approx(origins.sum(), abs=1e-9)
+        # One session ahead without a hole, they are the same gaps, one session apart.
+    alone = {"0": found["0"]}
+    table = study.gaps(alone, study.MAIN, "rv5_ss", 1, "qlike", study.INTRADAY, study.GARCH)
+    by_day = study.class_by_day(alone, study.MAIN, "rv5_ss", 1, study.INTRADAY, study.GARCH)
+    np.testing.assert_allclose(by_day, study.class_mean(table), atol=1e-9)
 
 
 def test_subsampling_compares_the_sample_with_its_blocks(study) -> None:
@@ -223,12 +342,12 @@ def test_a_failing_secondary_model_does_not_remove_the_asset(study, make, monkey
     usual = study.models
     monkeypatch.setattr(study, "models", lambda *args: [*usual(*args), Failing()])
     problems: list[str] = []
-    forecasts = study.forecast(make(), problems=problems)
+    forecasts = study.forecast(once(study, make()), problems=problems)
     assert "Failing" not in forecasts.variance.columns.unique("model")
     assert problems == ["Failing: no estimate"]
     monkeypatch.setattr(study, "REFERENCES", ("Failing",))
     with pytest.raises(ModelError, match="no estimate"):
-        study.forecast(make())
+        study.forecast(once(study, make()))
 
 
 def test_whole_days_need_confirmed_splits(study, make) -> None:
@@ -279,51 +398,162 @@ def asset(study, make):
 def test_a_suspect_day_stays_in_the_main_analysis_and_leaves_the_second(study, make, asset) -> None:
     clean = make()
     day, key = clean.index[350], ("rv5_ss", 1, "qlike")
-    known = study.analyse(asset(clean.drop(index=day))).losses[study.MAIN, *key]
-    touched = study.analyse(asset(sampled_ticks=[350])).losses
-    pd.testing.assert_frame_equal(touched[study.FILTERED, *key], known)
-    assert touched[study.MAIN, *key].abs().max().max() > 10 * known.abs().max().max()
+    known = scores(study, clean.drop(index=day), clean.index).losses(*key)
+    touched = study.analyse(asset(sampled_ticks=[350])).scores
+    pd.testing.assert_frame_equal(touched[study.FILTERED].losses(*key), known)
+    assert touched[study.MAIN].losses(*key).abs().max().max() > 10 * known.abs().max().max()
 
 
 def test_an_impossible_day_leaves_both_analyses(study, make, asset) -> None:
     table = make()
     day = table.index[350]
-    table.loc[day, "rv5_ss"] = 0.0
+    table.loc[day, "rv5_ss"] = -1.0
     one = asset(table)
     assert one.left_out(study.MAIN) == one.left_out(study.FILTERED) == {day}
 
 
-@pytest.mark.parametrize("at_once", [True, False])
-def test_an_error_proved_later_never_reaches_the_forecasts(study, make, asset, at_once) -> None:
+def test_a_possible_zero_stays_in_both_analyses(study, make, asset) -> None:
+    table = make()
+    day = table.index[350]
+    price = table.loc[day, "open_price"]
+    table.loc[day, [f"{name}_price" for name in ("high", "low", "close")]] = price
+    table.loc[day, [name for name in table.columns if not name.endswith("price")]] = 0.0
+    answer = study.analyse(asset(table))
+    assert answer.problems == []
+    for scenario in study.ANALYSES:
+        scores = answer.scores[scenario]
+        assert scores.measures.loc[day, "rv5_ss"] == 0
+        # The target is zero, so the QLIKE is the logarithm of the forecast.
+        origin = table.index[349]
+        expected = np.log(scores.forecasts[1].loc[origin])
+        found = scores.losses("rv5_ss", 1, "qlike").loc[origin]
+        pd.testing.assert_series_equal(found, expected, check_names=False)
+
+
+def test_a_target_far_from_the_returns_needs_its_factor(study, make) -> None:
+    table = make()
+    assert study.UNSCALED in study.forecast(once(study, table)).level
+    louder = table.assign(rv5_ss=2 * table["rv5_ss"])
+    assert study.UNSCALED not in study.forecast(once(study, louder)).level
+
+
+def panel_of(study, main_gap: float, others: dict[str, float]):
+    """Invented gaps of a class: one value by default, others by scenario, target or model."""
+
+    class Fixed(study.Panel):
+        def models(self, scenario, target):
+            return {study.INTRADAY, *study.REFERENCES, *study.OTHER_INPUTS}
+
+        def gaps(self, scenario, target, horizon, loss, first, second):
+            gap = main_gap
+            for name in (scenario, target, loss, first):
+                gap = others.get(name, gap)
+            noise = np.random.default_rng(0).normal(0, 0.01, (600, 2))
+            days = pd.bdate_range("2018-01-01", periods=600)
+            return pd.DataFrame(gap + noise, days, ["A", "B"]) if gap else pd.DataFrame()
+
+        def by_day(self, scenario, target, horizon, first, second):
+            return study.class_mean(self.gaps(scenario, target, horizon, "qlike", first, second))
+
+    return Fixed({})
+
+
+@pytest.mark.parametrize(
+    ("others", "expected", "named"),
+    [
+        ({}, "improves, robust", None),
+        ({"rv5": 0.1}, "improves, fragile", ("checks", "target rv5")),
+        ({"mse": 0.1}, "improves, fragile", ("checks", "squared error")),
+        ({"whole days": 0}, "improves, fragile", ("checks", "whole days")),  # no data
+        ({"rv5_ss, not rescaled": 0.1}, "improves, robust", ("diagnostics", "not rescaled")),
+        ({"main, growing window": 0.1}, "improves, robust", ("diagnostics", "growing window")),
+        ({"main, growing window": 0}, "improves, robust", ("diagnostics", "growing window")),
+    ],
+)
+def test_only_the_deciding_checks_change_a_conclusion(study, others, expected, named) -> None:
+    panel, name = panel_of(study, -0.1, others), study.CLASSES[0]
+    table = study.results(name, panel, study.ANALYSES)
+    checks = [study.robustness(name, panel, None, one) for one in study.ANALYSES]
+    found = study.verdicts(table, pd.concat(checks)).iloc[0]
+    assert (found["class"], found["horizon"]) == (name, 1)
+    assert found["conclusion"] == expected
+    for kind in ("checks", "diagnostics"):
+        text = found[f"with_{kind}_opposed"]
+        assert named[1] in text if named and named[0] == kind else text == ""
+
+
+def test_an_error_has_three_periods(study, make, asset) -> None:
+    import intraday_quality as quality
+
+    clean, table = make(), make(sampled_ticks=[350])
+    days = table.index
+    day, proof, fix = days[[350, 365, 385]]
+    review = quality.Review(
+        "error",
+        "exchange notice",
+        proof.tz_localize("UTC"),
+        clean.loc[day, quality.CORRECTED],
+        fix.tz_localize("UTC"),
+    )
+    one = asset(table, {day: review})
+    versions = one.versions(study.MAIN)
+    assert [version.since for version in versions] == [days[0], proof, fix]
+    found = study.forecast(versions)
+    as_published, left_out, corrected = (
+        study.forecast(once(study, frame)) for frame in (table, table.drop(index=day), clean)
+    )
+    periods = (
+        (days[(days >= days[249]) & (days < proof)], as_published),
+        (days[(days >= proof) & (days < fix)], left_out),
+        (days[days >= fix], corrected),
+    )
+    for origins, expected in periods:
+        pd.testing.assert_frame_equal(found.variance.loc[origins], expected.variance.loc[origins])
+        pd.testing.assert_frame_equal(found.level.loc[origins], expected.level.loc[origins])
+    # The target takes the corrected value, for every forecast that covers the day.
+    answer = study.analyse(one).scores[study.MAIN]
+    assert answer.measures.loc[day, "rv5_ss"] == clean.loc[day, "rv5_ss"]
+    assert days[349] in answer.forecasts[1].index
+
+
+def test_a_target_that_cannot_be_rebuilt_has_no_score(study, make, asset) -> None:
     import intraday_quality as quality
 
     table = make(sampled_ticks=[350])
-    day = table.index[350]
-    one = asset(table, {day: quality.Review("error", "exchange notice", at_once)})
-    found = study.analyse(one).losses
-    if at_once:
-        assert one.left_out(study.MAIN) == {day}
-        return
-    assert one.left_out(study.MAIN) == set()
-    without = study.analyse(asset(table)).losses
-    for horizon in (1, 5):
-        key = (study.MAIN, "rv5_ss", horizon, "qlike")
-        # The forecasts that cover the day lose their score. No other score moves.
-        covering = table.index[350 - horizon : 350]
-        assert set(without[key].index) - set(found[key].index) == set(covering)
-        pd.testing.assert_frame_equal(found[key], without[key].loc[found[key].index])
-        by_day = (study.MAIN, "rv5_ss", horizon, study.BY_DAY)
-        np.testing.assert_allclose(found[by_day].sum(), found[key].sum())
+    days = table.index
+    late = quality.Review("error", "exchange notice", pd.Timestamp("2026-01-05"))
+    found = study.analyse(asset(table, {days[350]: late})).scores[study.MAIN]
+    usual = study.analyse(asset(table)).scores[study.MAIN]
+    for horizon in (1, 5, 21):
+        one, two = (each.losses("rv5_ss", horizon, "qlike") for each in (found, usual))
+        assert set(two.index) - set(one.index) == set(days[350 - horizon : 350])
+        # No forecast and no other score moves.
+        pd.testing.assert_frame_equal(one, two.loc[one.index])
 
 
-def test_an_event_confirmed_later_changes_no_analysis(study, make, asset) -> None:
+def test_a_confirmed_event_comes_back_in_the_second_analysis(study, make, asset) -> None:
     import intraday_quality as quality
 
     table = make(sampled_ticks=[350])
+    days = table.index
+    known = days[370].tz_localize("UTC")
+    one = asset(table, {days[350]: quality.Review("event", "newspaper", known)})
+    assert days[350] not in one.known(study.FILTERED, days[369]).index
+    assert days[350] in one.known(study.FILTERED, days[370]).index
+    assert [version.since for version in one.versions(study.MAIN)] == [days[0]]
+    # The target is real, so its forecasts have a score.
+    assert days[349] in study.analyse(one).scores[study.FILTERED].forecasts[21].index
+
+
+def test_a_proof_never_saves_an_impossible_row(study, make, asset) -> None:
+    import intraday_quality as quality
+
+    table = make()
     day = table.index[350]
-    one = asset(table, {day: quality.Review("event", "newspaper", False)})
-    assert one.left_out(study.FILTERED) == {day}
-    assert one.left_out(study.MAIN) == set()
+    table.loc[day, "rv5"] = -1.0
+    one = asset(table, {day: quality.Review("event", "newspaper", day)})
+    for scenario in study.ANALYSES:
+        assert day not in one.known(scenario).index
 
 
 def test_a_neutral_value_only_reads_the_past(study, make) -> None:
@@ -349,14 +579,13 @@ def test_the_impact_of_a_wrong_price_is_split_by_place(study, make, asset) -> No
     found = answer.impact.set_index(["horizon", "reference", "place"])
     assert set(found.index.unique("place")) == set(study.PLACES)
     # Read from the losses, not from the code of the impact.
-    losses = answer.losses[study.MAIN, "rv5_ss", 5, "qlike"]
+    losses = answer.scores[study.MAIN].losses("rv5_ss", 5, "qlike")
     gap = (losses[study.INTRADAY] - losses[study.GARCH]).mean()
     row = found.loc[(5, study.GARCH)]
     np.testing.assert_allclose(row["gap"], gap)
     # With every place neutral, it is the study of a table that holds the neutral values.
     calm = table.assign(rv5_ss=study.neutral(table["rv5_ss"], {table.index[350]}))
-    forecasts = study.forecast(calm)
-    losses = study.losses(forecasts, calm, "rv5_ss", 5, "qlike")
+    losses = scores(study, calm).losses("rv5_ss", 5, "qlike")
     expected = (losses[study.INTRADAY] - losses[study.GARCH]).mean()
     assert row.loc["everywhere", "neutral_gap"] == pytest.approx(expected)
     # 250 first sessions, 500 in all, so 246 origins at 5 sessions. Position 350 is the target of 5.
@@ -391,20 +620,28 @@ def side(study, answer: str, first=(-0.1, -0.2, 0.0), second=(-0.1, -0.2, 0.0)) 
     return {"answer": answer, "tests": test}
 
 
-@pytest.mark.parametrize(
-    ("main", "filtered", "expected"),
-    [
-        ("improves, robust", "improves, robust", "improves, robust"),
-        ("improves, robust", "improves, fragile", "improves, fragile"),
-        ("improves, robust", "not established", "fragile, depends on the suspect days"),
-        ("not established", "improves, robust", "fragile, depends on the suspect days"),
-        ("improves, fragile", "worse", "fragile, depends on the suspect days"),
-        ("worse", "worse", "worse"),
-        ("not established", "not established", "not established"),
-    ],
-)
-def test_the_conclusion_needs_both_analyses(study, main, filtered, expected) -> None:
-    assert study.conclusion(side(study, main), side(study, filtered)) == expected
+ANSWERS = ("not established", "worse", "improves, fragile", "improves, robust")
+
+
+@pytest.mark.parametrize("main", [None, *ANSWERS])
+@pytest.mark.parametrize("filtered", [None, *ANSWERS])
+def test_every_pair_of_answers_has_one_conclusion(study, main, filtered) -> None:
+    pair = {main, filtered}
+    gains = {"improves, fragile", "improves, robust"}
+    # Each rule as the protocol words it, without the order of the code.
+    rules = {
+        "not enough data": None in pair,
+        "not established": pair == {"not established"},
+        "fragile, depends on the suspect days": None not in pair
+        and len({answer.split(",")[0] for answer in pair}) == 2,
+        "worse": pair == {"worse"},
+        "improves, fragile": pair <= gains and "improves, fragile" in pair,
+        "improves, robust": pair == {"improves, robust"},
+    }
+    assert tuple(rules) == study.CONCLUSIONS
+    assert sum(rules.values()) == 1
+    sides = [None if answer is None else side(study, answer) for answer in (main, filtered)]
+    assert rules[study.conclusion(*sides)]
 
 
 def test_a_gap_that_moves_a_lot_is_fragile_even_with_the_same_answer(study) -> None:
@@ -430,7 +667,7 @@ def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) ->
         "Equity index future",
     }
     assert set(results["horizon"]) == {1, 5, 21}
-    assert set(results["target"]) == {"rv5_ss", "rv5", "bv5", "squared return"}
+    assert set(results["target"]) == set(study.TARGETS)
     assert set(results["loss"]) == {"qlike", "mse"}
     verdicts = pd.read_csv(output / "verdicts.csv")
     assert len(verdicts) == 9  # three classes, three horizons: the single future is not a class
@@ -455,7 +692,7 @@ def test_every_exclusion_is_written_with_its_reason(study, private: Path) -> Non
     one, other = (tables["Exchange rates"][n].table.index[[300, 320]] for n in (0, 1))
     reviews = private / "reviews.csv"
     reviews.write_text(
-        "symbol,session,verdict,source,known_on\n"
+        "symbol,session,verdict,source,known_at\n"
         f"F0,{one[0]:%F},error,exchange notice,{one[0]:%F}\n"
         f"F1,{other[1]:%F},error,later notice,2026-01-05\n"
     )
@@ -470,11 +707,12 @@ def test_every_exclusion_is_written_with_its_reason(study, private: Path) -> Non
     assert "a few returns that cancel out" in suspect["reason"]
     proved = found.loc[(study.MAIN, "F0")]
     assert (proved["decided_by"], proved["reason"]) == ("person", "exchange notice")
-    assert proved["leaves"] == "inputs, estimations, targets"
-    assert found.loc[(study.MAIN, "F1"), "leaves"] == "scores only"
+    assert proved["action"] == "left out of inputs, estimations and targets"
+    assert pd.Timestamp(proved["from"]) == one[0] + pd.Timedelta(days=1)
+    assert found.loc[(study.MAIN, "F1"), "from"] == "2026-01-06"
     unscored = pd.read_csv(output / "unscored.csv")
     unscored = unscored[(unscored["symbol"] == "F1") & (unscored["scenario"] == study.MAIN)]
-    assert set(unscored["reason"]) == {"covers a day proved wrong"}
+    assert set(unscored["reason"]) == {"covers a session left out"}
     assert (unscored["horizon"] == 5).sum() == 5
     flags = pd.read_csv(output / "flags.csv")
     assert set(flags.loc[flags["verdict"] == "suspect", "nature"]) == {"uncertain"}

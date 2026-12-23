@@ -51,10 +51,12 @@ the row itself and the sessions before it, never from later ones. Two analyses r
 | Nature of the day | Evidence | Main analysis | Second analysis |
 | --- | --- | --- | --- |
 | Impossible | The row contradicts itself | Left out | Left out |
-| Proved error | A person found an independent proof | Left out, see below | Left out |
+| Proved error | A person found an independent proof | Three periods, see below | The same |
 | Probable quote anomaly | Suspect, and the low is half the price, as a mid-quote with an empty side | **Kept** | Left out |
 | Uncertain | Suspect: looks like a wrong price, whatever its size | **Kept** | Left out |
-| Market event, confirmed or not | Large move that the measures confirm | Kept | Kept |
+| Market event | Large move that the measures confirm | Kept | Kept |
+| Confirmed event | A person found an independent proof | Kept | Kept once the proof is public |
+| Variance of zero, possible | No price contradicts it | Kept | Kept |
 | Split | The night looks like a split | Kept | Kept |
 
 A suspect day is not proved wrong: a flash crash that comes back within five minutes looks the same.
@@ -63,20 +65,53 @@ prices, one wrong minute at half the price, on one of three currencies, hides a 
 without it. So the second analysis leaves these days out, by the rules below and nothing else. Both
 are always shown, and a conclusion that depends on the choice is called fragile (section 7).
 
-When a day is left out, the sessions around it follow each other, for every model.
+**An error has three periods.** The rules of an evening only use that evening and the past. A proof
+often comes later. `--reviews` gives each decision its source and `known_at`, when it became public.
+`--corrections` gives the published values of a proved error, with their own `known_at`.
 
-**No filter reads the future.** The rules of an evening only use that evening and the past. A proof
-often comes later, when the forecasts of the time had already read the wrong price. So `--reviews`
-asks when each proof became public:
+| Period | What a forecast reads for the wrong day | Forecasts already made |
+| --- | --- | --- |
+| Before the proof is public | What was published then. The second analysis already leaves a suspect day out | |
+| Proof public, no correction yet | Nothing: the day leaves the inputs, the estimations and the factor of the target | Never computed again |
+| Correction public | The corrected values, everywhere | Never computed again |
 
-- the same day: the session is left out everywhere, in both analyses;
-- later: the session stays in the inputs and in the estimations, as it was at the time. Only the
-  forecasts that cover it lose their score;
-- a day confirmed as a real event later keeps its place in each analysis. Only its label changes.
+A proof that a suspect day was real follows the same rule: the day comes back in the second analysis
+from that moment. No proof saves an impossible row. Only a correction can replace it.
+
+From the first forecast of a new period, the models are estimated again on the data as then known, over
+the same rolling window, every `REFIT_EVERY` sessions. This uses nothing that was unknown.
+
+**Hour of a forecast.** A stock forecast counts as made at 16:05 in New York on the day of its origin.
+The end of a session of currencies and futures is not public, so their forecast counts as made at 00:00
+UTC of its date. This is too early, so a proof can only be used too late, never too soon. `known_at`
+holds an hour with its offset. If the hour is not known, the proof counts from the next date.
+
+**Horizons keep the original calendar.** The calendar of an asset holds every session that was open,
+with those that are missing or left out. A forecast at 5 sessions covers the 5 next sessions of this
+calendar, never a sixth one. A forecast has no score when its target covers at least one session that
+
+- has no data;
+- is left out once every proof is known, and has no published correction. One bad session `d` removes
+  the scores of the origins `d-1` to `d-h`, so 1, 5 or 21 of them;
+- or belongs to a hole of more than `7h/5 + 6` calendar days, for closures that no source lists.
+
+A corrected day is scored with its corrected value. No forecast starts from a session without usable
+data. In the past that a model reads, the usable sessions follow each other: a mean over 5 sessions
+then holds the 5 last usable ones.
+
+**Zero is not always impossible.** A negative variance is. A variance of zero is possible when no
+5-minute price changed. It is impossible in two cases, by the definitions of the measures:
+
+- the open and the close differ by more than rounding (`ROUNDING` for each price). The 5-minute returns
+  add up to the return of the session, so they cannot all be zero;
+- `rv5_ss` is zero and `rv5` is not. `rv5` is one of the five grids that `rv5_ss` averages.
+
+`bv5` can be zero alone, because it multiplies neighbours and a single jump has none. A possible zero is
+kept in both analyses. As a target it stays zero, which QLIKE accepts. As an input it becomes 1e-12.
 
 **Every exclusion has a trace.** Before any model runs, `exclusions.csv` gives for each analysis the
-asset, the session, what it leaves, its nature, the rule with the value measured, or the source of the
-person. `unscored.csv` gives each forecast without a score, and why. `flags.csv` keeps the days that
+asset, the session, what is done, from which session, its nature, the rule with the value measured, or
+the source of the person. `unscored.csv` gives each forecast without a score, and why. `flags.csv` keeps the days that
 stay in. These files describe single days of the data, so they are private.
 
 **The thresholds are locked.** They are in section 5. The script stops if the code uses another value,
@@ -84,7 +119,7 @@ and it never replaces results that exist. The report holds the SHA-256 of this f
 and of the decisions. After the first run on VOLARE, a changed threshold is a new study: section 10
 says so, and both results are shown.
 
-**Errors:** missing or non-positive price or variance; open or close outside the low and the high;
+**Errors:** missing value; price that is not positive; negative variance; impossible zero; open or close outside the low and the high;
 `rsp5 + rsn5` different from `rv5`; `pr` more than twice, or less than half, the value that the high
 and the low give.
 
@@ -113,7 +148,7 @@ times smaller. `rv5_ss` is therefore touched more often and less strongly than `
 solve this: it resists one large return, not two in a row.
 
 **A person can prove an error.** `--reviews` reads decisions on single days, `error` or `event`, each
-with an independent source and the day it became public. They are made before any model result.
+with an independent source. They are made before any model result.
 
 **Splits.** The return used here goes from the open to the close of the same session, so a split
 cannot enter it. Splits only matter to the "whole days" check, which refuses an asset until each
@@ -122,9 +157,7 @@ ratio 3 for 2 and whole ratios up to 50, both ways, within `SPLIT_ERROR`. Spin-o
 `large_night`. Dividends are not known, so they stay in the nights.
 
 **Missing sessions.** A session is expected when half of the assets of the archive have it, or when
-New York was open for stocks. Missing sessions are listed and never filled. A forecast is not scored
-when its window lasts more than `7h/5 + 6` calendar days for `h` sessions, so a long hole in the data
-does not count as one step.
+New York was open for stocks. Missing sessions are listed and never filled.
 
 **Different sessions.** Horizons are counted in sessions of each asset. The realized variance of a
 stock covers about 6.5 hours, the one of a currency about 24. Levels are never compared or averaged
@@ -142,7 +175,7 @@ between assets, only gaps between two models on the same asset and date.
 | `HAR(1,5,22) on rv5`, `on bv5` | Intraday prices | Robustness of the input |
 
 The parameters of the models are those of VolatilityLab, and no setting is chosen on this data. A
-squared return of zero is replaced by 1e-12.
+squared return, a range or a realized variance of zero is replaced by 1e-12 when a model reads it.
 
 ## 5. Design
 
@@ -151,11 +184,12 @@ squared return of zero is replaced by 1e-12.
 | `TRAIN_SIZE` | 1000 | Sessions in each estimation, rolling window |
 | `REFIT_EVERY` | 21 | Sessions between two estimations |
 | `HORIZONS` | 1, 5, 21 | Sessions ahead, mean variance over the horizon |
-| `SMALLEST_SAMPLE` | 600 | Forecasts that an asset needs |
+| `SMALLEST_SAMPLE` | 600 | Scored forecasts that an asset needs at the longest horizon |
 | `LEVEL` | 0.05 | Level of the tests |
 | `SLOWEST` | 63 | Shortest horizon that the test assumes, see section 7 |
 | `BLOCK` | 3.0 | Blocks of the control test, see section 7 |
 | `FEW_RETURNS` | 3.0 | Quality, section 3 |
+| `COMPARABLE` | 0.8, 1.25 | Target without a factor, section 8 |
 | `NEUTRAL` | 22 | Usual value of a suspect day in the impact table, section 8 |
 | `RETURNED` | 0.1 | Quality, section 3 |
 | `BALANCE` | 0.4, 0.6 | Quality, section 3 |
@@ -203,9 +237,11 @@ divided by the squared mean variance of the first 1000 sessions of the asset.
 - A quality report on the archives, made before this protocol: dates, counts, and a few abnormal days
   with their values. `RANGE`, `KERNEL` and the idea of `half_price` come from it. The other thresholds
   were set on invented prices. Its list of suspicious days was not opened to write this protocol.
-- On bitcoin, a HAR model on realized variance beat GARCH(1,1) at short horizons since 2018, not
-  before. The literature mostly finds gains. So a gain is expected here, and the protocol is made to
-  contradict it.
+- On bitcoin (`benchmarks/bitcoin/README.md`), a HAR model on realized variance beat GARCH(1,1) at
+  short horizons in the forecasts since September 2020, not before. The prices of that period start in
+  2018, because the first forecast needs 1,000 days. With the squared error, the same
+  forecasts show no clear gain. The literature mostly finds gains. So a gain is expected here, and the
+  protocol is made to contradict it.
 
 ## 7. Tests and answers
 
@@ -219,12 +255,43 @@ with one change: every horizon counts as at least `SLOWEST` sessions. With `n` d
 reads the `n / 126` slowest waves. The simulations below explain why.
 
 **Control test.** Subsampling, for QLIKE only
-([Frederiksen, Matsui and Pedersen, 2026](https://arxiv.org/abs/2605.16866)). The sum of the gaps,
-divided by the root of the sum of their squares, is compared with the same ratio on every block of
-`BLOCK * sqrt(n)` days. It accepts losses without a finite variance. The gaps are first put in the order
-of the target days: the gap of a day is the mean over the forecasts that cover it. The sum does not
-change, but two gaps no longer share a day. The test finds almost nothing with the squared error, so
-the reports say "not used" there.
+([Frederiksen, Matsui and Pedersen, 2026](https://arxiv.org/abs/2605.16866)). The gaps are first put in
+the order of the target days, see below. Then `r`, the sum of the gaps divided by the root of the sum of
+their squares, is compared with the same ratio on every block of `BLOCK * sqrt(n)` days. The test
+accepts losses without a finite variance.
+
+**What its agreement means.** For each of the two references, the control test answers:
+
+- -1, a gain, if `r` is below the 2.5% quantile of the ratios of the blocks;
+- +1, a loss, if `r` is above their 97.5% quantile;
+- 0, nothing clear, otherwise.
+
+It agrees when it answers -1 for **both** references. A silence counts as a disagreement. Each test is
+two-sided at 5%, without a correction for the nine cells or the two references. None is needed: this
+test can only turn a robust gain into a fragile one. It never creates a gain, and the answer "worse"
+does not read it. It finds almost nothing with the squared error, so the reports say "not used" there.
+
+**The order of the target days keeps the sum.** Let `K` be the set of scored origins of the class. An
+origin `o` covers the set `W(o)` of the `h` sessions that follow it on the original calendar. With the
+forecast `f`, the factor `c` known at `o` and the measure `y` of a day, the QLIKE of an asset is
+
+    L(o) = log f(o) + (1/h) * sum over d in W(o) of c(o) * y(d) / f(o)
+         = sum over d in W(o) of g(o, d),   g(o, d) = (1/h) * (log f(o) + c(o) * y(d) / f(o)),
+
+because `W(o)` has exactly `h` sessions. The gap between two models is the difference of two such sums,
+so it has the same form. An asset `a` enters the class mean of an origin with the weight
+`w(o) = 1 / N(o)`, where `N(o)` is the number of assets with a score, or 0 if fewer than half have one.
+Give each day the parts that belong to it: `D(d) = sum of w(o) * g_a(o, d)` over the assets `a` and the
+origins `o` in `K_a` with `d` in `W_a(o)`. All sums are finite, so their order does not matter:
+
+    sum over d of D(d) = sum over a, o in K_a of w(o) * sum over d in W_a(o) of g_a(o, d)
+                       = sum over o of w(o) * sum over a of L_a(o) = sum of the class gaps by origin.
+
+The proof only needs `h` sessions with a measure in each scored window. This holds at both ends, where a
+day has fewer origins, and next to a missing or excluded day, since a window that touches one is not in
+`K`. The weight must be the one of the origin: a mean of the assets by target day would change the sum.
+Tests compare the function with a slow double loop and check the sum to 1e-9 with holes of every size, at
+both ends, for assets that start on different dates and lose sessions at random.
 
 **Claim.** For a class and a horizon, the p-value is the larger one of both references, and 1 if they
 disagree on the sign. The family has nine p-values, three classes by three horizons, corrected
@@ -233,62 +300,69 @@ together with the method of Holm at 5%. A class without enough data counts as 1.
 **Two analyses, one conclusion.** The answer below is computed twice, with the suspect days and without
 them, each with its own checks and its own family of nine p-values.
 
-| Answer of one analysis | Condition |
-| --- | --- |
-| Improves, robust | Corrected p below 5%, gain against both references, the control test agrees, and every check of section 8 passes |
-| Improves, fragile | Same, but the control test or a check disagrees. The report names it |
-| Worse | Corrected p below 5%, loss against both references |
-| Not established | Anything else. It is not a proof of equality: read the interval |
+The rules are tried in this order, and the first that applies gives the answer:
 
-| Conclusion | Condition |
-| --- | --- |
-| Improves, robust | Robust in both analyses, and the gaps stay close |
-| Improves, fragile | A gain in both, but a check or the control test disagrees in one. The gaps stay close |
-| Fragile, depends on the suspect days | The analyses differ in their answer, or a gap of one is outside the 95% interval of the other, in either direction |
-| Worse | Worse in both, and the gaps stay close |
-| Not established | Not established in both |
+| Order | Answer of one analysis | Condition |
+| --- | --- | --- |
+| 1 | Not established | Corrected p of 5% or more, or the two references disagree on the sign. It is not a proof of equality: read the interval |
+| 2 | Worse | Loss against both references |
+| 3 | Improves, robust | Gain against both, the control test agrees, and every deciding check of section 8 passes |
+| 4 | Improves, fragile | Every other gain. The report names what disagrees |
 
-A robust conclusion needs both analyses, so running two of them cannot create more false robust claims
-than running one. The price is that one wrong price kept in the data is often enough to make a real
-gain fragile. This is wanted: an honest doubt is better than a gain that depends on the cleaning.
+The study then gives one conclusion for each class and horizon, again the first that applies:
 
-**Can these tests be trusted?** `intraday_false_alarms.py` invents three classes with the size of the
-real ones and assets correlated at 0.5, 1000 times. When the forecasters are equally good, a test at
-the 5% level should find a gap in 5% of cases. Range over the nine cells:
+| Order | Conclusion | Condition |
+| --- | --- | --- |
+| 1 | Not enough data | At least one analysis has no answer |
+| 2 | Not established | Not established in both analyses |
+| 3 | Fragile, depends on the suspect days | One analysis finds a gain, a loss or nothing, and the other one something else. Or a gap of one analysis is outside the 95% interval of the other one, for one reference |
+| 4 | Worse | Worse in both |
+| 5 | Improves, fragile | A gain in both, fragile in at least one |
+| 6 | Improves, robust | A robust gain in both |
 
-| Forecasters equally good | Main test | Same test, usual waves | Control test | At least one claimed gain |
-| --- | --- | --- | --- | --- |
-| Errors halve in 7 days | 4.0% to 6.9% | 4.3% to 7.4% | 4.5% to 8.7% | 0.3% |
-| Errors halve in 69 days | 7.2% to 9.1% | 15.9% to 31.8% | 12.0% to 31.4% | 0.0% |
-| Extreme shocks, references 27% too low | 5.7% to 19.5% | 9.0% to 22.8% | 2.8% to 15.8% | 0.3% |
+After rules 1 to 3, both analyses share the same direction and close gaps, so exactly one of the last
+three applies. A test tries every pair of answers. Only the conclusions 5 and 6 are gains.
 
-The average over many assets removes their own noise. The slow errors that remain fool the usual test
-in up to a third of cases, more than with one asset. The slower waves bring this below 10%.
+A robust conclusion needs both analyses, so running two of them cannot create more false gains than
+running one. The price is that one wrong price kept in the data is often enough to hide a real gain. This
+is wanted: an honest doubt is better than a gain that depends on the cleaning.
 
-The two tests have different weak points. The main one resists errors that last, and the control one
-does not. With extreme shocks at 21 sessions, the main test finds a gap in 16% to 20% of cases, and the
-control one in 9% to 14%. So none is enough alone, and a robust answer needs both. The two references
-and the correction keep false claims rare in these simulations.
-
-The price is power. A real gain of 0.010 in QLIKE, against both references, is claimed in 7% to 27% of
-cases in a given cell, and in 56% somewhere in the family. A gain of 0.025 is claimed in at least 98%
-of cases in every cell. The control test agrees with nearly all these claims. So "not established" is a likely answer to a gain near 0.010.
+@@SIM@@
 
 ## 8. Checks
 
-Each check repeats the comparison with one change, in both analyses. It passes when both gaps keep the sign of a
-gain. The squared error is noisier: it only fails when it is clearly worse (p below 5%).
+Each check repeats the comparison with one change, in both analyses. All were chosen before any result.
+
+**These checks decide.** They pass when both gaps keep the sign of a gain. The squared error is noisier:
+it only fails when it is clearly worse (p below 5%). A check without data fails. One failure turns a
+robust gain into a fragile one, and nothing else.
 
 1. Target: `rv5`, `bv5`, squared return. `bv5` leaves out jumps, so it asks a slightly different
    question.
 2. Input of the intraday model: `rv5`, `bv5`.
-3. Whole days, for stocks only and in the main analysis: returns from close to close, squared night added to each measure. The
-   night of a future can hold a change of contract, whose rule is not public.
+3. Whole days, for stocks only and in the main analysis: returns from close to close, squared night
+   added to each measure. A session leaves this check when the close before it is missing. The night of a
+   future can hold a change of contract, whose rule is not public.
 4. First and second half of the dates.
-5. Dates shared by the classes, because stocks start in 2015 and the others in 2009. The check is
-   left out if there is none.
+5. Dates shared by the classes, because stocks start in 2015 and the others in 2009.
 6. Without each asset in turn.
 7. Squared error.
+
+**These diagnostics do not decide.** The report shows them, and names those that disagree with a gain, but
+they change no conclusion.
+
+8. **Growing window.** The three main models are estimated on the whole past instead of the last 1000
+   sessions, and the factor of the target reads the same past.
+9. **Target not rescaled.** `rv5_ss` as it is, without the factor of section 5. The forecasts have the
+   level of the squared returns from the open to the close, and `rv5_ss` measures the same hours, so both
+   scales can be compared when their ratio is near 1. An asset enters only if this ratio, over its first
+   1000 sessions, is within `COMPARABLE`. This is known before its first forecast.
+10. **Same forecasts in both analyses.** The gaps of both analyses, only on the origins and horizons of the
+    same calendar that both score. What still differs comes from the inputs, the estimations and the
+    factor, not from the list of the days.
+
+They do not decide because each answers another question: another way to estimate, a target known to be
+biased, and the source of a difference that the conclusion already punishes.
 
 **Where the suspect days act.** A wrong price does not only touch a score. It enters the next forecasts,
 the estimations of the next 1000 sessions, and the factor of the target. `impact.csv` gives each suspect
@@ -303,13 +377,37 @@ much as many real gains. Through the target it moves the gap with the daily HAR 
 
 ## 9. Limits
 
+**Data**
+
 - The classes differ by their session, their cleaning, their price (trade or mid-quote) and their
   number of assets. A difference between two classes has several possible causes, and no test compares
   the classes with each other.
-- Forty stocks and four commodities do not carry the same weight of evidence.
+- Forty stocks and four commodities do not carry the same weight of evidence. The stocks all survived.
+- The day boundary of currencies and futures, the roll of futures and later revisions are not public. So
+  the hour of their forecasts is a cautious guess.
+- A session that half of the assets of an archive lack is not known to be missing. Only the rule on long
+  holes covers it.
+- The rules on wrong prices were set on invented faults. They can miss others, and call a real event
+  suspect.
+
+**Method**
+
+- Leaving out a session removes up to 21 scores at the longest horizon. With many suspect days, the second
+  analysis loses much of its sample, and the days that it loses are not random.
+- In the past that a model reads, the usable sessions follow each other, so a lag can span a hole.
+- After a proof, the models are estimated again at once. A real user could wait for the next estimation.
 - The daily models do not see the night in the main analysis. Check 3 gives it to them.
-- The day boundary of currencies and futures, the roll of futures and later revisions are not public.
 - Only one intraday model decides. HARQ and semivariance models are left for another study.
+- The factor of the target favours HAR a little (section 5). Diagnostic 9 removes it.
+
+**Statistics**
+
+- A gain of about 0.010 is often missed (section 7), so "not established" does not mean equal.
+- With extreme shocks the single tests are not exact. The whole procedure is what keeps false gains rare.
+- The simulations use known forecasters. They do not estimate the models, and only show the situations that
+  were tried.
+- Each analysis has its own correction for nine cells. The other models and targets of `results.csv` are
+  described without a correction, and support no claim.
 - Sessions after 2026-11-30 are not in the frozen archives. A later archive can confirm the
   answers on data that nobody had seen when the protocol was written.
 
@@ -320,3 +418,4 @@ much as many real gains. Through the target it moves the gap with the daily HAR 
 | 2026-12-23 | First version. Two choices come from invented data: `SLOWEST` (section 7), and leaving the suspect days out of the main analysis (section 3) | None on VOLARE |
 | 2026-12-23 | The control test is subsampling by target day instead of the Bartlett kernel, which shared the weak points of the main test. Chosen on invented data | None on VOLARE |
 | 2026-12-23 | Decision of the owner: the main analysis keeps the suspect days, a second one leaves them out, and a conclusion that depends on them is fragile. Added: nature of each day, proofs dated, effect by place, trace of each exclusion, locked thresholds, `half_price` | None on VOLARE |
+| 2026-12-23 | Requested by the owner after reading: three periods for an error, hour of availability, published corrections, horizons on the original calendar, possible zeros, proof that the sum is kept (class weights now follow the origin), exact meaning of the control test, ordered and exclusive conclusions, three diagnostics that do not decide, simulations of the whole procedure, date of the bitcoin benchmark. A deciding check without data now fails | None on VOLARE |
