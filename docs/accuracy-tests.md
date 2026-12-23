@@ -9,8 +9,24 @@ markets, compares it with other tests, and says what to do.
 No test is right in every situation. When a gap matters, ask three of them at once:
 
 ```python
-answer = result.compare("GJR-GARCH(1,1,1)", "GARCH(1,1)")
+from volatilitylab.forecasting import walk_forward
+from volatilitylab.market_data import load_sample
+from volatilitylab.volatility import EWMA, GARCHModel, HistoricalVolatility
+
+models = [GARCHModel(), EWMA(), HistoricalVolatility()]
+result = walk_forward(models, load_sample().returns, refit_every=63).evaluate()
+print(result.compare("GARCH(1,1)", "EWMA(0.94)"))
+answer = result.compare("GARCH(1,1)", "HistoricalVolatility(21)")
 print(answer)
+```
+
+```text
+GARCH(1,1) against EWMA(0.94): QLIKE difference -0.01129, t = -1.82, p = 0.074, 1515 forecasts
+With 8 degrees: p = 0.027. From blocks of 116 periods: p = 0.049
+Statistical inference is not reliable: only 2 of 3 tests find a gap at 5%.
+GARCH(1,1) against HistoricalVolatility(21): QLIKE difference -0.02978, t = -3.15, p = 0.003, 1515 forecasts
+With 8 degrees: p = 0.017. From blocks of 116 periods: p = 0.001
+GARCH(1,1) has the lower loss over this period.
 ```
 
 `answer.answer` is `"gap"`, `"no gap"` or `"not reliable"`, and `answer.reasons` says why. **Statistical

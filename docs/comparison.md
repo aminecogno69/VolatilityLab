@@ -16,6 +16,21 @@ print(result.compare("GARCH(1,1)", "EWMA(0.94)"))
 print(result.confidence_set())
 ```
 
+```text
+1511 forecasts from 2018-12-21 to 2024-12-23, horizon 5
+Proxy: squared return
+Estimation: every 21 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+             qlike       mse mae_volatility rmse_volatility
+GARCH(1,1) -8.3702 5.154e-09         0.0412          0.0530
+EWMA(0.94) -8.3556 5.282e-09         0.0410          0.0533
+GARCH(1,1) against EWMA(0.94): QLIKE difference -0.01458, t = -1.84, p = 0.072, 1511 forecasts
+With 8 degrees: p = 0.025. From blocks of 116 periods: p = 0.041
+Statistical inference is not reliable: only 2 of 3 tests find a gap at 5%.
+90% confidence set, QLIKE, 1511 forecasts: GARCH(1,1)
+```
+
 `compare` asks three tests whether the gap between two models can be luck. Its answer is a gap, no gap, or
 that statistical inference is not reliable, and it says why. [Which test to trust](accuracy-tests.md)
 explains its criteria.
@@ -29,6 +44,17 @@ shorter horizons and shorter periods:
 ```python
 next_day = forecasts.evaluate(range_variance(data), horizon=1)
 print(next_day.between("2020-01-01", "2020-12-31"))
+```
+
+```text
+253 forecasts from 2020-01-02 to 2020-12-31, horizon 1
+Proxy: squared overnight return plus Parkinson range
+Estimation: every 21 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+             qlike       mse mae_volatility rmse_volatility
+GARCH(1,1) -8.1400 1.647e-08         0.0627          0.0793
+EWMA(0.94) -8.1286 1.675e-08         0.0634          0.0800
 ```
 
 ## Protocol
@@ -70,6 +96,18 @@ A proxy that is always too low favours the models that are too low. `evaluate(pr
 gives it the level of the squared returns. Each forecast has its own factor: the mean squared return
 divided by the mean of the proxy, over the last `train_size` returns known at that date, or over every
 past return if `expanding`. A later price never changes the score of an earlier forecast.
+
+```python
+half = 0.5 * range_variance(data).rename("half of the daily range")
+for rescale in (False, True):
+    scored = forecasts.evaluate(half, horizon=1, rescale=rescale)
+    print(f"{scored.forecasts['GARCH(1,1)'].mean() / scored.realized.mean():.2f}")
+```
+
+```text
+2.13
+1.03
+```
 
 This factor comes from squared returns, so it is noisy too. `HARModel` multiplies its forecasts by
 almost the same one. The comparison then hides a part of its error on the level, and favours it a

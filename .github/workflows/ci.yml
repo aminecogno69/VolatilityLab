@@ -61,8 +61,12 @@ jobs:
         run: |
           uv venv --no-project /tmp/clean
           uv pip install --python /tmp/clean/bin/python dist/*.whl
-          /tmp/clean/bin/python scripts/run_readme.py
+          /tmp/clean/bin/python scripts/run_examples.py README.md
           /tmp/clean/bin/python -m volatilitylab.dashboard /tmp/demo.html
+      - name: Add the extra for machine learning, then run the documentation
+        run: |
+          uv pip install --python /tmp/clean/bin/python "$(ls dist/*.whl)[ml]"
+          /tmp/clean/bin/python scripts/run_examples.py docs/*.md
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

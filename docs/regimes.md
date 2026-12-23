@@ -55,7 +55,9 @@ right = (known["high"] > 0.5) == (market["regime"].loc[known.index] == "high")
 print(f"{right.mean():.1%} of the days")
 ```
 
-This prints `93.6% of the days`.
+```text
+93.6% of the days
+```
 
 ## Forecasts
 
@@ -75,9 +77,10 @@ print(result.scores())
 print(result.diebold_mariano("HMM(2)", "GARCH(1,1)"))
 ```
 
-The last line is:
-
 ```text
+               qlike           mse  mae_volatility  rmse_volatility
+HMM(2)     -8.211421  1.072825e-07        0.006055         0.008137
+GARCH(1,1) -8.193944  1.137132e-07        0.006269         0.008407
 HMM(2) against GARCH(1,1): QLIKE difference -0.01748, t = -1.00, p = 0.323, 1000 forecasts
 ```
 
@@ -144,6 +147,20 @@ lasts for each model. The truth is 25 days.
 | HMM(2)-t | 1,000   | 87%      | 91%      | 90%             | 79%        | 77%     | 5.3 days | 20 days |
 | HMM(2)   | 4,000   | 84%      | 88%      | 90%             | 80%        | 84%     | 2.2 days | 4 days  |
 | HMM(2)-t | 4,000   | 89%      | 94%      | 90%             | 80%        | 76%     | 5.8 days | 25 days |
+
+```python
+extreme = simulate_regimes(
+    4000, variances=[1e-4, 4e-4], transitions=[[0.99, 0.01], [0.04, 0.96]], nu=5, seed=1
+)
+for model in (RegimeModel(2), RegimeModel(2, distribution="t")):
+    lasts = model.fit(extreme["return"]).regimes["duration"]["high"]
+    print(f"{model.name}: the volatile regime lasts {lasts:.1f} days")
+```
+
+```text
+HMM(2): the volatile regime lasts 5.7 days
+HMM(2)-t: the volatile regime lasts 35.2 days
+```
 
 - **With normal shocks, the model takes each large return for a volatile spell** that ends after 3 or 4
   days. It names the right regime on 4 more days out of 100 than the answer `low`.

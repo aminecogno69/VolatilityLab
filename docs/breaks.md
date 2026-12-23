@@ -18,8 +18,8 @@ market = simulate_breaks(2500, variances=[1e-4, 4e-4], breaks=[1250], nu=5, seed
 returns = market["return"]
 
 fit = BreakModel().fit(returns)
-print(fit.breaks.round(1))
-print(fit.periods.round(6))
+print(fit.breaks.round({"gain": 1}))
+print(fit.periods.round({"variance": 6, "level": 6}))
 print(f"{fit.diagnostics.persistence_without_breaks:.3f} without the break")
 print(f"{fit.diagnostics.persistence:.3f} with it")
 ```
