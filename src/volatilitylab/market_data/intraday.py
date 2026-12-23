@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
-from typing import Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -29,17 +28,21 @@ from volatilitylab.market_data.provenance import Provenance
 from volatilitylab.market_data.quality import PRICES, QualityReport, issue
 from volatilitylab.market_data.tables import (
     VALUES,
+    Side,
     caller_level,
+    check_side,
+    nanoseconds,
     numbers,
     parsed_dates,
     renamed,
 )
 
-Side = Literal["start", "end"]
 Integers = npt.NDArray[np.int64]
 Booleans = npt.NDArray[np.bool_]
 
 LONG_GAP = pd.Timedelta(hours=1)
+QUIET_EDGE = pd.Timedelta(minutes=15)
+FEWEST_GAPS = 5  # to tell long bars from bars that are rare
 ONE_DAY = pd.Timedelta(days=1)
 NEVER = np.iinfo(np.int64).max
 
@@ -172,8 +175,7 @@ class IntradayData:
             DataError: The table is malformed, or its dates are ambiguous.
             TimestampError: A date is missing or outside the plausible range.
         """
-        if stamped not in ("start", "end"):
-            raise DataError(f"stamped must be 'start' or 'end', got {stamped!r}")
+        check_side(stamped)
         now = utc_now() if ingested_at is None else ensure_utc(ingested_at, "ingested_at")
         market = TradingCalendar(calendar)
         table = renamed(frame, columns)
@@ -195,9 +197,11 @@ class IntradayData:
 
         session, inside = places.session, places.inside
         finished = places.ends <= now.value
-        opens, closes = _nanoseconds(hours["open"]), _nanoseconds(hours["close"])
+        opens, closes = nanoseconds(hours["open"]), nanoseconds(hours["close"])
         covered = (opens >= places.starts[0]) & (closes <= places.ends[finished].max(initial=0))
         priced = bars[PRICES].notna().all(axis=1).to_numpy()
+        longer = covered & _longer(places, stamps, width.value, len(hours))
+        covered &= ~longer
         kept = inside & covered[session] & priced
         if not kept.any():
             raise DataError(
@@ -206,7 +210,10 @@ class IntradayData:
         known = np.isin(np.arange(len(hours)), session[kept])
         found = {
             ("incomplete_session", "left out, the source starts or stops during the session"): (
-                session[inside & ~covered[session]]
+                session[inside & ~(covered | longer)[session]]
+            ),
+            ("longer_bars", "left out, its bars last longer than the others"): (
+                np.flatnonzero(longer)
             ),
             ("missing_session", "the market was open but there is no bar"): (
                 np.flatnonzero(covered & ~known)
@@ -273,14 +280,14 @@ class IntradayData:
                 f"a step of {duration_text(length)} is shorter than the bars, "
                 f"which last {duration_text(self.width)}"
             )
-        opens, closes = _nanoseconds(self._hours["open"]), _nanoseconds(self._hours["close"])
+        opens, closes = nanoseconds(self._hours["open"]), nanoseconds(self._hours["close"])
         counts = -((opens - closes) // length.value)
         session = np.repeat(np.arange(len(opens)), counts)
         firsts = np.cumsum(counts) - counts
         rank = np.arange(counts.sum()) - firsts[session]
         times = np.minimum(opens[session] + (rank + 1) * length.value, closes[session])
 
-        ends = _nanoseconds(self._bars.index)
+        ends = nanoseconds(self._bars.index)
         first_bar = np.searchsorted(ends, opens, side="right")
         last_bar = np.searchsorted(ends, times, side="right") - 1
         first, close = (self._bars[name].to_numpy() for name in ("open", "close"))
@@ -324,10 +331,6 @@ def _sha256(file: Path) -> str:
         return hashlib.file_digest(content, "sha256").hexdigest()
 
 
-def _nanoseconds(times: pd.Series | pd.Index) -> Integers:
-    return pd.DatetimeIndex(times).as_unit("ns").asi8
-
-
 def _stamps(
     dates: pd.Series, unit: str | None, timezone: str | None, now: pd.Timestamp
 ) -> Integers:
@@ -336,7 +339,7 @@ def _stamps(
     if pd.api.types.is_numeric_dtype(dates.dtype):
         if unit is None:
             raise DataError("numeric dates need timestamp_unit='s', 'ms', 'us' or 'ns'")
-        return _nanoseconds(parse_epoch(dates, unit, latest=latest))
+        return nanoseconds(parse_epoch(dates, unit, latest=latest))
     if unit is not None:
         raise DataError("timestamp_unit only applies to numeric dates")
     stamps = parsed_dates(dates)
@@ -351,7 +354,7 @@ def _stamps(
         raise DataError("dates already have a timezone, leave timezone out")
     stamps = stamps.dt.tz_convert("UTC")
     check_range(stamps, latest=latest)
-    return _nanoseconds(stamps)
+    return nanoseconds(stamps)
 
 
 def _width(stamps: Integers) -> pd.Timedelta:
@@ -375,7 +378,7 @@ def _hours(calendar: TradingCalendar, first: int, last: int) -> pd.DataFrame:
     # The futures session of a Wednesday opens on Tuesday evening.
     sessions = calendar.sessions(days[0], days[1] + ONE_DAY)
     hours = pd.DataFrame({"open": calendar.opens(sessions), "close": calendar.closes(sessions)})
-    shared = (_nanoseconds(hours["open"]) < last) & (_nanoseconds(hours["close"]) > first)
+    shared = (nanoseconds(hours["open"]) < last) & (nanoseconds(hours["close"]) > first)
     if not shared.any():
         raise DataError(f"no session of {calendar.name} between the first and the last bar")
     selected: pd.DataFrame = hours[shared]
@@ -408,8 +411,8 @@ def _placed(stamps: Integers, width: int, side: Side, hours: pd.DataFrame) -> _P
         starts, ends = stamps, np.minimum(stamps + width, np.append(stamps[1:], NEVER))
     else:
         starts, ends = np.maximum(stamps - width, np.append(0, stamps[:-1])), stamps
-    opens = np.append(_nanoseconds(hours["open"]), NEVER)
-    closes = np.append(_nanoseconds(hours["close"]), NEVER)
+    opens = np.append(nanoseconds(hours["open"]), NEVER)
+    closes = np.append(nanoseconds(hours["close"]), NEVER)
     session = np.searchsorted(closes, starts, side="right")
     touching = ends > opens[session]
     busy = np.bincount(session[~touching], minlength=len(opens)) > 0
@@ -432,6 +435,22 @@ def _placed(stamps: Integers, width: int, side: Side, hours: pd.DataFrame) -> _P
     )
 
 
+def _longer(places: _Places, stamps: Integers, width: int, count: int) -> Booleans:
+    """Sessions whose bars last longer than ``width``: longer steps separate all of them.
+
+    Bars that are rare are also far from each other, but they do not follow a longer step.
+    """
+    session, inside = places.session, places.inside
+    follows = inside[1:] & inside[:-1] & (session[1:] == session[:-1])
+    ranks, gaps = session[1:][follows], np.diff(stamps)[follows]
+    found = np.zeros(count, dtype=np.bool_)
+    if len(ranks):
+        firsts = np.flatnonzero(np.append(True, ranks[1:] != ranks[:-1]))
+        enough = np.diff(np.append(firsts, len(ranks))) >= FEWEST_GAPS
+        found[ranks[firsts]] = enough & (np.gcd.reduceat(gaps, firsts) > width)
+    return found
+
+
 def _problems(
     bars: pd.DataFrame,
     places: _Places,
@@ -449,8 +468,9 @@ def _problems(
     np.minimum.at(lowest, session, bottom)
 
     # Longest time without a trade in each session. A bar without volume repeats a past price.
-    opens, closes = _nanoseconds(hours["open"]), _nanoseconds(hours["close"])
+    opens, closes = nanoseconds(hours["open"]), nanoseconds(hours["close"])
     longest = np.where(np.isin(np.arange(len(hours)), session), closes - opens, 0)
+    edge = np.zeros_like(longest)
     traded = ~(volume == 0)
     if traded.any():
         rank, begin, finish = session[traded], starts[traded], ends[traded]
@@ -458,8 +478,12 @@ def _problems(
         last = np.append(first[1:], True)
         longest[rank[first]] = (closes[rank] - finish)[last]
         since = np.where(first, opens[rank], np.append(0, finish[:-1]))
+        if not (opens[1:] == closes[:-1]).any():  # otherwise, the last price is still known
+            edge[rank[first]] = np.maximum(longest[rank[first]], (begin - since)[first])
+            edge[places.session[places.crossing]] = 0  # the bars left out explain them
         np.maximum.at(longest, rank, begin - since)
     normal = pd.Timedelta(LONG_GAP) + calendar.breaks(pd.DatetimeIndex(hours.index))
+    silent = longest > normal.to_numpy("timedelta64[ns]").astype(np.int64)
 
     return {
         ("nonpositive_price", "a price is zero or negative"): session[bottom <= 0],
@@ -467,8 +491,9 @@ def _problems(
             (high < top) | (low > bottom)
         ],
         ("negative_volume", "volume is negative"): session[volume < 0],
-        ("long_gap", f"no trade for more than {duration_text(LONG_GAP)}"): np.flatnonzero(
-            longest > normal.to_numpy("timedelta64[ns]").astype(np.int64)
+        ("long_gap", f"no trade for more than {duration_text(LONG_GAP)}"): np.flatnonzero(silent),
+        ("quiet_edge", f"no trade in the first or the last {duration_text(QUIET_EDGE)}"): (
+            np.flatnonzero(~silent & (edge > QUIET_EDGE.value))
         ),
         ("flat_session", "the price never moved"): np.flatnonzero(highest == lowest),
     }

@@ -55,11 +55,14 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv build
+      - name: Check that the folder with another licence stays out
+        run: test -z "$(tar -tzf dist/*.tar.gz | grep /benchmarks/)"
       - name: Install the wheel alone, then run the README
         run: |
           uv venv --no-project /tmp/clean
           uv pip install --python /tmp/clean/bin/python dist/*.whl
           /tmp/clean/bin/python scripts/run_readme.py
+          /tmp/clean/bin/python -m volatilitylab.dashboard /tmp/demo.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

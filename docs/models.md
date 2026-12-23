@@ -55,6 +55,56 @@ and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic 
 are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
 shock of variance 1.
 
+## Student t shocks
+
+`distribution="t"` gives any of these models shocks that follow a Student t distribution, where extreme
+days are more frequent. One such day then changes the estimates less. The estimate `nu` is the number
+of degrees of freedom: the lower it is, the more extreme the shocks.
+
+The most likely parameters then depend on the tail of this distribution. When the true shocks have
+another one, the variance can be too high or too low at every date, and more returns do not correct it
+([Fan, Qi and Xiu, 2014](https://econpapers.repec.org/RePEc:taf:jnlbes:v:32:y:2014:i:2:p:178-191)).
+
+`GARCHModel(distribution="t", match_variance=True)` takes the level from the returns instead. It
+multiplies `omega` and `alpha` by the mean of the squared shocks of the estimation, which should be 1,
+and reports this mean as `parameters["factor"]`. No other factor gives a lower QLIKE on these returns,
+one day ahead. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
+has the same option, which also multiplies `gamma`. EGARCH and APARCH do not have it, because their
+simulations need the right distribution too.
+
+`experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
+invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
+forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
+3,000 returns. Jumps are normal shocks, five times larger on 2% of the days.
+
+| True shocks          | Returns | Normal          | Student t       | Student t, matched |
+| -------------------- | ------- | --------------- | --------------- | ------------------ |
+| Normal               | 1,000   | 0.0046 ± 0.0004 | 0.0046 ± 0.0004 | 0.0046 ± 0.0004    |
+| Normal               | 3,000   | 0.0010 ± 0.0001 | 0.0010 ± 0.0001 | 0.0010 ± 0.0001    |
+| Student t, 5 degrees | 1,000   | 0.0097 ± 0.0007 | 0.0072 ± 0.0006 | 0.0076 ± 0.0006    |
+| Student t, 5 degrees | 3,000   | 0.0037 ± 0.0004 | 0.0024 ± 0.0002 | 0.0026 ± 0.0002    |
+| Student t, 3 degrees | 1,000   | 0.0434 ± 0.0096 | 0.0151 ± 0.0013 | 0.0200 ± 0.0019    |
+| Student t, 3 degrees | 3,000   | 0.0228 ± 0.0033 | 0.0060 ± 0.0004 | 0.0131 ± 0.0020    |
+| Laplace              | 1,000   | 0.0101 ± 0.0013 | 0.0176 ± 0.0012 | 0.0079 ± 0.0007    |
+| Laplace              | 3,000   | 0.0027 ± 0.0002 | 0.0131 ± 0.0007 | 0.0024 ± 0.0002    |
+| Jumps                | 1,000   | 0.0271 ± 0.0022 | 0.0173 ± 0.0012 | 0.0143 ± 0.0012    |
+| Jumps                | 3,000   | 0.0090 ± 0.0010 | 0.0116 ± 0.0006 | 0.0038 ± 0.0003    |
+| Larger losses        | 1,000   | 0.0076 ± 0.0008 | 0.0066 ± 0.0006 | 0.0065 ± 0.0006    |
+| Larger losses        | 3,000   | 0.0021 ± 0.0002 | 0.0019 ± 0.0001 | 0.0019 ± 0.0001    |
+
+- **When the true shocks are not those of a Student t, matching the variance often helps a lot.** After
+  1,000 returns with Laplace shocks, the forecasts of `GARCH(1,1)-t` are 15% too high one day ahead and
+  26% too high over 21 days. With jumps, they are 11% and 18% too low. With a matched variance, all of
+  them are within 2% of the truth.
+- **When the tail is the right one, it costs something.** With 5 degrees of freedom the loss hardly
+  changes. With 3 it can more than double, because a few extreme days then decide the mean of the
+  squared shocks.
+- **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead or
+  over 21 days.
+
+Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
+with [`walk_forward`](comparison.md).
+
 ## HAR
 
 `HARModel(measure, lags=(1, 5, 22))` reads a variance that was measured each day, instead of the
@@ -184,6 +234,10 @@ The four GARCH models are estimated by maximum likelihood with the
 [arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A persistence of 1
 or more raises a `ModelWarning`.
 
+`fit` first divides the returns by their standard deviation, so their unit does not matter, and a very
+calm market is no harder than another one. `diagnostics.log_likelihood` is the log-likelihood of the
+decimal returns.
+
 The most likely EGARCH is not always usable. When volatility is calm or falls slowly, an error on a
 past variance can grow instead of fading, and the variance then collapses or explodes on later
 returns ([Wintenberger, 2013](https://arxiv.org/abs/1211.3292)). The search therefore keeps to
@@ -205,6 +259,9 @@ answer. An estimate is refused when:
 The search then starts again from another point. If the second estimate is refused too, `fit` raises
 `ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to one
 APARCH fit and to no other.
+
+The likelihood can also have several peaks. The search stops at the first usable one, which is not
+always the highest.
 
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.

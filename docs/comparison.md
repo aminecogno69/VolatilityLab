@@ -37,9 +37,10 @@ print(next_day.between("2020-01-01", "2020-12-31"))
 4. Each forecast is the mean variance over the next `horizon` periods. It is dated by the last return
    it could use.
 
-At each estimation, the first forecast is made with and without the later returns. A model that gives
-two different answers is refused, and so is a model that gives a negative or missing variance. A
-warning that comes back at many estimations is shown once per model, with a count.
+Between two estimations, the forecasts of the first and of the middle dates are made with and without
+the later returns. A model that gives two different answers is refused, and so is a model that gives a
+negative or missing variance. A warning that comes back at many estimations is shown once per model,
+with a count.
 
 `forecasts.variance` holds the variance of each model at each date and step. `result.forecasts` and
 `result.realized` hold the values behind the scores.
@@ -61,10 +62,19 @@ one used:
   for several values of `step`: it should stay about the same.
 - Any other named series works.
 
-`rescaled(proxy, returns)` multiplies a proxy so that its mean equals the mean squared return, as
+A proxy that is always too low favours the models that are too low. `evaluate(proxy, rescale=True)`
+gives it the level of the squared returns. Each forecast has its own factor: the mean squared return
+divided by the mean of the proxy, over the last `train_size` returns known at that date, or over every
+past return if `expanding`. A later price never changes the score of an earlier forecast.
+
+This factor comes from squared returns, so it is noisy too. `HARModel` multiplies its forecasts by
+almost the same one. The comparison then hides a part of its error on the level, and favours it a
+little, mostly when returns are extreme. So look at squared returns first: they need no factor.
+
+`rescaled(proxy, returns)` uses one factor for every date instead, as
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889) do.
-Without it, a proxy that is always too low favours the models that are too low. The factor uses every
-date, and the report shows it.
+This factor also depends on the returns that come after a forecast, so it can favour a model when the
+bias of the proxy changes over the years. Keep it for the description of a whole sample.
 
 ## The scores
 
@@ -79,21 +89,82 @@ a noisy proxy distorts them, so do not rank models with them.
 ## The tests
 
 A small gap can be luck. `result.diebold_mariano(first, second)` tests whether two models have the
-same expected loss. A negative difference favours the first one. The losses of overlapping horizons
-are correlated, so the test uses the variance estimator recommended by
-[Lazarus, Lewis, Stock and Watson (2018)](https://scholar.harvard.edu/sites/scholar.harvard.edu/files/stock/files/lazarus_lewis_stock_watson_har_inference_recommendations_for_practice_jbes_2018.pdf),
-with fewer terms for long horizons. On 500 simulated losses or more, without any real gap, it finds
-one at the 5% level in 5% to 6% of cases, for horizons up to 21 periods.
+same expected loss. A negative difference favours the first one.
+
+Overlapping horizons make the losses correlated: two forecasts of the next 21 days, made one day apart,
+share 20 of these days. The variance of the mean gap must allow for it, and there are many ways to do
+so. This test follows
+[Lazarus, Lewis, Stock and Watson (2018)](https://scholar.harvard.edu/sites/scholar.harvard.edu/files/stock/files/lazarus_lewis_stock_watson_har_inference_recommendations_for_practice_jbes_2018.pdf):
+
+- **Kernel:** equal-weighted cosines. The long-run variance of the gap is the mean square of its `B`
+  slowest cosine waves, so it is never negative.
+- **Bandwidth:** for `n` forecasts, `B` is the smaller of `0.4 * n ** (2 / 3)` and `n / (2 * horizon)`,
+  rounded down. The first rule is theirs. The second one is ours: it only keeps waves of at least four
+  horizons, because the overlap flattens the shorter ones.
+- **Correction for small samples:** the p-value comes from a Student t distribution with `B` degrees of
+  freedom, which allows for the noise of this variance. The correction of
+  [Harvey, Leybourne and Newbold (1997)](https://econpapers.repec.org/RePEc:eee:intfor:v:13:y:1997:i:2:p:281-291)
+  was made for another variance, so it is not used.
+
+`degrees` gives `B`. With 2,000 forecasts, it is 63 for the next day and 47 for the next 21 days.
+
+[`false_alarms.py`](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/false_alarms.py)
+invents markets where two forecasters are equally good, and counts how often a test at the 5% level
+still finds a gap. The columns give the number of forecasts and the horizon:
+
+| Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| Normal, errors of the same size     | 4.8%       | 4.7%        | 4.3%         | 5.3%         | 5.0%          | 5.1%           |
+| Normal, one noisy, one 27% too low  | 5.1%       | 5.8%        | 7.0%         | 4.8%         | 5.2%          | 6.0%           |
+| Extreme, errors of the same size    | 4.2%       | 4.2%        | 4.7%         | 3.4%         | 4.0%          | 3.4%           |
+| Extreme, one noisy, one 27% too low | 14.9%      | 18.9%       | 26.6%        | 14.3%        | 17.0%         | 24.9%          |
+
+With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
+Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
+But the test has two weak points.
+
+**Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
+Student t distribution with 3.2 degrees of freedom, close to the daily returns of bitcoin, and squared
+returns then have no finite variance. When one model is noisy and the other one is too low, the test
+finds a gap far too often, and more forecasts do not help. So with such returns, a p-value just below
+5% is weak evidence. A correction for many comparisons does not solve this: in the last line, the
+p-value is even below 5% / 30 in 2% to 10% of cases, instead of 0.2%.
+[Frederiksen, Matsui and Pedersen (2026)](https://arxiv.org/abs/2605.16866) explain why, and propose a
+test that compares the whole sample with each of its short blocks. The script has it as `subsampling`.
+In the last line, it finds a gap in 3% to 4% of cases for the next day, but in more than 25% for the next
+21 days: its blocks must be much longer than the horizon.
+
+**Errors that last.** In this table, the error of a forecaster halves in 7 days. When it lasts longer,
+the gaps between the losses last longer too, and the sample holds fewer independent ones than the test
+believes. With normal shocks and errors of the same size:
+
+| The errors halve in | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| 7 days              | 4.8%       | 4.7%        | 4.3%         | 5.3%         | 5.0%          | 5.1%           |
+| 23 days             | 7.4%       | 6.2%        | 4.8%         | 7.4%         | 6.3%          | 5.3%           |
+| 69 days             | 14.9%      | 13.4%       | 7.6%         | 15.5%        | 13.2%         | 8.8%           |
+
+So when the forecasts of two models stay apart for months, a p-value just below 5% is weak evidence
+too. The autocorrelation of the logarithm of their ratio shows how long they do.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
 while the largest gap is too large to be luck, the worse model leaves. The set that remains contains
 the best model with a probability of 90%. A large set means that the data cannot separate the models.
+Models that make the same forecasts have a p-value of 1 against each other, and they stay or leave
+together.
 
 The original method uses a bootstrap, which excludes good models too often when horizons overlap. This
-one uses the same variance estimator as the Diebold-Mariano test. On 500 simulated losses or more,
-with models that are all equally good, it excludes at least one of them in 8% to 15% of cases. The aim
-is 10%.
+one uses the same variance as the Diebold-Mariano test. With three pairs such as those above, so six
+forecasters that are equally good, the script counts how often it excludes at least one of them. The
+aim is 10%:
+
+| Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| Normal, errors of the same size     | 8.7%       | 7.5%        | 7.9%         | 8.4%         | 10.0%         | 8.7%           |
+| Normal, one noisy, one 27% too low  | 8.6%       | 10.0%       | 11.2%        | 12.4%        | 13.2%         | 14.1%          |
+| Extreme, errors of the same size    | 8.1%       | 11.2%       | 9.5%         | 8.1%         | 8.1%          | 7.6%           |
+| Extreme, one noisy, one 27% too low | 26.9%      | 30.8%       | 34.6%        | 26.4%        | 31.7%         | 38.7%          |
 
 ## Limits
 
@@ -133,3 +204,10 @@ a return for the days without any open exchange, which the script adds to the ne
 Add Yahoo symbols, such as `SPY GLD`, for prices that also have a high and a low. This needs
 `--extra yahoo` after `uv run`, and [the terms of Yahoo](data.md#yahoo-finance) apply. Add `sample` to
 try the script offline, on synthetic prices.
+
+## The bitcoin benchmark
+
+The [bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md)
+compares GARCH(1,1) with HAR models and boosted trees that read daily returns, daily ranges or
+5-minute prices. Its page is outside this site and outside the package, because its data has another
+licence, CC BY-SA 4.0.

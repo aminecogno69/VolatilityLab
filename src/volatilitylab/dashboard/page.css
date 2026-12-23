@@ -1,0 +1,465 @@
+:root {
+  color-scheme: light dark;
+  --surface: #ffffff;
+  --tint: #f4f4f1;
+  --ink: #191919;
+  --soft: #5e5e5b;
+  --rule: #dcdcd7;
+  --grid: #ebebe7;
+  --stem: #bdbdb7;
+  --gain: #dcebfd;
+  --loss: #fde3e1;
+  --focus: #257de0;
+  /* Models, in a fixed order that colour-blind readers can tell apart. */
+  --model-1: #257de0;
+  --model-2: #f47230;
+  --model-3: #00b894;
+  --model-4: #f2a600;
+  --model-5: #ee7fac;
+  --model-6: #008a17;
+  --model-7: #6a4ce2;
+  --model-8: #ec4647;
+  /* Regimes: the more volatile, the more ink. The calmest one leaves the paper blank. */
+  --regime-1: #a5a59f;
+  --regime-2: #6f6f6a;
+  --regime-3: #2b2b29;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface: #191919;
+    --tint: #242423;
+    --ink: #efefef;
+    --soft: #a3a39f;
+    --rule: #3a3a38;
+    --grid: #2b2b2a;
+    --stem: #5b5b58;
+    --gain: #17324f;
+    --loss: #4d2422;
+    --focus: #338ced;
+    --model-1: #338ced;
+    --model-2: #e76624;
+    --model-3: #00a888;
+    --model-4: #d28e05;
+    --model-5: #e24d8b;
+    --model-6: #0aac23;
+    --model-7: #9887ef;
+    --model-8: #eb6263;
+    --regime-1: #62625e;
+    --regime-2: #9b9b96;
+    --regime-3: #e6e6e1;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+}
+
+main {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 40px 24px 64px;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+h2 {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 650;
+}
+
+p {
+  margin: 0;
+  max-width: 76ch;
+}
+
+.soft {
+  color: var(--soft);
+}
+
+/* The limits stand next to the title, so that nobody reads one without the other. */
+header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 32px;
+  margin-bottom: 28px;
+}
+
+.limits {
+  padding: 16px 20px;
+  background: var(--tint);
+  border-radius: 6px;
+}
+
+ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+li + li {
+  margin-top: 6px;
+}
+
+li {
+  max-width: 80ch;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px 20px;
+}
+
+.controls.whole {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 12px 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+
+.control {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.control strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 32px;
+}
+
+select,
+button,
+input {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:hover,
+select:hover {
+  border-color: var(--soft);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.choices {
+  display: flex;
+}
+
+.choices button {
+  border-radius: 0;
+  margin-left: -1px;
+}
+
+.choices button:first-child {
+  border-radius: 6px 0 0 6px;
+  margin-left: 0;
+}
+
+.choices button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+
+.choices button[aria-pressed="true"] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--surface);
+}
+
+section {
+  padding: 28px 0 4px;
+}
+
+section + section {
+  margin-top: 28px;
+  border-top: 1px solid var(--rule);
+}
+
+/* Legend: each entry also shows or hides its line. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 4px;
+  margin: 12px 0 4px;
+}
+
+.legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  border-color: transparent;
+}
+
+.legend button[aria-pressed="false"] {
+  color: var(--soft);
+  text-decoration: line-through;
+}
+
+.legend button[aria-pressed="false"] .key {
+  opacity: 0.25;
+}
+
+.legend .entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 14px;
+}
+
+.key {
+  flex: none;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid;
+  border-radius: 1px;
+}
+
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+
+.swatch.blank {
+  border: 1px solid var(--rule);
+}
+
+.chart {
+  position: relative;
+  margin-top: 4px;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+
+.chart text {
+  fill: var(--soft);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gridline {
+  stroke: var(--grid);
+}
+
+.baseline {
+  stroke: var(--rule);
+}
+
+.line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.stems {
+  fill: none;
+  stroke: var(--stem);
+}
+
+.hindsight {
+  fill: none;
+  stroke: var(--model-2);
+  stroke-width: 1.5;
+}
+
+.cross {
+  stroke: var(--soft);
+  pointer-events: none;
+}
+
+.selection {
+  fill: var(--focus);
+  opacity: 0.15;
+}
+
+.tip {
+  position: absolute;
+  top: 8px;
+  z-index: 1;
+  min-width: 150px;
+  padding: 8px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.tip div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.tip strong {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+}
+
+.under {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.under button {
+  height: 28px;
+  font-size: 13px;
+}
+
+.table {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--grid);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+/* The names of the models stay in sight when a small screen scrolls the table. */
+th:first-child {
+  position: sticky;
+  left: 0;
+  padding-left: 0;
+  background: var(--surface);
+  text-align: left;
+}
+
+thead th {
+  border-bottom-color: var(--rule);
+  font-weight: 600;
+}
+
+tbody th {
+  font-weight: 500;
+}
+
+td small,
+th small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--soft);
+}
+
+td.gain {
+  background: var(--gain);
+}
+
+td.loss {
+  background: var(--loss);
+}
+
+td.gain small,
+td.loss small {
+  color: var(--ink);
+}
+
+.meaning {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+.meaning span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+footer {
+  margin-top: 40px;
+  font-size: 13px;
+  color: var(--soft);
+}
+
+@media (max-width: 760px) {
+  main {
+    padding: 24px 16px 48px;
+  }
+
+  header {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .controls.whole {
+    position: static;
+  }
+}

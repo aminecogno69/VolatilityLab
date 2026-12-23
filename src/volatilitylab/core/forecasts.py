@@ -79,7 +79,8 @@ class FittedVolatilityModel(Protocol):
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
         A row only depends on the returns up to its date and on the parameters. The last row
-        is the same as :meth:`forecast`, up to simulation error.
+        is the same as :meth:`forecast`, up to simulation error. A simulation draws the same
+        shocks at every call.
         """
         ...
 
