@@ -19,7 +19,8 @@ def test_a_browser_draws_the_demonstration(tmp_path: Path) -> None:
     subprocess.run([sys.executable, "-m", "volatilitylab.dashboard", str(page)], check=True)
     # The page is a local file made by this test, and some computers have no sandbox to offer.
     options = ["--headless", "--no-sandbox", "--disable-gpu", f"--user-data-dir={tmp_path / 'me'}"]
-    options += ["--disable-background-networking", "--disable-component-update", "--no-first-run"]
+    # No network at all: the page must not need one.
+    options += ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND", "--no-first-run"]
     drawn = subprocess.run(
         [BROWSER, *options, "--window-size=1280,900", "--dump-dom", page.as_uri()],
         check=True,

@@ -205,7 +205,7 @@ def test_the_published_scores_can_be_explored(tmp_path: Path) -> None:
         _, score, gap, p_value, confidence, forecasts, first, last = shown[len(settings) :]
         assert table["models"][shown[len(settings)]] == row["model"]
         assert score == pytest.approx(row["score"], rel=1e-5)
-        assert confidence == pytest.approx(row["confidence"], rel=1e-5)
+        assert confidence == row["confidence"]
         assert (forecasts, first, last) == (row["forecasts"], row["first"], row["last"])
         if pd.isna(row["difference"]):
             assert gap is None
@@ -213,7 +213,7 @@ def test_the_published_scores_can_be_explored(tmp_path: Path) -> None:
         else:
             share = 100 / reference[tuple(chosen)] if row["loss"] == "mse" else 1
             assert gap == pytest.approx(share * row["difference"], rel=1e-5)
-            assert p_value == pytest.approx(row["p_value"], rel=1e-5)
+            assert p_value == row["p_value"]
 
 
 def test_tables_of_several_markets_join(made: RollingForecasts, tmp_path: Path) -> None:

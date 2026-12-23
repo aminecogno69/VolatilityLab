@@ -93,7 +93,7 @@ def write_dashboard(
         content["benchmark"] = _table(results)
     content["assumptions"] = _assumptions(forecasts, benchmark=results is not None)
     path = Path(path)
-    path.write_text(_filled(content), encoding="utf-8")
+    path.write_text(_filled(content), encoding="utf-8", newline="\n")
     return path
 
 
@@ -296,7 +296,10 @@ def _table(results: pd.DataFrame) -> Json:
     rows = zip(
         *([values[name].index(value) for value in results[name]] for name in settings),
         [models.index(str(name)) for name in results["model"]],
-        *(_numbers(column) for column in (results["score"], gap, *shown.values())),
+        _numbers(results["score"]),
+        _numbers(gap),
+        # Not rounded, because the page compares them with 5% and 10%.
+        *(_numbers(shown[name], digits=17) for name in shown),
         *(
             [None if pd.isna(date) else _day(date) for date in results.get(name, blank)]
             for name in ("first", "last")
@@ -349,10 +352,10 @@ def _day(label: object) -> str:
     return str(label)
 
 
-def _numbers(values: pd.Series) -> list[float | None]:
+def _numbers(values: pd.Series, digits: int = DIGITS) -> list[float | None]:
     """Round to what a chart can show, and replace a missing value with ``None``."""
     array: npt.NDArray[np.float64] = values.to_numpy(dtype=float, na_value=np.nan)
-    return [float(f"{value:.{DIGITS}g}") if np.isfinite(value) else None for value in array]
+    return [float(f"{value:.{digits}g}") if np.isfinite(value) else None for value in array]
 
 
 def _plain(value: object) -> object:
