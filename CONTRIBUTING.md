@@ -12,8 +12,8 @@ uv sync --all-extras
 make check
 ```
 
-`make check` runs the same lint, type, layer and test commands as the CI. `make docs` builds the
-documentation.
+`make check` runs the same lint, type, layer and test commands as the CI, and every Python example of the
+documentation. `make docs` builds the documentation.
 
 ## Rules
 

@@ -68,6 +68,7 @@ The API can change between minor versions until 1.0.
   such as `skewt`, but the simulated forecasts and the name of the model were then wrong.
 - Whole numbers of NumPy are accepted for a horizon or a window. A warning tells when the returns look
   like percentages or prices.
+- The Python examples of the documentation need no download, and the CI runs them and checks their output.
 - `revise` no longer changes the past: a session that only a later import has is unknown before it. It
   refuses data that were revised themselves, instead of dropping their first version.
 

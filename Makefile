@@ -6,7 +6,7 @@ check:
 	uv run mypy
 	uv run lint-imports
 	uv run pytest -n auto
-	uv run python scripts/run_readme.py
+	uv run python scripts/run_examples.py README.md docs/*.md
 
 docs:
 	uv run --group docs zensical build --strict

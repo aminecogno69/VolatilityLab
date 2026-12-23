@@ -72,6 +72,28 @@ one day ahead. With normal shocks, the most likely parameters already have a mea
 has the same option, which also multiplies `gamma`. EGARCH and APARCH do not have it, because their
 simulations need the right distribution too.
 
+```python
+import numpy as np
+import pandas as pd
+
+from volatilitylab.volatility import GARCHModel
+
+rng = np.random.default_rng(1)
+invented = pd.Series(
+    rng.laplace(scale=0.01 / 2**0.5, size=3000), pd.date_range("2015-01-01", periods=3000)
+)
+print(f"volatility of the returns: {invented.std():.4f}")
+for model in (GARCHModel(distribution="t"), GARCHModel(distribution="t", match_variance=True)):
+    fit = model.fit(invented)
+    print(f"{fit.parameters.get('factor', 1.0):.2f} {(fit.conditional_variance.mean() ** 0.5):.4f}")
+```
+
+```text
+volatility of the returns: 0.0099
+1.00 0.0105
+0.88 0.0099
+```
+
 `experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
 invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
 forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
@@ -142,6 +164,17 @@ from volatilitylab.volatility import GARCHModel, HARModel
 data = load_sample()
 models = [GARCHModel(), HARModel(range_variance(data))]
 print(walk_forward(models, data.returns, refit_every=63).evaluate())
+```
+
+```text
+1515 forecasts from 2018-12-21 to 2024-12-30, horizon 1
+Proxy: squared return
+Estimation: every 63 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+                                                               qlike       mse mae_volatility rmse_volatility
+GARCH(1,1)                                                   -8.3778 1.915e-08         0.0793          0.0967
+HAR(1,5,22) on squared overnight return plus Parkinson range -8.3665 1.931e-08         0.0804          0.0976
 ```
 
 - The lags fit an exchange, open five days a week. For a market that never closes, a week and a month
