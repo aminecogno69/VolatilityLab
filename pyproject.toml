@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "volatilitylab"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "Open-source Python framework for volatility research."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -69,7 +69,16 @@ packages = ["src/volatilitylab"]
 
 [tool.hatch.build.targets.sdist]
 # Without the first slash, README.md would also match benchmarks/bitcoin, which has another licence.
-include = ["/src", "/tests", "/experiments", "/docs", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+include = [
+    "/src",
+    "/tests",
+    "/scripts",
+    "/experiments",
+    "/docs",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
 
 [tool.ruff]
 line-length = 100
