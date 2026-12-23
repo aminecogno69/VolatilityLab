@@ -67,6 +67,12 @@ def test_revision_is_visible_only_after_its_import() -> None:
     assert len(data.bars) == 5
     with pytest.raises(DataError, match="after the current"):
         second.revise(first)
+    third = load(bars({**corrected, "2024-01-03": 100.7}), ingested_at=utc("2024-01-12"))
+    closes = {"2024-01-09": 101.0, "2024-01-11": 100.5, "2024-01-13": 100.7}
+    for date, close in closes.items():
+        assert data.revise(third).as_of(utc(date)).bars.loc["2024-01-03", "close"] == close
+    with pytest.raises(DataError, match="from the oldest to the newest"):
+        first.revise(second.revise(third))
 
 
 def test_a_session_added_by_a_later_import_was_not_known_before() -> None:
@@ -211,6 +217,42 @@ def test_midnight_can_be_the_start_or_the_end_of_a_day() -> None:
     # The daily bars of a stock can also be dated by the midnight that follows them.
     stock = load(frame, stamped="end").bars
     assert list(stock.index) == [pd.Timestamp("2023-12-29"), *days[:3].tz_localize(None)]
+
+
+@pytest.mark.parametrize(
+    ("zone", "hour"), [("America/New_York", 17), ("America/New_York", 0), ("Asia/Tokyo", 0)]
+)
+@pytest.mark.parametrize("calendar", ["24/7", "24/5"])
+def test_a_day_that_starts_inside_a_session_is_refused(calendar, zone, hour) -> None:
+    """Such a bar ends in the next session. In the one where it starts, it would be known early."""
+    starts = pd.date_range("2024-01-08", periods=3, tz=zone) + pd.Timedelta(hours=hour)
+    frame = bars(dict.fromkeys(starts, 100.0))
+    for stamped in (None, "start"):
+        with pytest.raises(DataError, match=f"inside the {calendar} session of 2024-01-0"):
+            load(frame, calendar=calendar, stamped=stamped)
+    ends = [start + pd.Timedelta(days=1) for start in starts]
+    known = load(bars(dict.fromkeys(ends, 100.0)), calendar=calendar, stamped="end").bars
+    assert (known["available_at"].to_numpy() > pd.DatetimeIndex(ends).tz_convert("UTC")).all()
+
+
+def test_a_day_dated_by_its_last_moment() -> None:
+    ends = pd.date_range("2024-01-08", periods=3, tz="UTC") + pd.Timedelta("23:59:59.999")
+    frame = bars(dict.fromkeys(ends, 100.0))
+    for stamped in (None, "end"):
+        data = load(frame, calendar="24/7", stamped=stamped)
+        assert list(data.bars.index) == list(ends.tz_localize(None).normalize())
+    with pytest.raises(DataError, match="inside the 24/7 session"):
+        load(frame, calendar="24/7", stamped="start")
+
+
+def test_a_day_that_starts_after_the_close_is_the_next_session() -> None:
+    """At 17:00 in New York the futures of the CME have just closed."""
+    starts = pd.date_range("2024-01-08 17:00", periods=3, tz="America/New_York")
+    frame = bars(dict.fromkeys(starts, 100.0))
+    days = [f"2024-01-{day:02}" for day in (9, 10, 11)]
+    assert list(load(frame, calendar="CMES", stamped="start").bars.index.strftime("%Y-%m-%d")) == (
+        days
+    )
 
 
 def test_epoch_file_in_the_wrong_unit_is_refused(tmp_path: Path) -> None:

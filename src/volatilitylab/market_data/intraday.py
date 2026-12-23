@@ -14,6 +14,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from volatilitylab.core.calendars import TradingCalendar
+from volatilitylab.core.callers import caller_level
 from volatilitylab.core.errors import DataError, DataQualityWarning
 from volatilitylab.core.timestamps import (
     check_range,
@@ -29,7 +30,6 @@ from volatilitylab.market_data.quality import PRICES, QualityReport, issue
 from volatilitylab.market_data.tables import (
     VALUES,
     Side,
-    caller_level,
     check_side,
     nanoseconds,
     numbers,
@@ -404,7 +404,8 @@ def _placed(stamps: Integers, width: int, side: Side, hours: pd.DataFrame) -> _P
     A bar that spans the open or the close is cut there when the source has nothing else in the
     closed period. So the last hourly bar of New York, from 15:30, ends at 16:00. When the source
     has bars of the closed period, or when the market never closes, such a bar mixes the prices
-    of two periods and cannot be used.
+    of two periods and cannot be used. At the two ends of the source, which show no closed period,
+    it is left out as soon as the source has bars of another one.
     """
     # A bar can be shorter than the others, so it stops at its neighbour.
     if side == "start":
@@ -417,10 +418,14 @@ def _placed(stamps: Integers, width: int, side: Side, hours: pd.DataFrame) -> _P
     touching = ends > opens[session]
     busy = np.bincount(session[~touching], minlength=len(opens)) > 0
 
+    # Nothing shows what the source would have before its first bar and after its last one.
+    mixing = busy.copy()
+    mixing[[0, -1]] |= busy.any()
+
     spans = np.flatnonzero(touching & ((starts < opens[session]) | (ends > closes[session])))
     rank, begin, finish = session[spans], starts[spans], ends[spans]
-    mixed = ((begin < opens[rank]) & busy[rank]) | (
-        (finish > closes[rank]) & (busy[rank + 1] | (finish > opens[rank + 1]))
+    mixed = ((begin < opens[rank]) & mixing[rank]) | (
+        (finish > closes[rank]) & (mixing[rank + 1] | (finish > opens[rank + 1]))
     )
     crossing = np.zeros(len(stamps), dtype=np.bool_)
     crossing[spans[mixed]] = True
