@@ -1,9 +1,9 @@
 # GARCH benchmark
 
 Does a more complex model forecast daily volatility better than GARCH(1,1)? On stocks, GJR-GARCH
-does, for the next few sessions. On the euro, the yen and bitcoin, no model does.
+does, for the next few sessions. On the euro and the yen, no model does.
 
-![Gap of three models with GARCH(1,1) on seven assets, with 95% intervals. The only clear gains are on
+![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The only clear gains are on
 stocks.](assets/garch-benchmark.png)
 
 Here, a model beats another one when the gap is significant at 5%. With the QLIKE score:
@@ -12,7 +12,7 @@ Here, a model beats another one when the gap is significant at 5%. With the QLIK
   regions, and models estimated either on the last 1,000 returns or on every past return. The
   exception is Europe with the last 1,000 returns.
 - **Further ahead, the gain fades:** 5 of 8 comparisons at five sessions, and 0 of 8 at 21.
-- **On the euro, the yen and bitcoin,** no model beats GARCH(1,1) at any horizon.
+- **On the euro and the yen,** no model beats GARCH(1,1) at any horizon.
 - **The two simple averages,** EWMA and historical volatility, never beat it, even on stocks.
 
 With the squared error (MSE), GJR-GARCH wins 3 of 8 comparisons one session ahead. That score depends
@@ -38,7 +38,6 @@ bold gaps are significant at 5%.
 | Asia-Pacific stocks | **-0.014** | -0.001     | -0.009     | **+0.019** | **+0.075** |
 | Euro                | +0.002     | +0.004     | **+0.009** | +0.007     | **+0.055** |
 | Yen                 | -0.004     | +0.011     | -0.001     | -0.033     | +0.017     |
-| Bitcoin             | -0.002     | +0.003     | +0.004     | **+0.079** | **+0.302** |
 
 ## By horizon
 
@@ -53,21 +52,22 @@ GARCH(1,1), at 1, 5 and 21 sessions. On stocks, each cell covers 8 comparisons:
 | EWMA       | -7       | -8       | -5        | -3     | -3     | -1      |
 | Historical | -8       | -8       | -8        | -6     | -6     | -4      |
 
-On the euro, the yen and bitcoin, each cell covers 6 comparisons:
+On the euro and the yen, each cell covers 4 comparisons:
 
 | Model      | QLIKE, 1 | QLIKE, 5 | QLIKE, 21 | MSE, 1 | MSE, 5 | MSE, 21 |
 | ---------- | -------- | -------- | --------- | ------ | ------ | ------- |
 | GJR-GARCH  | 0        | 0        | 0         | 0      | 0      | 0       |
-| EGARCH     | 0        | -1       | -1        | 0      | 0      | 0       |
-| APARCH     | -1       | -1       | -3        | 0      | 0      | 0       |
-| EWMA       | -3       | -2       | -2        | -1     | -1     | -1      |
-| Historical | -5       | -5       | -5        | -4     | -3     | +1 -2   |
+| EGARCH     | 0        | 0        | 0         | 0      | 0      | 0       |
+| APARCH     | -1       | 0        | -1        | 0      | 0      | 0       |
+| EWMA       | -1       | -1       | -1        | -1     | -1     | -1      |
+| Historical | -3       | -3       | -3        | -4     | -3     | -2      |
 
 ## Could it be luck?
 
 - Without any real gap, one test in twenty is still significant. After
-  [Holm's correction](https://en.wikipedia.org/wiki/Holm%E2%80%93Bonferroni_method) for the 210 QLIKE
-  comparisons, 9 gains remain, all of them on stocks, one session ahead.
+  [Holm's correction](https://en.wikipedia.org/wiki/Holm%E2%80%93Bonferroni_method) for the 180 QLIKE
+  comparisons, 10 gains remain, all of them on stocks, one session ahead. It was 9 when this page
+  also had bitcoin.
 - The comparisons are not separate proofs. The two estimations use the same returns, and stock markets
   often move together.
 - The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 31 of 32
@@ -103,7 +103,6 @@ for each asset.
 | Asia-Pacific stocks | 1994-05-13     | 2025-12-30    | 8,164     |
 | Euro                | 2002-11-27     | 2025-12-30    | 5,912     |
 | Yen                 | 2002-11-27     | 2025-12-30    | 5,912     |
-| Bitcoin             | 2013-04-13     | 2025-12-30    | 4,645     |
 
 - **Stocks:** daily return of all the stocks of each region, weighted by value, with dividends and in
   US dollars, from the
@@ -111,10 +110,14 @@ for each asset.
   Asia-Pacific excludes Japan.
 - **Euro and yen,** in US dollars. Source: ECB statistics,
   [euro reference rates](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html).
-- **Bitcoin,** in US dollars: [Coin Metrics](https://github.com/coinmetrics/data), under the
-  [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) licence.
 
 No market data is distributed here, only statistics about it.
+
+Until version 0.2.0, this page also had bitcoin, where no model beat GARCH(1,1) with QLIKE. It was
+removed because its source, Coin Metrics, excludes commercial use, while the licence of VolatilityLab
+allows it. Bitcoin now has
+[its own benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md),
+on other prices.
 
 ## Limits
 

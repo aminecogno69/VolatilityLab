@@ -88,13 +88,6 @@ def test_exchange_rates_are_in_dollars_and_in_time_order(script: ModuleType) -> 
     assert yen.iloc[0] == pytest.approx(np.log((1.1790 / 130.96) / (1.1789 / 133.73)))
 
 
-def test_bitcoin_returns_skip_the_days_without_a_price(script: ModuleType) -> None:
-    days = ("2010-07-17,5,", "2010-07-18,6,0.10", "2010-07-19,7,0.11", "2010-07-20,8,")
-    content = "\n".join(["time,AdrActCnt,PriceUSD", *days]).encode()
-    returns = script.bitcoin(content)
-    assert returns.to_dict() == {pd.Timestamp("2010-07-19"): pytest.approx(np.log(1.1))}
-
-
 def test_the_return_of_a_closed_day_goes_to_the_next_session(script: ModuleType) -> None:
     """Easter closes London and Frankfurt for two weekdays, and 2 May 2005 closes London alone."""
     returns = pd.Series(
@@ -187,9 +180,9 @@ def test_an_error_page_is_not_kept(
 ) -> None:
     monkeypatch.setattr(script, "download", lambda url: b"<html>Try again later</html>")
     with pytest.raises(SystemExit, match="nothing to compare"):
-        run(script, monkeypatch, "US", "Euro", "Bitcoin", "--output", str(tmp_path))
+        run(script, monkeypatch, "US", "Euro", "--output", str(tmp_path))
     printed = capsys.readouterr().out
-    assert all(f"{name} is left out" in printed for name in ("US", "Euro", "Bitcoin"))
+    assert all(f"{name} is left out" in printed for name in ("US", "Euro"))
     assert not list(tmp_path.rglob("*.*"))
 
 

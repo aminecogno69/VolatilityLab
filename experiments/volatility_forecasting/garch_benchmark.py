@@ -125,12 +125,6 @@ def exchange_rate(content: bytes, currency: str) -> pd.Series:
     return np.log(dollars.dropna()).diff().iloc[1:]
 
 
-def bitcoin(content: bytes) -> pd.Series:
-    """Log returns of bitcoin in US dollars, from the community data of Coin Metrics."""
-    table = pd.read_csv(io.BytesIO(content), index_col="time", parse_dates=True)
-    return np.log(table["PriceUSD"].dropna()).diff().iloc[1:]
-
-
 def between_sessions(returns: pd.Series, exchanges: dict[str, str]) -> pd.Series:
     """Add the return of the days without any open exchange to the next session."""
     first, last = returns.index[[0, -1]]
@@ -195,12 +189,6 @@ OPEN = {
     ),
     "Euro": ecb("Euro in US dollars", "EUR"),
     "Yen": ecb("Yen in US dollars", "JPY"),
-    "Bitcoin": Source(
-        "Bitcoin in US dollars",
-        "https://raw.githubusercontent.com/coinmetrics/data/master/csv/btc.csv",
-        bitcoin,
-        "Source: Coin Metrics community data, under the CC BY-NC 4.0 licence",
-    ),
 }
 
 TEXT = """# GARCH benchmark

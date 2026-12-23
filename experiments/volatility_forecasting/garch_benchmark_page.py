@@ -32,9 +32,9 @@ STOCKS = {
     "Japan": "Japanese stocks",
     "Pacific": "Asia-Pacific stocks",
 }
-OTHERS = {"Euro": "Euro", "Yen": "Yen", "Bitcoin": "Bitcoin"}
+OTHERS = {"Euro": "Euro", "Yen": "Yen"}
 ASSETS = STOCKS | OTHERS
-PLACES = {"US": 0, "Europe": 1, "Japan": 2, "Pacific": 3, "Euro": 4.5, "Yen": 5.5, "Bitcoin": 7}
+PLACES = {"US": 0, "Europe": 1, "Japan": 2, "Pacific": 3, "Euro": 4.5, "Yen": 5.5}
 HORIZONS = (1, 5, 21)
 BETTER, UNCLEAR, WORSE = "#257de0", "#8a8a8a", "#ec4647"
 TEXT, QUIET, GRID, SURFACE = "#1f1f1f", "#5f5f5f", "#e4e4e4", "#ffffff"
@@ -168,8 +168,7 @@ def draw(gaps: pd.DataFrame, path: Path) -> None:
         0.022,
         f"Lines are 95% intervals. Forecasts from {years}, with models estimated on the last 1,000 "
         "returns, compared with\nsquared returns. Nothing is traded: this is not a trading "
-        "performance.\nSources: data library of Kenneth R. French, European Central Bank, Coin "
-        "Metrics.",
+        "performance.\nSources: data library of Kenneth R. French, European Central Bank.",
         fontsize=8.5,
         color=QUIET,
         linespacing=1.35,
