@@ -16,7 +16,7 @@ from volatilitylab.core import (
     VarianceForecast,
     VolatilityModel,
 )
-from volatilitylab.regimes import RegimeModel
+from volatilitylab.regimes import BreakModel, RegimeModel
 from volatilitylab.volatility import (
     EWMA,
     APARCHModel,
@@ -35,6 +35,7 @@ MODELS = [
     GJRGARCHModel(),
     EGARCHModel(),
     APARCHModel(),
+    BreakModel(),
     RegimeModel(),
 ]
 
@@ -334,6 +335,8 @@ def test_apply_on_the_same_returns_changes_nothing(model, asymmetric) -> None:
         (APARCHModel(), "APARCH(1,1,1)"),
         (RegimeModel(), "HMM(2)"),
         (RegimeModel(3, mean="zero"), "HMM(3), zero mean"),
+        (BreakModel(), "GARCH(1,1)-t with breaks"),
+        (BreakModel(mean="zero"), "GARCH(1,1)-t with breaks, zero mean"),
     ],
 )
 def test_names_describe_the_configuration(model, name: str, simulated) -> None:
@@ -375,7 +378,7 @@ def test_every_model_respects_the_contract(model, simulated) -> None:
 )
 def test_unusable_returns_are_refused(model, change, message: str, simulated) -> None:
     with pytest.raises(ModelError, match=message):
-        model.fit(change(simulated.iloc[:200]))
+        model.fit(change(simulated.iloc[:300]))
 
 
 @pytest.mark.parametrize("horizon", [0, -1, 1.5, True])

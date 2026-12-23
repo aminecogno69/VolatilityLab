@@ -10,7 +10,7 @@ Every model follows the same steps: `model.fit(returns)` gives an immutable resu
 - `annualized_vol()` is `sqrt(mean variance * periods per year)`: 252 for exchanges, 365 for `24/7`.
   Returns that do not come from `MarketData` need `annualized_vol(252)`.
 - Missing or constant returns are refused.
-- `HARModel`, `RegimeModel` and `BoostedModel` are new in version 0.3.
+- `HARModel`, `RegimeModel`, `BreakModel` and `BoostedModel` are new in version 0.3.
 
 ## Historical volatility
 
@@ -148,8 +148,15 @@ print(walk_forward(models, data.returns, refit_every=63).evaluate())
 
 `RegimeModel(regimes=2)`, in `volatilitylab.regimes`, is a hidden Markov model: the market moves between
 a few regimes that nobody sees, and each one has its own variance. The forecast is the mean of these
-variances, weighted by the probability of each regime. [Volatility regimes](regimes.md) explains the
-model, its probabilities and its limits.
+variances, weighted by the probability of each regime. `distribution="t"` gives it Student t shocks, for
+markets with extreme days. [Volatility regimes](regimes.md) explains the model, its probabilities and its
+limits.
+
+## Breaks
+
+`BreakModel()`, in `volatilitylab.regimes`, is a GARCH(1,1) with Student t shocks whose long-run variance
+takes a new level at a few dates. It finds these dates. [Volatility breaks](breaks.md) shows how often it
+is right, and when its forecasts are better.
 
 ## Boosted trees
 
@@ -265,6 +272,9 @@ always the highest.
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.
 The simulation still gives a number, only because it never draws the most extreme shocks.
+
+With every model, Student t shocks assume a tail. When the true one is different, the variance can be at
+[the wrong level](regimes.md#limits). So compare both kinds of shocks with `walk_forward`.
 
 `conditional_variance` of a GARCH fit uses parameters estimated on the whole sample, so it says
 nothing about the quality of the forecasts. [Comparing models](comparison.md) does.
