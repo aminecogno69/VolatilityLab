@@ -16,6 +16,7 @@ from volatilitylab.core import (
     VarianceForecast,
     VolatilityModel,
 )
+from volatilitylab.regimes import RegimeModel
 from volatilitylab.volatility import (
     EWMA,
     APARCHModel,
@@ -34,6 +35,7 @@ MODELS = [
     GJRGARCHModel(),
     EGARCHModel(),
     APARCHModel(),
+    RegimeModel(),
 ]
 
 
@@ -330,6 +332,8 @@ def test_apply_on_the_same_returns_changes_nothing(model, asymmetric) -> None:
         ),
         (EGARCHModel(), "EGARCH(1,1,1)"),
         (APARCHModel(), "APARCH(1,1,1)"),
+        (RegimeModel(), "HMM(2)"),
+        (RegimeModel(3, mean="zero"), "HMM(3), zero mean"),
     ],
 )
 def test_names_describe_the_configuration(model, name: str, simulated) -> None:
