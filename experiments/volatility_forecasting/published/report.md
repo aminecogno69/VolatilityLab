@@ -21,6 +21,9 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 
 The settings were not tuned on these assets.
 
+This run also had bitcoin. It was removed from the published report and scores, because the source of
+its prices excludes commercial use.
+
 ## Summary
 
 Each cell sums up 3 comparisons, one for each horizon. `+2 -1 (3)` means
@@ -31,36 +34,36 @@ the set allows for the number of models.
 
 QLIKE, models estimated on the last 1000 returns:
 
-| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       | Bitcoin   |
-| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- | --------- |
-| GARCH(1,1)               | (1)       | (3)       | (1)       | (2)       | (3)       | (3)       | (3)       |
-| GJR-GARCH(1,1,1)         | +2 -0 (3) | +0 -0 (3) | +2 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| EGARCH(1,1,1)            | +0 -0 (1) | +0 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| APARCH(1,1,1)            | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -1 (3) | +0 -1 (3) | +0 -1 (2) |
-| EWMA(0.94)               | +0 -3 (1) | +0 -1 (3) | +0 -3 (0) | +0 -2 (2) | +0 -0 (3) | +0 -0 (3) | +0 -3 (0) |
-| HistoricalVolatility(21) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -0 (0) | +0 -3 (0) |
+| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       |
+| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- |
+| GARCH(1,1)               | (1)       | (3)       | (1)       | (2)       | (3)       | (3)       |
+| GJR-GARCH(1,1,1)         | +2 -0 (3) | +0 -0 (3) | +2 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| EGARCH(1,1,1)            | +0 -0 (1) | +0 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| APARCH(1,1,1)            | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -1 (3) | +0 -1 (3) |
+| EWMA(0.94)               | +0 -3 (1) | +0 -1 (3) | +0 -3 (0) | +0 -2 (2) | +0 -0 (3) | +0 -0 (3) |
+| HistoricalVolatility(21) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -0 (0) |
 
 QLIKE, models estimated on every past return:
 
-| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       | Bitcoin   |
-| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- | --------- |
-| GARCH(1,1)               | (0)       | (2)       | (1)       | (1)       | (3)       | (3)       | (3)       |
-| GJR-GARCH(1,1,1)         | +2 -0 (1) | +1 -0 (3) | +2 -0 (3) | +2 -0 (1) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| EGARCH(1,1,1)            | +2 -0 (0) | +1 -0 (3) | +2 -0 (3) | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -2 (1) |
-| APARCH(1,1,1)            | +2 -0 (3) | +1 -0 (3) | +2 -0 (3) | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -2 (1) |
-| EWMA(0.94)               | +0 -3 (0) | +0 -3 (1) | +0 -3 (0) | +0 -2 (1) | +0 -2 (1) | +0 -1 (3) | +0 -1 (3) |
-| HistoricalVolatility(21) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) |
+| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       |
+| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- |
+| GARCH(1,1)               | (0)       | (2)       | (1)       | (1)       | (3)       | (3)       |
+| GJR-GARCH(1,1,1)         | +2 -0 (1) | +1 -0 (3) | +2 -0 (3) | +2 -0 (1) | +0 -0 (3) | +0 -0 (3) |
+| EGARCH(1,1,1)            | +2 -0 (0) | +1 -0 (3) | +2 -0 (3) | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| APARCH(1,1,1)            | +2 -0 (3) | +1 -0 (3) | +2 -0 (3) | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| EWMA(0.94)               | +0 -3 (0) | +0 -3 (1) | +0 -3 (0) | +0 -2 (1) | +0 -2 (1) | +0 -1 (3) |
+| HistoricalVolatility(21) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) | +0 -3 (0) |
 
 MSE, models estimated on the last 1000 returns:
 
-| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       | Bitcoin   |
-| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- | --------- |
-| GARCH(1,1)               | (3)       | (3)       | (2)       | (3)       | (3)       | (3)       | (3)       |
-| GJR-GARCH(1,1,1)         | +0 -0 (3) | +0 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| EGARCH(1,1,1)            | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| APARCH(1,1,1)            | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| EWMA(0.94)               | +0 -0 (3) | +0 -1 (2) | +0 -3 (0) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
-| HistoricalVolatility(21) | +0 -0 (3) | +0 -3 (2) | +0 -3 (0) | +0 -2 (3) | +0 -1 (2) | +0 -3 (0) | +0 -0 (3) |
+| Model                    | US        | Europe    | Japan     | Pacific   | Euro      | Yen       |
+| ------------------------ | --------- | --------- | --------- | --------- | --------- | --------- |
+| GARCH(1,1)               | (3)       | (3)       | (2)       | (3)       | (3)       | (3)       |
+| GJR-GARCH(1,1,1)         | +0 -0 (3) | +0 -0 (3) | +1 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| EGARCH(1,1,1)            | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| APARCH(1,1,1)            | +2 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| EWMA(0.94)               | +0 -0 (3) | +0 -1 (2) | +0 -3 (0) | +0 -0 (3) | +0 -0 (3) | +0 -0 (3) |
+| HistoricalVolatility(21) | +0 -0 (3) | +0 -3 (2) | +0 -3 (0) | +0 -2 (3) | +0 -1 (2) | +0 -3 (0) |
 
 ## Results by asset
 
@@ -267,42 +270,6 @@ By period, 1 session ahead, measured with the squared return:
 | APARCH(1,1,1)            | **-0.0005 (p = 0.954)** | **+0.0002 (p = 0.962)** | **+0.0015 (p = 0.921)** | **+0.0059 (p = 0.088)** | **-0.0095 (p = 0.696)** |
 | EWMA(0.94)               | **-0.0331 (p = 0.267)** | **+0.0105 (p = 0.646)** | **-0.0136 (p = 0.576)** | **+0.0134 (p = 0.143)** | **-0.1195 (p = 0.249)** |
 | HistoricalVolatility(21) | +0.0167 (p = 0.614)     | **+0.0145 (p = 0.565)** | +0.0453 (p = 0.289)     | **+0.0398 (p = 0.015)** | -0.0494 (p = 0.637)     |
-
-### Bitcoin in US dollars
-
-- 5645 returns from 2010-07-19 to 2025-12-31.
-- Quality: 365 returns a year, 20 below 0.005%, longest gap in days: 1.
-- Source: Coin Metrics community data, under the CC BY-NC 4.0 licence.
-- File https://raw.githubusercontent.com/coinmetrics/data/master/csv/btc.csv, SHA-256 `06495ff8e643432e6948b7b4686ce44fc106217287dabdc1b38351d9ddec46c3`.
-- Estimated on the last 1000 returns: 4645 forecasts from 2013-04-13 to 2025-12-30.
-- Estimated on the last 1000 returns: GARCH(1,1): 24 of 222 estimations gave a warning, the first one on 2013-05-25: GARCH(1,1): persistence is 1.0000, long horizons are unreliable.
-- Estimated on the last 1000 returns: GJR-GARCH(1,1,1): 30 of 222 estimations gave a warning, the first one on 2013-04-13: GJR-GARCH(1,1,1): persistence is 1.0000, long horizons are unreliable.
-- Estimated on the last 1000 returns: APARCH(1,1,1): 4 of 222 estimations gave a warning, the first one on 2018-05-26: APARCH(1,1,1): persistence is 1.0169, long horizons are unreliable.
-- Estimated on every past return: 4645 forecasts from 2013-04-13 to 2025-12-30.
-- Estimated on every past return: GARCH(1,1): 57 of 222 estimations gave a warning, the first one on 2013-05-04: GARCH(1,1): persistence is 1.0000, long horizons are unreliable.
-- Estimated on every past return: GJR-GARCH(1,1,1): 60 of 222 estimations gave a warning, the first one on 2013-04-13: GJR-GARCH(1,1,1): persistence is 1.0000, long horizons are unreliable.
-
-By horizon, measured with the squared return:
-
-| Model                    | 1 ahead                 | 5 ahead                 | 21 ahead                |
-| ------------------------ | ----------------------- | ----------------------- | ----------------------- |
-| GARCH(1,1)               | **-5.7470**             | **-5.7139**             | **-5.6313**             |
-| GJR-GARCH(1,1,1)         | **-0.0018 (p = 0.711)** | **+0.0025 (p = 0.430)** | **+0.0032 (p = 0.100)** |
-| EGARCH(1,1,1)            | **+0.0029 (p = 0.810)** | **+0.0057 (p = 0.589)** | **+0.0226 (p = 0.076)** |
-| APARCH(1,1,1)            | **+0.0038 (p = 0.703)** | **+0.0078 (p = 0.459)** | +0.0518 (p = 0.005)     |
-| EWMA(0.94)               | +0.0791 (p = 0.005)     | +0.1087 (p = 0.003)     | +0.1812 (p = 0.013)     |
-| HistoricalVolatility(21) | +0.3025 (p < 0.001)     | +0.3586 (p < 0.001)     | +0.5013 (p = 0.002)     |
-
-By period, 1 session ahead, measured with the squared return:
-
-| Model                    | all                     | 2005 to 2014            | 2015 to 2019            | from 2020               |
-| ------------------------ | ----------------------- | ----------------------- | ----------------------- | ----------------------- |
-| GARCH(1,1)               | **-5.7470**             | **-5.1583**             | **-5.6514**             | **-5.9954**             |
-| GJR-GARCH(1,1,1)         | **-0.0018 (p = 0.711)** | **+0.0003 (p = 0.910)** | **+0.0041 (p = 0.117)** | **-0.0072 (p = 0.453)** |
-| EGARCH(1,1,1)            | **+0.0029 (p = 0.810)** | **+0.0823 (p = 0.282)** | **-0.0051 (p = 0.653)** | **-0.0132 (p = 0.058)** |
-| APARCH(1,1,1)            | **+0.0038 (p = 0.703)** | **+0.0088 (p = 0.854)** | **+0.0062 (p = 0.703)** | **+0.0005 (p = 0.963)** |
-| EWMA(0.94)               | +0.0791 (p = 0.005)     | **+0.1309 (p = 0.157)** | **+0.0855 (p = 0.120)** | **+0.0589 (p = 0.152)** |
-| HistoricalVolatility(21) | +0.3025 (p < 0.001)     | **+0.4470 (p = 0.072)** | +0.3893 (p = 0.009)     | +0.1886 (p = 0.008)     |
 
 ## Limits
 
