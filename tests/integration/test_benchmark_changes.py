@@ -77,3 +77,24 @@ def test_the_answers_of_the_three_tests_are_counted(script, monkeypatch, capsys,
     whole = table[asked & (table["period"] == "all")]
     assert f"finds {(whole['p_value'] < 0.05).sum()} gaps in the new run" in text.replace("\n", " ")
     assert "keep 0 of them" in text
+
+
+def test_rows_of_one_run_only_are_described_exactly(script, monkeypatch, capsys, tmp_path) -> None:
+    table = pd.read_csv(PUBLISHED)
+    asked = (table["loss"] == "qlike") & table["p_value"].notna()
+    table["answer"] = pd.Series("gap", table.index).where(asked)
+    found = (table["p_value"] < 0.05) & asked & (table["period"] == "all")
+    # A new model, whose gaps are in the new run too, and a period that this run does not have.
+    added = table[table["model"] == "EWMA(0.94)"].assign(model="Another")
+    more = (found & (table["model"] == "EWMA(0.94)")).sum()
+    assert more > 0
+    last = table["period"].unique()[-1]
+    table = table[(table["asset"] != "Euro") | (table["period"] != last)]
+    text = run(script, monkeypatch, capsys, pd.concat([table, added]), tmp_path)
+    published = pd.read_csv(PUBLISHED)
+    euro = published[(published["asset"] == "Euro") & (published["model"] == "EWMA(0.94)")]
+    missing = (euro["period"] == last).sum()
+    assert f"EWMA(0.94) on Euro ({missing} of {len(euro)} rows)" in text
+    assert "Only in the new run: Another on " in text
+    text = text.replace("\n", " ")
+    assert f"the usual test finds {found.sum() + more} gaps in the new run" in text

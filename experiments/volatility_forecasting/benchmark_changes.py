@@ -66,9 +66,15 @@ def changes(old: pd.DataFrame, new: pd.DataFrame) -> str:
     for name, table in (("old", old), ("new", new)):
         alone = table.index.difference(both)
         if len(alone):
-            assets = alone.to_frame()[["asset", "model"]].drop_duplicates()
-            listed = ", ".join(f"{row.model} on {row.asset}" for row in assets.itertuples())
-            lines.append(f"Only in the {name} run: {listed}.")
+            pairs = ["asset", "model"]
+            every = table.groupby(pairs).size()
+            listed = []
+            for pair, count in (
+                alone.to_frame(index=False).groupby(pairs, sort=False).size().items()
+            ):
+                part = "" if count == every[pair] else f" ({count} of {every[pair]} rows)"
+                listed.append(f"{pair[1]} on {pair[0]}{part}")
+            lines.append(f"Only in the {name} run: {', '.join(listed)}.")
     if both.empty:
         return "\n\n".join(lines)
     before, after = old.loc[both], new.loc[both]
@@ -125,9 +131,9 @@ def changes(old: pd.DataFrame, new: pd.DataFrame) -> str:
             for key in whole
         ]
         lines.append(markdown(["Whole period", "Old", "New"], rows))
-    if "answer" in after:
-        asked = after[after["answer"].notna() & (both.get_level_values("period") == "all")]
-        usual = now[asked.index].isin(["better", "worse"])
+    if "answer" in new:
+        asked = new[new["answer"].notna() & (new.index.get_level_values("period") == "all")]
+        usual = conclusion(asked).isin(["better", "worse"])
         kept = (asked["answer"] == "gap") & usual
         lines += [
             "## Three tests",
