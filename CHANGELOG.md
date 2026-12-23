@@ -12,6 +12,8 @@ The API can change between minor versions until 1.0.
   range.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
+- EGARCH and APARCH with several lags no longer use the mean of later returns when `rolling_forecast`
+  looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 
