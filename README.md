@@ -10,7 +10,7 @@ with six models (historical, EWMA, GARCH, GJR-GARCH, EGARCH and APARCH) and comp
 sample. It is alpha software: the API can change, and the results have not been independently
 validated.
 
-## First benchmark
+## Benchmarks
 
 [![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The only clear gains are on
 stocks.](https://raw.githubusercontent.com/aminecogno69/VolatilityLab/main/docs/assets/garch-benchmark.png)](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/garch-benchmark.md)
@@ -20,6 +20,9 @@ compares six models on six assets, with open data and forecasts made from 1994 t
 ahead, GJR-GARCH beats GARCH(1,1) in 7 of 8 comparisons on stocks. On the euro and the yen, no model
 does. This is not a trading performance. The page gives the protocol, the limits and the command that
 runs it again.
+
+The [bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md)
+adds models that read 5-minute prices, and machine learning.
 
 ## Install
 

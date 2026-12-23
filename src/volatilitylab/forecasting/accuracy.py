@@ -19,6 +19,7 @@ from volatilitylab.core.returns import positive_integer
 
 Loss = Literal["qlike", "mse"]
 FloatArray = npt.NDArray[np.float64]
+BoolArray = npt.NDArray[np.bool_]
 
 MINIMUM_DEGREES = 4
 
@@ -76,9 +77,15 @@ def diebold_mariano(
 ) -> DieboldMariano:
     """Test whether two series of losses, one per forecast date, have the same mean.
 
-    Forecasts with overlapping horizons have autocorrelated losses. The variance of the mean
-    uses the equal-weighted cosine estimator of Lazarus, Lewis, Stock and Watson (2018), with
-    fewer cosines when the horizon is long.
+    Forecasts with overlapping horizons have autocorrelated losses. The long-run variance of the
+    ``n`` gaps is the mean square of their ``B`` slowest cosine components. ``B`` is the smaller
+    of ``0.4 * n ** (2 / 3)``, the rule of Lazarus, Lewis, Stock and Watson (2018), and
+    ``n / (2 * horizon)``, which leaves out the waves that the overlap flattens. The p-value comes
+    from a Student t distribution with ``B`` degrees of freedom, and is 1 for models with the same
+    losses.
+
+    The test needs losses with a finite variance. With very extreme returns, a p-value just below
+    5% is weak evidence.
 
     Args:
         first_losses: Losses of the first model, in time order.
@@ -97,12 +104,11 @@ def diebold_mariano(
     difference = one - two
     if not np.isfinite(difference).all():
         raise ModelError("losses must be finite")
-    if not difference.any():
-        raise ModelError("the two models have the same losses")
     cosines = _cosines(difference, horizon)
     count, degrees = len(difference), len(cosines)
     mean = float(difference.mean())
-    statistic = mean / sqrt(float(np.mean(cosines**2)) / count)
+    error = sqrt(float(np.mean(cosines**2)) / count)
+    statistic = mean / error if difference.any() else 0.0
     return DieboldMariano(
         first=first,
         second=second,
@@ -155,6 +161,7 @@ def model_confidence_set(
     While the largest gap between two models is too large to be luck, the worse one leaves.
     Gaps are measured as in :func:`diebold_mariano`. What luck can do is simulated from the
     same cosines, because a bootstrap excludes good models too often when horizons overlap.
+    Models with the same losses stay or leave together.
 
     Args:
         losses: One column per model and one row per forecast, in time order.
@@ -173,12 +180,11 @@ def model_confidence_set(
     if not np.isfinite(values).all():
         raise ModelError("losses must be finite")
     count, models = values.shape
-    if np.unique(values, axis=1).shape[1] < models:
-        raise ModelError("two models have the same losses")
+    same = (values[:, :, None] == values[:, None, :]).all(axis=0)
     cosines = _cosines(values - values.mean(axis=1, keepdims=True), horizon)
     degrees = len(cosines)
     covariance = cosines.T @ cosines / degrees
-    observed = _gaps(sqrt(count) * values.mean(axis=0), covariance)
+    observed = _gaps(sqrt(count) * values.mean(axis=0), covariance, same)
 
     # Without any real gap, the mean and the cosines are draws of the same normal distribution.
     scales, axes = np.linalg.eigh(covariance)
@@ -186,7 +192,7 @@ def model_confidence_set(
     normal = np.random.default_rng(seed).standard_normal
     draws = normal((positive_integer("simulations", simulations), degrees + 1, models)) @ root.T
     others = draws[:, 1:]
-    luck = _gaps(draws[:, 0], others.transpose(0, 2, 1) @ others / degrees)
+    luck = _gaps(draws[:, 0], others.transpose(0, 2, 1) @ others / degrees, same)
 
     names, highest = list(losses.columns), 0.0
     left = list(range(models))
@@ -219,10 +225,9 @@ def _cosines(losses: FloatArray, horizon: int) -> FloatArray:
     return components[1 : degrees + 1]
 
 
-def _gaps(means: FloatArray, covariance: FloatArray) -> FloatArray:
-    """Gap between each pair of models, divided by its standard error."""
+def _gaps(means: FloatArray, covariance: FloatArray, same: BoolArray) -> FloatArray:
+    """Gap between each pair of models, divided by its standard error, 0 for the ``same`` ones."""
     variances = np.diagonal(covariance, axis1=-2, axis2=-1)
     spread = variances[..., :, None] + variances[..., None, :] - 2 * covariance
-    spread = np.where(np.eye(spread.shape[-1], dtype=bool), 1.0, spread)
-    gaps: FloatArray = (means[..., :, None] - means[..., None, :]) / np.sqrt(spread)
-    return gaps
+    gaps: FloatArray = np.where(same, 0.0, means[..., :, None] - means[..., None, :])
+    return gaps / np.sqrt(np.where(same, 1.0, spread))
