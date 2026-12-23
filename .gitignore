@@ -16,3 +16,8 @@ __pycache__/
 # Output of the benchmarks: it holds prices, and some cannot be redistributed
 garch-benchmark*/
 bitcoin-benchmark*/
+
+# Output of the intraday study, and archives of VOLARE: never in this repository
+intraday-study*/
+realized_variance_*
+realized_covariance_*
