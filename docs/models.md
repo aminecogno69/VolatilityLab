@@ -176,6 +176,11 @@ The four GARCH models are estimated by maximum likelihood with the
 [arch](https://github.com/bashtage/arch) library, with normal or Student t shocks. A persistence of 1
 or more raises a `ModelWarning`.
 
+The likelihood can have several peaks, and a search stops at one of them. `fit` therefore searches
+from two points, and keeps the more likely estimate. It first divides the returns by their standard
+deviation, so their unit does not matter, and a very calm market is no harder than another one.
+`diagnostics.log_likelihood` is the log-likelihood of the decimal returns.
+
 The most likely EGARCH is not always usable. When volatility is calm or falls slowly, an error on a
 past variance can grow instead of fading, and the variance then collapses or explodes on later
 returns ([Wintenberger, 2013](https://arxiv.org/abs/1211.3292)). The search therefore keeps to
@@ -194,9 +199,8 @@ answer. An estimate is refused when:
 - a constant variance is more likely;
 - the errors of an EGARCH still grow.
 
-The search then starts again from another point. If the second estimate is refused too, `fit` raises
-`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to one
-APARCH fit and to no other.
+If both estimates are refused, `fit` raises `ConvergenceError`. On 400 simulated markets of 1,000
+days, most of them calm, this happened to one APARCH fit and to no other.
 
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.

@@ -86,8 +86,9 @@ for each asset.
   formulas.
 - **Forecasts:** mean variance of the next 1, 5 and 21 sessions, made every session with only the
   returns known that day.
-- **Estimation:** every 21 sessions, with a constant mean and normal shocks. No setting was tuned on
-  these assets.
+- **Estimation:** every 21 sessions, with a constant mean and normal shocks. One setting was chosen
+  after a first run on these assets: the [limits of EGARCH](models.md#estimation), which had no usable
+  estimate for US stocks from 1990 to 1994.
 - **What happened** is measured with squared returns, because these sources have no high and no low.
 - **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Comparing models](comparison.md).
 - **Costs:** none, because nothing is traded. This is not a trading performance.
