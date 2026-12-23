@@ -66,7 +66,9 @@ class BreakFit:
 
     ``breaks`` gives the first ``date`` of each new level, the ``earliest`` and ``latest`` dates
     that explain the returns almost as well, and the ``gain``: how much the BIC would rise without
-    this break. Periods and breaks use the whole estimation, later returns included.
+    this break, if the others kept their dates. The gain of all of them is
+    ``diagnostics.bic_without_breaks - diagnostics.bic``. Periods and breaks use the whole
+    estimation, later returns included.
     """
 
     model: str
@@ -277,13 +279,16 @@ class _Search:
         maximum = min(maximum, self.size // self.minimum - 1)
         plans = [self.plan(_point(*dynamics, []), maximum) for dynamics in DYNAMICS]
         advised = int(np.argmin([min(map(self.bic, same)) for same in zip(*plans, strict=True)]))
-        found = []
-        for number in range(min(maximum, advised + MORE) + 1):
+        found: list[_Peak] = []
+        best = advised
+        while len(found) <= min(maximum, best + MORE):
+            number = len(found)
             rough = sorted((plan[number] for plan in plans), key=_height)
             if number:  # one start for each set of dates
                 rough = list({peak.breaks: peak for peak in rough}.values())
             climbed = [self.climb(peak.breaks, peak.point) for peak in rough]
             found.append(self.adjust(max(climbed, key=_height)))
+            best = max(advised, int(np.argmin([self.bic(peak) for peak in found])))
         return found
 
     def bic(self, peak: _Peak) -> float:
