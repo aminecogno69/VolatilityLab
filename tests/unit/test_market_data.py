@@ -13,6 +13,7 @@ from volatilitylab.core import (
     DataQualityWarning,
     SnapshotError,
     TimestampError,
+    TradingCalendar,
 )
 from volatilitylab.market_data import SnapshotStore
 from volatilitylab.market_data.sample import SAMPLE_PATH
@@ -66,6 +67,19 @@ def test_revision_is_visible_only_after_its_import() -> None:
     assert len(data.bars) == 5
     with pytest.raises(DataError, match="after the current"):
         second.revise(first)
+
+
+def test_a_session_added_by_a_later_import_was_not_known_before() -> None:
+    partial = {day: close for day, close in WEEK.items() if day != "2024-01-03"}
+    with pytest.warns(DataQualityWarning, match="missing_session"):
+        first = load(bars(partial), ingested_at=utc("2024-01-06"))
+    second = load(bars(WEEK, split=[0, 2.0, 0, 0]), ingested_at=utc("2024-01-10"))
+    data = first.revise(second)
+    before, after = data.as_of(utc("2024-01-09")), data.as_of(utc("2024-01-10"))
+    pd.testing.assert_series_equal(before.returns, first.returns)
+    assert before.actions.empty
+    pd.testing.assert_series_equal(after.returns, second.returns)
+    assert data.bars.loc["2024-01-03", "availability"] == "observed"
 
 
 def test_split_and_dividend_give_total_returns() -> None:
@@ -148,6 +162,8 @@ def test_missing_close_stays_missing_in_returns() -> None:
         (lambda f: f, {"timestamp_unit": "ms"}, "numeric dates"),
         (lambda f: f, {"columns": {"nope": "close"}}, "columns not found"),
         (lambda f: f.assign(date=f["date"] + " 16:00"), {}, "no timezone"),
+        (lambda f: f, {"stamped": "end"}, "no timezone"),
+        (lambda f: f, {"stamped": "middle"}, "stamped must be"),
         (lambda f: f.assign(Close=1.0), {}, "same name"),
         (lambda f: f.assign(split=-1.0), {}, "negative"),
         (lambda f: f, {"availability_delay": pd.Timedelta(-1)}, "negative"),
@@ -167,6 +183,36 @@ def test_sessions_follow_the_exchange_timezone() -> None:
     assert load(offset).bars.index[0] == pd.Timestamp("2024-01-02")
 
 
+@pytest.mark.parametrize("calendar", ["XNYS", "XTKS", "XASX", "CMES", "IEPA"])
+@pytest.mark.parametrize(
+    ("side", "stamped"), [("opens", None), ("opens", "start"), ("closes", None), ("closes", "end")]
+)
+def test_a_bar_belongs_to_the_session_of_its_date(calendar, side, stamped) -> None:
+    """The futures open the evening before, and Sydney opens on the day before in UTC."""
+    market = TradingCalendar(calendar)
+    sessions = market.sessions(pd.Timestamp("2024-03-04"), pd.Timestamp("2024-04-12"))
+    times = getattr(market, side)(sessions)
+    data = load(bars(dict.fromkeys(times, 100.0)), calendar=calendar, stamped=stamped)
+    assert list(data.bars.index) == list(sessions)
+    assert (data.bars["available_at"] > market.closes(sessions)).all()
+
+
+def test_midnight_can_be_the_start_or_the_end_of_a_day() -> None:
+    days = pd.date_range("2024-01-02", periods=4, tz="UTC")
+    frame = bars(dict(zip(days, WEEK.values(), strict=True)))
+    with pytest.warns(AssumptionWarning, match="pass stamped='start' or stamped='end'") as caught:
+        guessed = load(frame, calendar="24/7").bars
+    assert caught[0].filename == __file__
+    assert list(guessed.index) == list(days.tz_localize(None))
+    started = load(frame, calendar="24/7", stamped="start").bars
+    assert list(started.index) == list(guessed.index)
+    ended = load(frame, calendar="24/7", stamped="end").bars
+    assert list(ended["event_time"]) == list(days)
+    # The daily bars of a stock can also be dated by the midnight that follows them.
+    stock = load(frame, stamped="end").bars
+    assert list(stock.index) == [pd.Timestamp("2023-12-29"), *days[:3].tz_localize(None)]
+
+
 def test_epoch_file_in_the_wrong_unit_is_refused(tmp_path: Path) -> None:
     frame = bars(WEEK)
     micro = pd.to_datetime(frame["date"], utc=True).map(lambda day: int(day.timestamp()) * 10**6)
@@ -174,7 +220,7 @@ def test_epoch_file_in_the_wrong_unit_is_refused(tmp_path: Path) -> None:
     frame.assign(date=micro).rename(columns={"date": "open_time"}).to_csv(path, index=False)
     with pytest.raises(TimestampError, match="look like 'us'"):
         MarketData.from_csv(path, calendar="24/7", timestamp_unit="ms")
-    data = MarketData.from_csv(path, calendar="24/7", timestamp_unit="us")
+    data = MarketData.from_csv(path, calendar="24/7", timestamp_unit="us", stamped="start")
     assert list(data.bars.index.strftime("%Y-%m-%d")) == list(WEEK)
     assert data.symbol == "BTC"
 

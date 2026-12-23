@@ -10,7 +10,7 @@ with six models (historical, EWMA, GARCH, GJR-GARCH, EGARCH and APARCH) and comp
 sample. It is alpha software: the API can change, and the results have not been independently
 validated.
 
-## First benchmark
+## Benchmarks
 
 [![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The only clear gains are on
 stocks.](https://raw.githubusercontent.com/aminecogno69/VolatilityLab/main/docs/assets/garch-benchmark.png)](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/garch-benchmark.md)
@@ -20,6 +20,9 @@ compares six models on six assets, with open data and forecasts made from 1994 t
 ahead, GJR-GARCH beats GARCH(1,1) in 7 of 8 comparisons on stocks. On the euro and the yen, no model
 does. This is not a trading performance. The page gives the protocol, the limits and the command that
 runs it again.
+
+The [bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md)
+adds models that read 5-minute prices, and machine learning.
 
 ## Install
 
@@ -136,9 +139,12 @@ the protocol, the scores and the tests, and how to run the GARCH benchmark on op
 
 - The released version only has daily bars. The next one, 0.3, also reads
   [intraday prices](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/data.md#intraday-prices)
-  from your own files. It adds the HAR model, and
+  from your own files. It adds the HAR model,
   [a machine learning model](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/models.md#boosted-trees)
-  that corrects the others. To try it early, run
+  that corrects the others,
+  [volatility regimes](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/regimes.md) and
+  [a page](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/dashboard.md) that shows a whole
+  study in a browser. To try it early, run
   `pip install "volatilitylab[ml] @ git+https://github.com/aminecogno69/VolatilityLab"`.
 - A better forecast is not a profit. There is no backtest yet, so no result here includes costs.
 - Free sources rarely include delisted assets, so a study on a basket of stocks has survivorship
