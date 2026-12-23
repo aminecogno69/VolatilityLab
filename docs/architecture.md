@@ -5,7 +5,8 @@ CI enforces this rule.
 
 | Layer | Modules | Status |
 | --- | --- | --- |
-| Interfaces | dashboard, API | planned |
+| Interfaces | `dashboard` | version 0.3 |
+| Interfaces | API | planned |
 | Research | `ai_research`, `experiments` | planned |
 | Trading | `strategies`, `backtesting` | planned |
 | Risk | `portfolio`, `risk` | planned |

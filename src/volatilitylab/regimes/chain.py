@@ -7,10 +7,12 @@ Every regime has the same probability on the first period.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from math import ceil, pi, sqrt
 from typing import NamedTuple
 
 import numpy as np
+from scipy.special import gammaln
 
 
 class Parameters(NamedTuple):
@@ -19,6 +21,13 @@ class Parameters(NamedTuple):
     mean: np.ndarray
     variances: np.ndarray
     moves: np.ndarray
+    nu: np.ndarray | None = None
+    """Degrees of freedom of Student t shocks. Without them, the shocks are normal."""
+
+    def take(self, sets: Sequence[int]) -> Parameters:
+        """Keep some of the sets."""
+        nu = None if self.nu is None else self.nu[sets]
+        return Parameters(self.mean[sets], self.variances[sets], self.moves[sets], nu)
 
 
 class Filtered(NamedTuple):
@@ -65,10 +74,33 @@ def walk(first: np.ndarray, steps: np.ndarray) -> np.ndarray:
     return np.concatenate([first[None], path / path.sum(-1, keepdims=True)])
 
 
+def log_density(values: np.ndarray, given: Parameters) -> np.ndarray:
+    """Logarithm of the density of each value in each regime."""
+    squares = (values[:, None, None] - given.mean[:, None]) ** 2 / given.variances
+    logs: np.ndarray
+    if given.nu is None:
+        logs = -(squares + np.log(2 * pi * given.variances)) / 2
+    else:
+        nu = given.nu[:, None]
+        top = gammaln((nu + 1) / 2) - gammaln(nu / 2) - np.log(pi * (nu - 2) * given.variances) / 2
+        logs = top - (nu + 1) / 2 * np.log1p(squares / (nu - 2))
+    return logs
+
+
+def weight(squares: np.ndarray, nu: np.ndarray | None) -> np.ndarray:
+    """How much each squared shock counts in the estimate of a variance.
+
+    A normal shock counts for 1. With a Student t distribution, an extreme one counts less.
+    """
+    if nu is None:
+        return np.ones_like(squares)
+    share: np.ndarray = (nu[:, None] + 1) / (nu[:, None] - 2 + squares)
+    return share
+
+
 def run_filter(values: np.ndarray, given: Parameters) -> Filtered:
     """Read the values in their order, without looking ahead."""
-    gaps = values[:, None, None] - given.mean[:, None]
-    logs = -(gaps**2 / given.variances + np.log(2 * pi * given.variances)) / 2
+    logs = log_density(values, given)
     # Divided by the largest of its period, so that an extreme value does not make every one 0.
     top = logs.max(-1, keepdims=True)
     density = np.exp(logs - top)

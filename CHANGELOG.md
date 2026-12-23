@@ -4,6 +4,8 @@ The API can change between minor versions until 1.0.
 
 ## 0.3.0 (unreleased)
 
+- A benchmark of GARCH, HAR and boosted trees on the 5-minute prices of bitcoin. The results are in
+  `benchmarks/bitcoin`, under their own licence, CC BY-SA 4.0.
 - `IntradayData` reads intraday prices from CSV, Parquet or pandas, cuts them into the sessions of a
   calendar, and reports the sessions that are incomplete or doubtful.
 - `realized_variance` measures the variance of each session from these prices.
@@ -12,14 +14,41 @@ The API can change between minor versions until 1.0.
   new page of the documentation shows how often it is right, on markets invented with `simulate_breaks`.
 - `RegimeModel` finds calm and volatile regimes with a hidden Markov model, and forecasts the variance.
   `known_probabilities` gives the probability of each regime as it could be known on each date.
+  `distribution="t"` gives it Student t shocks, so that an extreme day is not taken for a regime.
+  `match_variance=True` then takes the variance of each regime from its own returns.
 - `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to
   show when `RegimeModel` finds the right regimes, and when it does not.
+- `write_dashboard` puts a study in one HTML page that works offline: forecasts, scores, regimes,
+  assumptions and limits. It also explores the scores of a benchmark. `python -m volatilitylab.dashboard`
+  writes a demonstration.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
+- `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the
+  returns known before each forecast. `rescaled` uses one factor for every date.
+- The accuracy tests give an answer when two models are almost the same. A gap that never changes is
+  clear, and a tiny one no longer makes the confidence set drop the better model.
+- The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
+  boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
+  the small sample correction of the test, and how often it finds a gap that does not exist.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
+- EGARCH and APARCH with several lags no longer use the mean of later returns when `rolling_forecast`
+  looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
+- The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
+  market that moves by 0.02% a day or less.
+- `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
+  the one of the returns in percent.
+- `match_variance=True`, for GARCH and GJR-GARCH with Student t shocks, takes the level of the variance
+  from the returns. Without it, this level can be wrong when the true shocks have another distribution.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
+- Daily bars of futures that are dated by the time when their session opens, the evening before, get
+  the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
+  early.
+- `MarketData` takes `stamped`, which tells whether each date is the start or the end of its session.
+  Dates at midnight UTC give a warning without it on a market that never closes, because they could be
+  both.
+- `revise` no longer changes the past: a session that only a later import has is unknown before it.
 
 ## 0.2.0 (2026-12-22)
 

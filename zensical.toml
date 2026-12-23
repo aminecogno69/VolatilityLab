@@ -9,6 +9,7 @@ nav = [
     { "Volatility regimes" = "regimes.md" },
     { "Volatility breaks" = "breaks.md" },
     { "Comparing models" = "comparison.md" },
+    { "Research dashboard" = "dashboard.md" },
     { "GARCH benchmark" = "garch-benchmark.md" },
     { "Architecture" = "architecture.md" },
     { "API" = "api.md" },
