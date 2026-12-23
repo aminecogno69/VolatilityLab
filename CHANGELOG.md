@@ -12,6 +12,8 @@ The API can change between minor versions until 1.0.
 - `RealizedMeasures` reads daily variances that were measured elsewhere, from your own files.
 - `RegimeModel` finds calm and volatile regimes with a hidden Markov model, and forecasts the variance.
   `known_probabilities` gives the probability of each regime as it could be known on each date.
+  `distribution="t"` gives it Student t shocks, so that an extreme day is not taken for a regime.
+  `match_variance=True` then takes the variance of each regime from its own returns.
 - `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to
   show when `RegimeModel` finds the right regimes, and when it does not.
 - `write_dashboard` puts a study in one HTML page that works offline: forecasts, scores, regimes,
