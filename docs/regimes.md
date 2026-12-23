@@ -111,8 +111,9 @@ probability that regime[t+1] is j, when regime[t] is i = p[i,j]
 
 ## Test on markets whose regimes are known
 
-`experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. Every
-line of the tables is a mean of 40 markets. These are not results on real prices.
+`uv run experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. It
+takes 20 to 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
+These are not results on real prices.
 
 ### Does it name the right regime?
 
@@ -172,7 +173,8 @@ HMM(2)-t: the volatile regime lasts 35.2 days
 
 `fit.diagnostics.bic` compares numbers of regimes on the same returns, the lower the better, and
 `constant_bic` is the one of a constant variance. This table gives the number that wins, on 2,000
-returns. `Lower BIC` counts the markets where this kind of shocks has the lower BIC of the two, and
+returns. In the markets with 2 regimes, the volatility of the volatile one is 2.5 times higher. With 3
+regimes, it doubles from each one to the next, and they last 100, 50 and 20 days on average. `Lower BIC` counts the markets where this kind of shocks has the lower BIC of the two, and
 `Shortest` is how long the shortest regime lasts:
 
 | Market                    | Model | 1    | 2    | 3   | 4   | Lower BIC | Shortest  |
@@ -206,8 +208,8 @@ returns. `Lower BIC` counts the markets where this kind of shocks has the lower 
 
 ### Are the forecasts good?
 
-The table gives the QLIKE that each model loses against the best possible forecast, which knows the true
-market. Zero is perfect. The models are estimated on the last 1,000 returns, and `±` is the standard error
+These markets are those of the previous table. The tables give the QLIKE that each model loses against the best
+possible forecast, which knows the true market. Zero is perfect. The models are estimated on the last 1,000 returns, and `±` is the standard error
 of the mean. `Level` is the mean of the forecasts one day ahead, over the mean of the best ones: above 1, the
 model announces too much variance. The last column counts the markets, out of 40, where the model beats
 GARCH(1,1) one day ahead.

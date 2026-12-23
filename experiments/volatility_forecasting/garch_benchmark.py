@@ -216,7 +216,8 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 
-The settings were not tuned on these assets.
+One setting was chosen after a first run on the open data: the limits of the EGARCH search, which
+had no usable estimate for US stocks from 1990 to 1994. The others were not tuned.
 
 ## Summary
 
