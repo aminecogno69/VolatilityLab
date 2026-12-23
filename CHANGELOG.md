@@ -35,6 +35,7 @@ The API can change between minor versions until 1.0.
   answers a gap, no gap, or that statistical inference is not reliable, from criteria that are written
   in the documentation. A new page shows how often the tests are wrong on invented markets, and what
   no criterion can see.
+- The GARCH benchmark also asks these three tests, and `benchmark_changes.py` compares two of its runs.
 - `subsampling_test` is a second test of accuracy, for extreme returns. `degrees=8` gives fewer false gaps
   with the Diebold-Mariano test and the confidence set when gaps last. The usual tests do not change.
 - `model_confidence_set` refuses two columns with the same name, instead of dropping one of them.
