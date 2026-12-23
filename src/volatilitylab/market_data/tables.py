@@ -1,4 +1,4 @@
-"""Reading of price tables, shared by daily and intraday data."""
+"""Reading of tables, shared by daily prices, intraday prices and measures."""
 
 from __future__ import annotations
 
@@ -27,7 +27,16 @@ def caller_level() -> int:
 
 
 def renamed(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> pd.DataFrame:
-    """Give their expected names to the columns, whatever their case."""
+    """Give their expected names to the columns of a table of prices, whatever their case."""
+    table = dated(frame, columns)
+    missing = [name for name in ("open", "high", "low", "close") if name not in table]
+    if missing:
+        raise DataError(f"missing columns: {missing}")
+    return table
+
+
+def dated(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> pd.DataFrame:
+    """Give lower-case names to the columns, and the name ``date`` to the one with the dates."""
     if frame.empty:
         raise DataError("the table is empty")
     unknown = set(columns or {}) - set(frame.columns)
@@ -40,11 +49,11 @@ def renamed(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> pd.DataFr
     if "date" not in table:
         dates = [name for name in DATE_NAMES if name in table]
         if len(dates) != 1:
-            raise DataError(f"expected one date column among {DATE_NAMES}, found {dates}")
+            raise DataError(
+                f"expected one date column among {DATE_NAMES}, found {dates}. "
+                "Name yours with columns={'its name': 'date'}"
+            )
         table = table.rename(columns={dates[0]: "date"})
-    missing = [name for name in ("open", "high", "low", "close") if name not in table]
-    if missing:
-        raise DataError(f"missing columns: {missing}")
     return table
 
 

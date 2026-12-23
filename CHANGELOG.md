@@ -7,6 +7,7 @@ The API can change between minor versions until 1.0.
 - `IntradayData` reads intraday prices from CSV, Parquet or pandas, cuts them into the sessions of a
   calendar, and reports the sessions that are incomplete or doubtful.
 - `realized_variance` measures the variance of each session from these prices.
+- `RealizedMeasures` reads daily variances that were measured elsewhere, from your own files.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what

@@ -36,7 +36,8 @@ A table that contains already adjusted prices gives wrong results if it also lis
 
 ## Intraday prices
 
-`IntradayData` reads bars shorter than a day and cuts them into the sessions of a calendar:
+`IntradayData`, new in version 0.3, reads bars shorter than a day and cuts them into the sessions of a
+calendar:
 
 ```python
 from volatilitylab import IntradayData
@@ -66,6 +67,43 @@ the market did not close before the session, it starts at the last price instead
 
 `data.daily()` builds one bar per session. It knows no split and no dividend, so use daily data for the
 returns of a stock.
+
+## Realized measures
+
+`RealizedMeasures`, new in version 0.3, reads daily variances that someone else measured from intraday
+prices. The file has one row per day, with a date and one column per measure:
+
+```python
+from volatilitylab import MarketData, RealizedMeasures
+from volatilitylab.volatility import HARModel
+
+measures = RealizedMeasures.from_csv("measures.csv", symbol="AAPL")
+print(measures.table.head())
+
+variance = measures.table["rv5"]
+returns = MarketData.from_csv("aapl.csv", calendar="XNYS").returns
+fit = HARModel(variance).fit(returns[variance.reindex(returns.index) > 0])
+```
+
+- **Instrument.** `symbol` picks one when the file holds several, in a column named `symbol`, `ticker` or
+  `asset`.
+- **Names.** The columns keep their names, in lower case. If the date has an unusual name, pass
+  `columns={"its name": "date"}`.
+- **Returns.** Take them from daily prices that know the splits and the dividends, as above. The last
+  line keeps the days that have a measure.
+- **Unit.** It does not matter to `HARModel`, which scales the measure to the returns. To compare
+  forecasts with `evaluate`, the measure must be in squared decimal returns, such as 0.0001 for a day
+  that moves by 1%. `rescaled(variance, returns)` gives it this unit.
+
+The [VOLARE archive](https://volare.unime.it) publishes such measures for stocks, exchange rates and
+futures, and [its paper](https://arxiv.org/abs/2602.19732) explains how they are computed. You need an
+account to download its files. VolatilityLab does not include or download any of them.
+
+- We found no licence on its public pages in December 2026. So ask its authors before you publish
+  results based on its files, and cite their paper.
+- The layout of these files is not public, so the reader has only been tested on invented tables. If it
+  refuses yours, [open an issue](https://github.com/aminecogno69/VolatilityLab/issues) with the first
+  line of the file, which only holds the names of the columns.
 
 ## Yahoo Finance
 
