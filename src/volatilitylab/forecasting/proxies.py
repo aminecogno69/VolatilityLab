@@ -51,7 +51,7 @@ def rescaled(proxy: pd.Series, returns: pd.Series) -> pd.Series:
 
     It removes a constant bias, as Hansen and Lunde (2005) do for intraday data. The factor
     uses every date, and is part of the new name. To compare forecasts, ``rescale=True`` in
-    :meth:`RollingForecasts.evaluate` only uses the dates before each forecast.
+    ``RollingForecasts.evaluate`` only uses the dates before each forecast.
     """
     factor = float((returns**2).mean() / proxy.mean())
     return (proxy * factor).rename(f"{proxy.name}, multiplied by {factor:.3f}")
