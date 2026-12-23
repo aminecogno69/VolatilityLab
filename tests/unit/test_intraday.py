@@ -118,6 +118,25 @@ def test_sessions_follow_local_time() -> None:
     assert returns.index[6] == (pd.Timestamp("2024-03-08"), utc("2024-03-08 21:00"))
 
 
+@pytest.mark.parametrize(("first", "last"), [("08:30", "15:30"), ("09:00", "16:00")])
+def test_a_file_that_ends_at_the_close_hides_no_price_of_the_night(first: str, last: str) -> None:
+    """The bar over an edge of the first or last session mixes prices there as everywhere else."""
+    times = pd.DatetimeIndex([])
+    for day in ("2024-01-02", "2024-01-03", "2024-01-04"):
+        start = pd.Timestamp(f"{day} {first}", tz="America/New_York") - pd.Timedelta(hours=2)
+        times = times.append(pd.date_range(start, periods=13, freq="1h"))
+    table = bars(walk(39, seed=4), "2024-01-01").assign(time=times)
+    begins, ends = (pd.Timestamp(text, tz="America/New_York") for text in (first, last))
+    clock = times.hour * 60 + times.minute
+    stop = (times.normalize() == times[-1].normalize()) & (clock > ends.hour * 60 + ends.minute)
+    start = (times.normalize() == times[0].normalize()) & (clock < begins.hour * 60 + begins.minute)
+    with pytest.warns(DataQualityWarning, match="crossing_bar"):
+        whole = load(table, calendar="XNYS")
+    with pytest.warns(DataQualityWarning, match="crossing_bar"):
+        trimmed = load(table[~stop & ~start], calendar="XNYS")
+    pd.testing.assert_frame_equal(trimmed.bars, whole.bars)
+
+
 @pytest.mark.parametrize("stamped", ["start", "end"])
 def test_a_short_bar_at_the_edge_belongs_to_the_session(stamped: str) -> None:
     """Hourly bars of New York: the last one starts at 15:30 and ends at the close."""

@@ -37,10 +37,15 @@ def student(freedom: float) -> Callable[[np.random.Generator, int], FloatArray]:
     return lambda rng, size: rng.standard_t(freedom, size) * (1 - 2 / freedom) ** 0.5
 
 
-def jumps(rng: np.random.Generator, size: int) -> FloatArray:
-    """Normal shocks, 5 times larger on 2% of the days."""
-    larger = np.where(rng.random(size) < 0.02, 5, 1)
-    return rng.standard_normal(size) * larger / (0.98 + 0.02 * 25) ** 0.5
+def jumps(share: float, times: float) -> Callable[[np.random.Generator, int], FloatArray]:
+    """Normal shocks, a few times larger on a share of the days."""
+
+    def shocks(rng: np.random.Generator, size: int) -> FloatArray:
+        larger = np.where(rng.random(size) < share, times, 1)
+        found: FloatArray = rng.standard_normal(size) * larger
+        return found / (1 - share + share * times**2) ** 0.5
+
+    return shocks
 
 
 # Every shock has a mean of 0 and a variance of 1.
@@ -49,7 +54,8 @@ SHOCKS: dict[str, Callable[[np.random.Generator, int], FloatArray]] = {
     "Student t, 5 degrees": student(5),
     "Student t, 3 degrees": student(3),
     "Laplace": lambda rng, size: rng.laplace(scale=0.5**0.5, size=size),
-    "Jumps": jumps,
+    "Jumps": jumps(0.02, 5),
+    "Rare jumps": jumps(0.001, 15),
     "Larger losses": lambda rng, size: 2 - rng.gamma(4, 0.5, size),
 }
 

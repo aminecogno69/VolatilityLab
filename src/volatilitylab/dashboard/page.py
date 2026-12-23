@@ -40,6 +40,7 @@ def write_dashboard(
     reference: str | None = None,
     horizons: Sequence[int] = (1,),
     measures: Sequence[pd.Series] = (),
+    rescale: bool = False,
     regimes: RegimeModel | None = None,
     results: pd.DataFrame | None = None,
 ) -> Path:
@@ -59,6 +60,8 @@ def write_dashboard(
         horizons: Numbers of periods to compare.
         measures: Variances measured after the fact, squared returns by default. Each one is a
             proxy of :meth:`volatilitylab.forecasting.RollingForecasts.evaluate`.
+        rescale: Give the measures the level of the squared returns, as ``evaluate`` does. Each
+            forecast has its own factor, which only uses the returns known on its date.
         regimes: Volatility regimes to show. They are estimated on the returns of ``forecasts``,
             with the same dates and samples, so each date only uses the returns known then. The
             page can also show the probabilities given every return, and hides them at first.
@@ -86,12 +89,14 @@ def write_dashboard(
         "level": LEVEL,
     }
     if forecasts is not None:
-        content["study"] = _study(forecasts, reference, horizons, measures)
+        content["study"] = _study(forecasts, reference, horizons, measures, rescale)
         if regimes is not None:
             content["regimes"] = _regimes(regimes, forecasts)
     if results is not None:
         content["benchmark"] = _table(results)
-    content["assumptions"] = _assumptions(forecasts, benchmark=results is not None)
+    content["assumptions"] = _assumptions(
+        forecasts, benchmark=results is not None, rescaled=rescale and bool(measures)
+    )
     path = Path(path)
     path.write_text(_filled(content), encoding="utf-8", newline="\n")
     return path
@@ -118,6 +123,7 @@ def score_table(
     reference: str | None = None,
     horizons: Sequence[int] = (1,),
     measures: Sequence[pd.Series] = (),
+    rescale: bool = False,
 ) -> pd.DataFrame:
     """Compare every model with a reference, with one row per setting and model.
 
@@ -128,21 +134,27 @@ def score_table(
     reference = _reference(forecasts, reference)
     rows = [
         row
-        for found in _evaluations(forecasts, horizons, measures)
+        for found in _evaluations(forecasts, horizons, measures, rescale)
         for row in _scores(found, reference)
     ]
     return pd.DataFrame(rows)
 
 
 def _evaluations(
-    forecasts: RollingForecasts, horizons: Sequence[int], measures: Sequence[pd.Series]
+    forecasts: RollingForecasts,
+    horizons: Sequence[int],
+    measures: Sequence[pd.Series],
+    rescale: bool,
 ) -> Iterator[Evaluation]:
     """Compare the forecasts with each measure, at each horizon."""
     if not horizons:
         raise ModelError("pass at least one horizon")
-    for measure in measures or [squared_returns(forecasts.returns)]:
+    squares = squared_returns(forecasts.returns)
+    for measure in measures or [squares]:
+        # The squared returns already have this level: their name must not say otherwise.
+        scaled = rescale and not squares.equals(measure)
         for horizon in horizons:
-            yield forecasts.evaluate(measure, horizon=horizon)
+            yield forecasts.evaluate(measure, horizon=horizon, rescale=scaled)
 
 
 def _reference(forecasts: RollingForecasts, name: str | None) -> str:
@@ -158,6 +170,7 @@ def _study(
     reference: str | None,
     horizons: Sequence[int],
     measures: Sequence[pd.Series],
+    rescale: bool,
 ) -> Json:
     """Series and scores of a comparison."""
     models = [str(name) for name in forecasts.variance.columns.unique("model")]
@@ -166,7 +179,7 @@ def _study(
     reference = _reference(forecasts, reference)
     periods = annualisation(forecasts.returns)
     dates = forecasts.variance.index
-    found = list(_evaluations(forecasts, horizons, measures))
+    found = list(_evaluations(forecasts, horizons, measures, rescale))
     return {
         "dates": _dates(dates),
         "models": models,
@@ -177,7 +190,9 @@ def _study(
     }
 
 
-def _assumptions(forecasts: RollingForecasts | None, *, benchmark: bool) -> list[str]:
+def _assumptions(
+    forecasts: RollingForecasts | None, *, benchmark: bool, rescaled: bool
+) -> list[str]:
     """Say how the numbers of the page were made."""
     if forecasts is None:
         made = ["The scores are shown as they were given. The page does not calculate them again."]
@@ -196,6 +211,13 @@ def _assumptions(forecasts: RollingForecasts | None, *, benchmark: bool) -> list
             "returns are right on average, but very noisy: a real gap between two models can stay "
             "hidden.",
         ]
+        if rescaled:
+            made.append(
+                "A measure that is rescaled before each forecast takes the level of the squared "
+                "returns. Its factor is the ratio of their means over the returns that the "
+                "forecast could use. This is fair if the measure misses a steady share of the "
+                "variance, such as the night."
+            )
         if benchmark:
             made.append(
                 "The benchmark results are shown as they were given. They can come from other "

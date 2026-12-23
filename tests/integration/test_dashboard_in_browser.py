@@ -36,6 +36,7 @@ def test_a_browser_draws_the_demonstration(tmp_path: Path) -> None:
     for text in (
         "Nothing here is a result on a real market.",
         "Which model forecasts better than GARCH(1,1)?",
+        "5-minute variance, rescaled before each forecast",
         "Forecast and measured volatility",
         "When do the gains over GARCH(1,1) come?",
         "Volatility regimes",

@@ -11,7 +11,6 @@ from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import zip_longest
 from math import exp, inf, lgamma, log, pi, sqrt
-from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -21,7 +20,8 @@ from arch.univariate import EGARCH
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
-from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.core.mappings import read_only
+from volatilitylab.core.returns import annualisation, checked, one_of, positive_integer, steps
 
 MINIMUM_RETURNS = 100
 # SciPy stops after 100 by default, which is too early when volatility hardly varies.
@@ -142,7 +142,9 @@ class GARCHFit:
     ) -> pd.DataFrame:
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
-        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``.
+        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``. The
+        variance starts from the mean of the first 75 squared returns, so the forecasts of the
+        first 74 dates of the sample also depend on a few later returns.
         """
         columns = steps(positive_integer("horizon", horizon))
         known, unit = len(self._result.conditional_volatility), self._specification.scale**2
@@ -160,7 +162,8 @@ class GARCHFit:
         if dates > known - past:
             raise ModelError(f"only {known - past} dates have a forecast beyond one step")
         # The conditional volatility of ``arch`` starts from a mean that includes the later returns.
-        # Its forecasts of step 1 do not, and they are the variances of the next periods.
+        # Its forecasts of step 1 only do so on the first dates (see the docstring), and they are
+        # the variances of the next periods.
         first = self._result.forecast(horizon=1, start=known - dates - past).variance
         table = self._simulate(first.to_numpy(), past, draws) / unit
         return pd.DataFrame(table, index=first.index[past:], columns=columns)
@@ -245,6 +248,7 @@ class GARCHModel:
     def __post_init__(self) -> None:
         if self.p < 1 or self.q < 0:
             raise ModelError("GARCH needs p >= 1 and q >= 0")
+        _check_choices(self.mean, self.distribution)
         _check_matching(self.match_variance, self.distribution)
 
     @property
@@ -279,6 +283,7 @@ class GJRGARCHModel:
     def __post_init__(self) -> None:
         if self.p < 1 or self.o < 1 or self.q < 0:
             raise ModelError("GJR-GARCH needs p >= 1, o >= 1 and q >= 0")
+        _check_choices(self.mean, self.distribution)
         _check_matching(self.match_variance, self.distribution)
 
     @property
@@ -313,6 +318,7 @@ class EGARCHModel:
     def __post_init__(self) -> None:
         if self.p < 1 or self.o < 0 or self.q < 0:
             raise ModelError("EGARCH needs p >= 1, o >= 0 and q >= 0")
+        _check_choices(self.mean, self.distribution)
 
     @property
     def name(self) -> str:
@@ -346,6 +352,7 @@ class APARCHModel:
     def __post_init__(self) -> None:
         if self.p < 1 or not 0 <= self.o <= self.p or self.q < 0:
             raise ModelError("APARCH needs p >= 1, 0 <= o <= p and q >= 0")
+        _check_choices(self.mean, self.distribution)
 
     @property
     def name(self) -> str:
@@ -364,6 +371,12 @@ def _name(base: str, mean: Mean, distribution: Distribution, matched: bool = Fal
     shocks = "-t" if distribution == "t" else ""
     options = (", zero mean" if mean == "zero" else "", ", matched variance" if matched else "")
     return base + shocks + "".join(options)
+
+
+def _check_choices(mean: Mean, distribution: Distribution) -> None:
+    """The simulations and the units of the parameters are only right for these choices."""
+    one_of("mean", mean, Mean)
+    one_of("distribution", distribution, Distribution)
 
 
 def _check_matching(matched: bool, distribution: Distribution) -> None:
@@ -423,7 +436,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         model=name,
         kind=kind,
         origin=values.index[-1],
-        parameters=MappingProxyType(_decimal(raw, kind, scale) | matching),
+        parameters=read_only(_decimal(raw, kind, scale) | matching),
         diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
         periods_per_year=annualisation(returns),
         _specification=specification,
