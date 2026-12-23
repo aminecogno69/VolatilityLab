@@ -4,7 +4,7 @@
 
 It prints how often the model names the right regime, how fast it notices a volatile one, how many
 regimes the BIC chooses, how good the forecasts of the variance are, and how often the search misses
-the most likely parameters. docs/regimes.md explains the results. It takes 15 to 20 minutes on
+the most likely parameters. docs/regimes.md explains the results. It takes 20 to 25 minutes on
 four cores and downloads nothing.
 """
 
@@ -17,6 +17,7 @@ from typing import Any
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+from scipy import stats
 
 from volatilitylab.core import ModelWarning
 from volatilitylab.forecasting import walk_forward
@@ -40,6 +41,8 @@ ALPHA, BETA = 0.08, 0.90
 # Extreme shocks follow a Student t distribution with 5 degrees of freedom. Laplace shocks are
 # also more extreme than normal ones, and no model expects them. Every shock has a variance of 1.
 FREEDOM = 5
+# Here the shocks of the calm regime are extreme, and those of the volatile one are normal.
+MIXED = "2 regimes, extreme when calm"
 MARKETS = (
     "Constant",
     "Constant, extreme shocks",
@@ -56,6 +59,7 @@ FORECAST_MARKETS = (
     "2 regimes",
     "2 regimes, extreme shocks",
     "2 regimes, Laplace shocks",
+    MIXED,
     "3 regimes",
     "GARCH(1,1)",
 )
@@ -68,6 +72,8 @@ MODELS = [
     RegimeModel(3),
     RegimeModel(2, distribution="t"),
     RegimeModel(3, distribution="t"),
+    RegimeModel(2, distribution="t", match_variance=True),
+    RegimeModel(3, distribution="t", match_variance=True),
 ]
 SEARCHES: tuple[tuple[str, Distribution], ...] = (
     ("2 regimes", "normal"),
@@ -78,8 +84,8 @@ SEARCH_SIZE, OTHER_STARTS, CLIMBS = 1000, 40, 15
 
 
 def freedom(name: str) -> float | None:
-    """Degrees of freedom of the shocks of a market, if they are extreme."""
-    return FREEDOM if "extreme" in name else None
+    """Degrees of freedom of the shocks of a market, if they are all extreme."""
+    return FREEDOM if "extreme shocks" in name else None
 
 
 def hidden(name: str) -> Parameters:
@@ -120,22 +126,33 @@ def draw(name: str, size: int, seed: int) -> pd.Series:
         return pd.Series(UNIT**0.5 * shocks, pd.bdate_range("2000-01-03", periods=size))
     known = hidden(name)
     market = simulate_regimes(size, known.variances[0], known.moves[0], nu=nu, seed=seed)
-    if "Laplace" not in name:
+    if "Laplace" not in name and name != MIXED:
         return market["return"]
-    shocks = rng.spawn(1)[0].laplace(scale=0.5**0.5, size=size)
-    deviation = np.where(market["regime"] == "high", RATIO, 1) * UNIT**0.5
+    rng, high = rng.spawn(1)[0], market["regime"] == "high"
+    if name == MIXED:
+        extreme = rng.standard_t(FREEDOM, size) * (1 - 2 / FREEDOM) ** 0.5
+        shocks = np.where(high, rng.standard_normal(size), extreme)
+    else:
+        shocks = rng.laplace(scale=0.5**0.5, size=size)
+    deviation = np.where(high, RATIO, 1) * UNIT**0.5
     return pd.Series(deviation * shocks, market.index)
 
 
 def follow(name: str, returns: FloatArray) -> FloatArray:
     """Probabilities of the regimes on each day, for someone who knows the true parameters."""
     known = hidden(name)
-    if "Laplace" not in name:
+    if "Laplace" not in name and name != MIXED:
         return run_filter(returns, known).now[:, 0]
     deviation = known.variances[0] ** 0.5
+    scaled = returns[:, None] / deviation
+    if name == MIXED:
+        extreme = stats.t(FREEDOM, scale=(1 - 2 / FREEDOM) ** 0.5).pdf(scaled[:, 0])
+        density = np.column_stack([extreme, stats.norm.pdf(scaled[:, 1])]) / deviation
+    else:
+        density = stats.laplace(scale=0.5**0.5).pdf(scaled) / deviation
     chances, found = np.full(len(deviation), 1 / len(deviation)), []
-    for value in returns:
-        now = chances * np.exp(-abs(value) / deviation * 2**0.5) / deviation
+    for likely in density:
+        now = chances * likely
         found.append(now / now.sum())
         chances = found[-1] @ known.moves[0]
     return np.array(found)

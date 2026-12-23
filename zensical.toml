@@ -7,6 +7,7 @@ nav = [
     { "Data and time" = "data.md" },
     { "Volatility models" = "models.md" },
     { "Volatility regimes" = "regimes.md" },
+    { "Volatility breaks" = "breaks.md" },
     { "Comparing models" = "comparison.md" },
     { "Which test to trust" = "accuracy-tests.md" },
     { "Research dashboard" = "dashboard.md" },

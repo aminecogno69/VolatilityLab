@@ -72,7 +72,8 @@ class RegimeFit:
 
     ``regimes`` describes each regime: its ``variance``, its mean ``duration`` in periods, the
     ``share`` of the periods of the estimation that it explains, and how many times it began.
-    The last two also use the returns that came later.
+    The last two also use the returns that came later. With ``match_variance``, ``parameters``
+    has one ``factor`` per regime, which multiplied its variance. The probabilities do not use it.
     """
 
     model: str
@@ -149,9 +150,10 @@ class RegimeFit:
     def apply(self, returns: pd.Series) -> RegimeFit:
         """Read other returns with the parameters already estimated."""
         values = checked(returns, 1)
+        factors = [self.parameters.get(f"factor[{name}]", 1.0) for name in self.regimes.index]
         given = Parameters(
             np.array([self.parameters["mu"]]),
-            self.regimes["variance"].to_numpy()[None],
+            self.regimes["variance"].to_numpy()[None] / factors,
             self.transitions.to_numpy()[None],
             np.array([self.parameters["nu"]]) if "nu" in self.parameters else None,
         )
@@ -176,11 +178,15 @@ class RegimeModel:
     Every return has the same mean. The shocks are normal, or follow a Student t distribution with
     the same degrees of freedom ``nu`` in every regime. The probability to change regime only
     depends on the regime of the day. ``regimes`` is 2, 3 or 4.
+
+    With Student t shocks, the most likely variances can be wrong if the true shocks have another
+    distribution. ``match_variance`` takes the variance of each regime from its returns instead.
     """
 
     regimes: int = 2
     mean: Mean = "constant"
     distribution: Distribution = "normal"
+    match_variance: bool = False
 
     def __post_init__(self) -> None:
         if self.regimes not in NAMES:
@@ -189,12 +195,18 @@ class RegimeModel:
             raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
         if self.distribution not in ("normal", "t"):
             raise ModelError(f"distribution must be 'normal' or 't', got {self.distribution!r}")
+        if self.match_variance and self.distribution != "t":
+            raise ModelError(
+                "match_variance is for Student t shocks: normal shocks already match the variance"
+            )
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
         shocks = "-t" if self.distribution == "t" else ""
-        return f"HMM({self.regimes}){shocks}" + (", zero mean" if self.mean == "zero" else "")
+        mean = ", zero mean" if self.mean == "zero" else ""
+        matched = ", matched variance" if self.match_variance else ""
+        return f"HMM({self.regimes}){shocks}{mean}{matched}"
 
     def fit(self, returns: pd.Series) -> RegimeFit:
         """Search the most likely regimes from several points."""
@@ -207,6 +219,10 @@ class RegimeModel:
         if isinstance(best, str):
             raise ConvergenceError(f"{self.name} has no usable estimate: {best}")
 
+        factors = _factors(relative, best) if self.match_variance else np.ones(self.regimes)
+        # Extreme shocks can make a regime more volatile than the next one.
+        order = np.argsort(best.variances[0] * factors)
+        best, factors = _sorted(best, order), factors[order]
         found = run_filter(relative, best)
         past = smooth(found, best.moves)
         likelihood = float(found.log_likelihood[0]) - size / 2 * log(level)
@@ -221,7 +237,8 @@ class RegimeModel:
                 stacklevel=2,
             )
         names = pd.Index(NAMES[self.regimes], name="regime")
-        table = _describe(best, past, names, level)
+        table = _describe(best, past, names, level * factors)
+        given = zip(names, factors, strict=True) if self.match_variance else ()
         transitions = pd.DataFrame(best.moves[0], names.rename("from"), names.rename("to"))
         mean = middle + float(best.mean[0]) * level**0.5
         return RegimeFit(
@@ -237,6 +254,7 @@ class RegimeModel:
                         for j, end in enumerate(names)
                     },
                     **({} if best.nu is None else {"nu": float(best.nu[0])}),
+                    **{f"factor[{name}]": float(factor) for name, factor in given},
                 }
             ),
             regimes=table,
@@ -289,7 +307,20 @@ class RegimeModel:
         return pd.concat(tables)
 
 
-def _describe(given: Parameters, past: Smoothed, names: pd.Index, level: float) -> pd.DataFrame:
+def _factors(values: np.ndarray, given: Parameters) -> np.ndarray:
+    """Mean squared shock of each regime, which should be 1.
+
+    Each return counts as much as it is likely to come from the regime.
+    """
+    weights = smooth(run_filter(values, given), given.moves).probabilities[:, 0]
+    shocks: np.ndarray = (values - given.mean[0])[:, None] ** 2 / given.variances[0]
+    mean: np.ndarray = (weights * shocks).sum(0) / weights.sum(0)
+    return mean
+
+
+def _describe(
+    given: Parameters, past: Smoothed, names: pd.Index, level: np.ndarray
+) -> pd.DataFrame:
     """Describe each regime of the estimation."""
     moves, leave = past.moves[0], given.moves[0] * (1 - np.eye(len(names)))
     return pd.DataFrame(
@@ -331,9 +362,13 @@ def _search(
     best = max(usable, key=lambda peak: peak.log_likelihood).given
     if best.nu is not None and best.nu[0] < 1.001 * SMALLEST_NU:
         return "the shocks are so extreme that they have no variance"
-    order = np.argsort(best.variances[0])
-    moves = best.moves[:, order][:, :, order]
-    return best._replace(variances=best.variances[:, order], moves=moves)
+    return _sorted(best, np.argsort(best.variances[0]))
+
+
+def _sorted(given: Parameters, order: np.ndarray) -> Parameters:
+    """Put the regimes in another order."""
+    moves = given.moves[:, order][:, :, order]
+    return given._replace(variances=given.variances[:, order], moves=moves)
 
 
 def _starts(regimes: int, *, nu: float | None = None) -> Parameters:

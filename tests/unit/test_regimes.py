@@ -51,6 +51,27 @@ def extreme() -> pd.DataFrame:
     return market(2, distribution="t")
 
 
+@pytest.fixture(scope="module")
+def unexpected() -> pd.Series:
+    """Returns of two regimes with Laplace shocks, which no model expects.
+
+    The most likely level is too high on this sample. It is not on every one.
+    """
+    variance = market(2)["regime"].map({"low": VARIANCES[0], "high": VARIANCES[1]})
+    shocks = np.random.default_rng(3).laplace(scale=0.5**0.5, size=len(variance))
+    return 5e-4 + variance**0.5 * shocks
+
+
+@pytest.fixture(scope="module")
+def likely(unexpected):
+    return RegimeModel(distribution="t").fit(unexpected)
+
+
+@pytest.fixture(scope="module")
+def matched(unexpected):
+    return RegimeModel(distribution="t", match_variance=True).fit(unexpected)
+
+
 @pytest.mark.parametrize("number", [0, 1, 2, 5, 37])
 def test_blocks_give_the_same_path_as_one_loop(number: int) -> None:
     generator = np.random.default_rng(number)
@@ -318,6 +339,76 @@ def test_other_tails_give_a_student_distribution_the_wrong_variance() -> None:
     assert scale**2 * nu / (nu - 2) == pytest.approx(1.18, abs=0.005)
 
 
+def test_a_matched_variance_has_the_level_of_the_returns(likely, matched, unexpected) -> None:
+    level = ((unexpected - unexpected.mean()) ** 2).mean()
+    assert likely.conditional_variance.mean() / level > 1.1
+    assert matched.conditional_variance.mean() / level == pytest.approx(1, abs=0.03)
+
+
+def test_each_regime_takes_the_variance_of_its_returns(likely, matched, unexpected) -> None:
+    squares = (unexpected - likely.parameters["mu"]) ** 2
+    weights = likely.smoothed()
+    variances = weights.mul(squares, axis=0).sum() / weights.sum()
+    np.testing.assert_allclose(matched.regimes["variance"], variances, rtol=1e-9)
+    # Together, the regimes then have the variance of the returns, as with normal shocks.
+    together = matched.regimes["variance"] @ matched.regimes["share"]
+    assert together == pytest.approx(squares.mean(), rel=1e-9)
+    for name, factor in (variances / likely.regimes["variance"]).items():
+        assert matched.parameters[f"factor[{name}]"] == pytest.approx(factor, rel=1e-9)
+        assert f"factor[{name}]" not in likely.parameters
+
+
+def test_a_matched_variance_leaves_the_probabilities(likely, matched, unexpected) -> None:
+    assert matched.diagnostics == likely.diagnostics
+    variances = matched.regimes["variance"].to_numpy()
+    # On other returns too, the probabilities come from the most likely variances.
+    other = unexpected.iloc[1000:2000]
+    for before, after in ((likely, matched), (likely.apply(other), matched.apply(other))):
+        pd.testing.assert_frame_equal(before.probabilities, after.probabilities)
+        pd.testing.assert_frame_equal(before.smoothed(), after.smoothed())
+        for name in ("duration", "share", "began"):
+            pd.testing.assert_series_equal(before.regimes[name], after.regimes[name])
+        next_day = before.probabilities.iloc[-100:] @ before.transitions.to_numpy() @ variances
+        np.testing.assert_allclose(after.rolling_forecast(5, 100)[1], next_day, rtol=1e-9)
+        known = before.probabilities.iloc[:-1] @ before.transitions.to_numpy() @ variances
+        np.testing.assert_allclose(after.conditional_variance.iloc[1:], known, rtol=1e-9)
+
+
+def test_each_regime_can_have_its_own_shocks() -> None:
+    """Calm days with extreme shocks, and volatile days with normal ones."""
+    known = simulate_regimes(4000, [1e-4, 6.25e-4], [[0.99, 0.01], [0.04, 0.96]], seed=11)
+    generator, high = np.random.default_rng(12), known["regime"] == "high"
+    normal, extreme = generator.standard_normal(4000), generator.standard_t(3, 4000) / 3**0.5
+    returns = pd.Series(np.where(high, 0.025 * normal, 0.01 * extreme), known.index)
+    truth = (returns**2).groupby(known["regime"], observed=True).mean()
+    fit = RegimeModel(distribution="t", match_variance=True).fit(returns)
+    # Not closer, because the most extreme calm days look like volatile ones.
+    for name in ("low", "high"):
+        assert fit.regimes["variance"][name] == pytest.approx(truth[name], rel=0.2)
+    # A single factor for both regimes could not do it.
+    assert fit.parameters["factor[low]"] > 1.5 * fit.parameters["factor[high]"]
+
+
+def test_regimes_stay_sorted_when_their_variances_change() -> None:
+    """The first half looks calmer, but a few days move so much that its variance is higher."""
+    moves = np.random.default_rng(1).standard_normal((2, 600)) * [[0.01], [0.02]]
+    moves[0, ::50] = 0.2
+    returns = pd.Series(moves.ravel())
+    fit = RegimeModel(distribution="t", match_variance=True).fit(returns)
+    assert fit.regimes["variance"].is_monotonic_increasing
+    assert fit.smoothed()["low"].iloc[610:1190].mean() > 0.99
+    again = fit.apply(returns)
+    pd.testing.assert_frame_equal(again.probabilities, fit.probabilities)
+
+
+def test_only_student_t_shocks_need_a_matched_variance(unexpected) -> None:
+    fit = RegimeModel().fit(unexpected)
+    squares = (unexpected - fit.parameters["mu"]) ** 2 / fit.conditional_variance
+    assert squares.mean() == pytest.approx(1, abs=0.03)
+    with pytest.raises(ModelError, match="normal shocks already"):
+        RegimeModel(match_variance=True)
+
+
 def test_extreme_shocks_are_not_regimes() -> None:
     """With normal shocks, the model takes them for a volatile regime."""
     returns = pd.Series(np.random.default_rng(3).standard_t(4, 2000) * 0.01)
@@ -410,6 +501,8 @@ def test_impossible_distribution() -> None:
 def test_the_name_gives_the_distribution() -> None:
     assert RegimeModel(3, distribution="t").name == "HMM(3)-t"
     assert RegimeModel(mean="zero", distribution="t").name == "HMM(2)-t, zero mean"
+    matched = RegimeModel(mean="zero", distribution="t", match_variance=True)
+    assert matched.name == "HMM(2)-t, zero mean, matched variance"
 
 
 def test_more_regimes_need_more_returns(two) -> None:
@@ -419,9 +512,14 @@ def test_more_regimes_need_more_returns(two) -> None:
 
 def test_regimes_are_compared_with_the_other_models(two) -> None:
     returns = two["return"].iloc[:1600]
-    models = [GARCHModel(), RegimeModel(), RegimeModel(distribution="t")]
+    models = [
+        GARCHModel(),
+        RegimeModel(),
+        RegimeModel(distribution="t"),
+        RegimeModel(distribution="t", match_variance=True),
+    ]
     result = walk_forward(models, returns, horizon=5, train_size=1000, refit_every=250)
-    names = ["GARCH(1,1)", "HMM(2)", "HMM(2)-t"]
+    names = ["GARCH(1,1)", "HMM(2)", "HMM(2)-t", "HMM(2)-t, matched variance"]
     assert list(result.variance.columns.unique("model")) == names
     assert (result.variance > 0).all(axis=None)
 
