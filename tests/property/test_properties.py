@@ -56,7 +56,7 @@ def test_the_future_never_changes_the_past(seed: int, cut: int) -> None:
         columns = dict.fromkeys(("open", "high", "low", "close"), prices)
         frame = pd.DataFrame({"date": days, **columns, "split": split})
         data = MarketData.from_frame(
-            frame, symbol="X", calendar="24/7", ingested_at=utc("2024-06-01")
+            frame, symbol="X", calendar="24/7", stamped="start", ingested_at=utc("2024-06-01")
         )
         return data.as_of(days[cut].tz_localize("UTC"))
 

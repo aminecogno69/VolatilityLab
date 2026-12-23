@@ -28,6 +28,7 @@ from volatilitylab.market_data.tables import (
     VALUES,
     Side,
     check_side,
+    names_days,
     nanoseconds,
     numbers,
     parsed_dates,
@@ -152,6 +153,7 @@ class MarketData:
             download.frame,
             symbol=symbol,
             calendar=calendar,
+            stamped="start",  # Yahoo dates a daily bar by the midnight that starts its day
             availability_delay=availability_delay,
             license_note=yahoo.LICENSE_NOTE,
             source="yahoo",
@@ -430,7 +432,10 @@ def _sessions(
         midnight = (stamps == stamps.dt.normalize()) | stamps.isna()
         if midnight.all() and stamped != "end":
             check_range(stamps.dt.tz_localize("UTC"), latest=latest)
-            return stamps.astype("datetime64[ns]")
+            named: pd.Series = stamps.astype("datetime64[ns]")
+            if stamped is None and not names_days(dates) and _follow_each_other(named, calendar):
+                _note_the_side(assumed)
+            return named
         if timezone is None:
             raise DataError("dates have a time but no timezone, pass timezone='...'")
         stamps = stamps.dt.tz_localize(timezone)
@@ -470,18 +475,34 @@ def _sessions(
             "session, so give the end of each bar, with stamped='end'"
         )
     if stamped is None and (inside & (begun >= 0) & (closes[begun] == times)).any():
-        text = "each date read as the start of a session, and not as the end of the one before"
-        assumed.append(text)
-        warnings.warn(
-            f"{text} (pass stamped='start' or stamped='end')",
-            AssumptionWarning,
-            stacklevel=caller_level(),
-        )
+        _note_the_side(assumed)
     if labels:
         return days
     # A bar that starts after the close covers the next session, unless its date is only a day.
     timed = stamped == "start" and bool((stamps != stamps.dt.normalize()).any())
     return days.where(~(inside | (timed & (times < closes[ahead]))), known[ahead])
+
+
+def _note_the_side(assumed: list[str]) -> None:
+    """Say that a midnight was read as the start of a day, when it could be the end of another."""
+    text = "each date read as the start of a session, and not as the end of the one before"
+    assumed.append(text)
+    warnings.warn(
+        f"{text} (pass stamped='start' or stamped='end')",
+        AssumptionWarning,
+        stacklevel=caller_level(),
+    )
+
+
+def _follow_each_other(days: pd.Series, calendar: TradingCalendar) -> bool:
+    """Tell whether a session closes at midnight UTC and another one opens then, on these days."""
+    known = calendar.sessions(days.min() - pd.Timedelta(days=1), days.max())
+    if known.empty:
+        return False
+    closes = nanoseconds(calendar.closes(known))
+    opens = nanoseconds(calendar.opens(known))
+    midnights = nanoseconds(days.dropna().dt.tz_localize("UTC"))
+    return bool(np.isin(midnights, np.intersect1d(closes, opens)).any())
 
 
 def _actions(bars: pd.DataFrame, calendar: TradingCalendar) -> pd.DataFrame:
