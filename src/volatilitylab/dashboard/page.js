@@ -511,7 +511,7 @@ function period() {
   const follow = () => inputs.forEach((input, side) => { input.value = day(state.range[side]); });
   follow();
   others.push(follow);
-  return [control("From", inputs[0]), control("To", inputs[1]), back];
+  return el("div", { class: "period" }, control("From", inputs[0]), control("To", inputs[1]), back);
 }
 
 // Sections

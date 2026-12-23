@@ -6,7 +6,6 @@ import warnings
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
 from math import exp, log
-from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 import numpy as np
@@ -16,7 +15,8 @@ from scipy.special import digamma, softmax
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
-from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.core.mappings import read_only
+from volatilitylab.core.returns import annualisation, checked, one_of, positive_integer, steps
 from volatilitylab.regimes.chain import (
     Filtered,
     Parameters,
@@ -191,10 +191,8 @@ class RegimeModel:
     def __post_init__(self) -> None:
         if self.regimes not in NAMES:
             raise ModelError(f"regimes must be 2, 3 or 4, got {self.regimes!r}")
-        if self.mean not in ("constant", "zero"):
-            raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
-        if self.distribution not in ("normal", "t"):
-            raise ModelError(f"distribution must be 'normal' or 't', got {self.distribution!r}")
+        one_of("mean", self.mean, Mean)
+        one_of("distribution", self.distribution, Distribution)
         if self.match_variance and self.distribution != "t":
             raise ModelError(
                 "match_variance is for Student t shocks: normal shocks already match the variance"
@@ -244,7 +242,7 @@ class RegimeModel:
         return RegimeFit(
             model=self.name,
             origin=values.index[-1],
-            parameters=MappingProxyType(
+            parameters=read_only(
                 {
                     "mu": mean,
                     **{f"variance[{name}]": float(table["variance"][name]) for name in names},

@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Hashable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -14,6 +13,7 @@ import pandas as pd
 
 from volatilitylab.core.errors import ModelError
 from volatilitylab.core.forecasts import FittedVolatilityModel, VarianceForecast, VolatilityModel
+from volatilitylab.core.mappings import read_only
 from volatilitylab.core.measures import check_lags, check_measure, measured, windows
 from volatilitylab.core.returns import annualisation, checked, positive_integer
 
@@ -33,7 +33,8 @@ class BoostedDiagnostics:
 
     ``trees`` counts the trees that were kept. ``gain`` is the mean QLIKE they saved on dates
     left out of their estimation. Without any gain there is no tree, and the forecasts are those
-    of the base model.
+    of the base model. The same dates chose the number of trees, so this gain is optimistic:
+    ``walk_forward`` measures the real one.
     """
 
     trees: Mapping[str, int]
@@ -224,14 +225,14 @@ class BoostedModel:
             origin=values.index[-1],
             base=base,
             diagnostics=BoostedDiagnostics(
-                trees=MappingProxyType(trees),
-                gain=MappingProxyType(gain),
+                trees=read_only(trees),
+                gain=read_only(gain),
                 observations=past.dates - 1,
             ),
             periods_per_year=annualisation(returns),
             _model=self,
             _past=past,
-            _corrections=MappingProxyType(corrections),
+            _corrections=read_only(corrections),
         )
 
     def past(
