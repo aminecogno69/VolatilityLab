@@ -140,6 +140,55 @@ def test_hindsight_is_closer_to_the_true_regimes(fit, two) -> None:
     assert ((filtered > 0.5) == high).mean() > 0.85
 
 
+@pytest.mark.parametrize("expanding", [True, False])
+def test_known_probabilities_only_use_earlier_returns(expanding: bool, two) -> None:
+    returns = two["return"].iloc[:1200]
+    known = partial(
+        RegimeModel().known_probabilities, train_size=600, expanding=expanding, refit_every=250
+    )
+    table = known(returns)
+    assert table.index.equals(returns.index[599:])
+    np.testing.assert_allclose(table.sum(axis=1), 1)
+    # The same rows with other returns after the 1,000th.
+    other = returns.copy()
+    other.iloc[1000:] *= -4
+    pd.testing.assert_frame_equal(known(other).loc[: returns.index[999]], table.iloc[:401])
+    # Rows 0 and 250 follow an estimation, on every return known then or on the last 600.
+    for row in (0, 250):
+        window = returns.iloc[0 if expanding else row : 600 + row]
+        expected = RegimeModel().fit(window).probabilities.iloc[-1]
+        np.testing.assert_allclose(table.iloc[row], expected, rtol=1e-9)
+    # Then the parameters stay the same until the next estimation.
+    fit = RegimeModel().fit(returns.iloc[:600])
+    expected = fit.apply(returns.iloc[:849]).probabilities.iloc[599:]
+    np.testing.assert_allclose(table.iloc[:250], expected, rtol=1e-9)
+
+
+def test_known_probabilities_agree_with_the_forecasts_of_walk_forward(two) -> None:
+    returns = two["return"].iloc[:900]
+    settings = {"train_size": 600, "expanding": False, "refit_every": 100}
+    known = RegimeModel().known_probabilities(returns, **settings)
+    forecasts = walk_forward([RegimeModel()], returns, **settings).variance.iloc[:, 0]
+    for row in range(0, 300, 100):
+        fit = RegimeModel().fit(returns.iloc[row : 600 + row])
+        days = slice(row, row + 100)
+        ahead = fit.transitions.to_numpy() @ fit.regimes["variance"].to_numpy()
+        np.testing.assert_allclose(forecasts.iloc[days], known.iloc[days] @ ahead, rtol=1e-9)
+
+
+def test_known_probabilities_keep_the_last_parameters_that_worked(two) -> None:
+    returns = two["return"].iloc[:1000].copy()
+    returns.iloc[400:800:3] = 0.0
+    settings = {"train_size": 400, "expanding": False, "refit_every": 400}
+    with pytest.warns(ModelWarning, match="kept the previous parameters"):
+        table = RegimeModel().known_probabilities(returns, **settings)
+    first = RegimeModel().fit(returns.iloc[:400])
+    expected = first.apply(returns.iloc[400:]).probabilities.iloc[399:]
+    np.testing.assert_allclose(table.iloc[400:], expected)
+    with pytest.raises(ConvergenceError, match="hardly moves"):
+        RegimeModel().known_probabilities(returns.iloc[400:], **settings)
+
+
 def test_forecasts_match_the_powers_of_the_transitions(fit) -> None:
     moves, variances = fit.transitions.to_numpy(), fit.regimes["variance"].to_numpy()
     today = fit.probabilities.iloc[-1].to_numpy()

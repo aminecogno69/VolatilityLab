@@ -77,8 +77,8 @@ class RegimeFit:
     def probabilities(self) -> pd.DataFrame:
         """Probability of each regime at each date, given the returns up to this date.
 
-        The parameters are estimated on the whole sample. To see what was known at the time, fit
-        the model on earlier returns, and :meth:`apply` the result to the later ones.
+        The parameters are estimated on the whole sample, so they use later returns. See
+        :meth:`RegimeModel.known_probabilities` for what could be known at the time.
         """
         return self._table(self._found.now)
 
@@ -231,6 +231,41 @@ class RegimeModel:
             _index=values.index,
             _found=found,
         )
+
+    def known_probabilities(
+        self,
+        returns: pd.Series,
+        *,
+        train_size: int = 1000,
+        expanding: bool = True,
+        refit_every: int = 21,
+    ) -> pd.DataFrame:
+        """Probability of each regime at each date, as it could be known on that date.
+
+        The parameters are estimated again every ``refit_every`` periods, on returns that are
+        already known. The settings are those of :func:`volatilitylab.forecasting.walk_forward`,
+        and the first row comes after ``train_size`` returns.
+        """
+        values = checked(returns, positive_integer("train_size", train_size))
+        positive_integer("refit_every", refit_every)
+        tables: list[pd.DataFrame] = []
+        fitted: RegimeFit | None = None
+        for end in range(train_size, len(values) + 1, refit_every):
+            begin = 0 if expanding else end - train_size
+            try:
+                fitted = self.fit(values.iloc[begin:end])
+            except ConvergenceError as error:
+                if fitted is None:
+                    raise
+                warnings.warn(
+                    f"{self.name}: the estimation on returns up to {values.index[end - 1]} "
+                    f"failed and kept the previous parameters: {error}",
+                    ModelWarning,
+                    stacklevel=2,
+                )
+            latest = fitted.apply(values.iloc[begin : end + refit_every - 1])
+            tables.append(latest.probabilities.iloc[end - begin - 1 :])
+        return pd.concat(tables)
 
 
 def _describe(given: Parameters, past: Smoothed, names: pd.Index, level: float) -> pd.DataFrame:
