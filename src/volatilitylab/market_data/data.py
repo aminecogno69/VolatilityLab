@@ -191,7 +191,8 @@ class MarketData:
             timezone: Timezone of dates that have a time of day but no offset.
             stamped: ``start`` or ``end`` if each date is the time its session opens or
                 closes. Without it, a date belongs to the session it falls in, and midnight
-                UTC is read as the start of a day.
+                UTC is read as the start of a day. On a market that does not close every
+                night, a bar that starts inside a session ends in the next one: it is refused.
             columns: Names to replace, as ``{"name in the table": "expected name"}``.
             availability_delay: Time after the close before a bar can be used.
             license_note: Terms that apply to the data.
@@ -335,12 +336,18 @@ class MarketData:
 
         A bar that changed becomes usable only from the later import, whatever its session. So
         does a bar that the current data could have had and did not. Splits and dividends must
-        agree on the sessions both imports cover.
+        agree on the sessions both imports cover. Add several imports from the oldest to the
+        newest, as in ``first.revise(second).revise(third)``.
         """
         if (newer.symbol, newer.calendar) != (self.symbol, self.calendar):
             raise DataError("a revision must have the same symbol and calendar")
         if newer.provenance.ingested_at <= self.provenance.ingested_at:
             raise DataError("a revision must be imported after the current data")
+        if newer._bars["session"].duplicated().any():
+            raise DataError(
+                "the revision contains revisions itself, add each import to the current data, from "
+                "the oldest to the newest"
+            )
         current, latest = self.bars, newer.bars
         shared = latest.index.intersection(current.index)
         self._require_same_actions(newer, shared)
@@ -439,7 +446,7 @@ def _sessions(
     # The session of the futures opens the evening before, and a holiday can last two weeks.
     known = calendar.sessions(
         days.min() - pd.Timedelta(days=20 if stamped == "end" else 1),
-        days.max() + pd.Timedelta(days=1),
+        days.max() + pd.Timedelta(days=20 if stamped == "start" else 1),
     )
     if known.empty:
         return days
@@ -450,6 +457,18 @@ def _sessions(
         return days.where(begun < 0, known[begun])
     ahead = np.minimum(np.searchsorted(closes, times, side="right"), len(known) - 1)
     inside = (opens[ahead] <= times) & (times < closes[ahead])
+    # When a session follows another without a break, a bar that starts late ends in the next one.
+    joined = np.append(closes[:-1] == opens[1:], False)[ahead]
+    late = inside & joined & (opens[ahead] < times)
+    if stamped is None:
+        late &= closes[ahead] - times > pd.Timedelta(minutes=1).value  # else its last moment
+    if late.any():
+        first = int(late.argmax())
+        raise DataError(
+            f"a date is {in_utc.iloc[first]:%H:%M} UTC, inside the {calendar.name} session of "
+            f"{known[ahead[first]].date()}: a daily bar that starts there ends in the next "
+            "session, so give the end of each bar, with stamped='end'"
+        )
     if stamped is None and (inside & (begun >= 0) & (closes[begun] == times)).any():
         text = "each date read as the start of a session, and not as the end of the one before"
         assumed.append(text)
@@ -458,7 +477,11 @@ def _sessions(
             AssumptionWarning,
             stacklevel=caller_level(),
         )
-    return days if labels else days.where(~inside, known[ahead])
+    if labels:
+        return days
+    # A bar that starts after the close covers the next session, unless its date is only a day.
+    timed = stamped == "start" and bool((stamps != stamps.dt.normalize()).any())
+    return days.where(~(inside | (timed & (times < closes[ahead]))), known[ahead])
 
 
 def _actions(bars: pd.DataFrame, calendar: TradingCalendar) -> pd.DataFrame:

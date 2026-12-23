@@ -286,6 +286,9 @@ new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts 
 last `dates` dates, one per row, and each row only uses the returns up to its date. When the
 forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
 
+The first 74 dates of a GARCH model are an exception. Its variance starts from the mean of the first 75
+squared returns, so these rows depend on a few later returns. `walk_forward` never uses them.
+
 ## Checks
 
 The tests recompute historical volatility and EWMA from their definitions, replay the recursion of

@@ -48,7 +48,11 @@ The API can change between minor versions until 1.0.
 - `MarketData` takes `stamped`, which tells whether each date is the start or the end of its session.
   Dates at midnight UTC give a warning without it on a market that never closes, because they could be
   both.
-- `revise` no longer changes the past: a session that only a later import has is unknown before it.
+- Daily bars that start inside a session of `24/7` or `24/5`, such as at 17:00 in New York, are refused.
+  They end in the next session, and `as_of` showed them up to 21 hours too early. Date them by their
+  end instead, with `stamped="end"`.
+- `revise` no longer changes the past: a session that only a later import has is unknown before it. It
+  refuses data that were revised themselves, instead of dropping their first version.
 
 ## 0.2.0 (2026-12-22)
 

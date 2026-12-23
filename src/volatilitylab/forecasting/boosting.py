@@ -33,7 +33,8 @@ class BoostedDiagnostics:
 
     ``trees`` counts the trees that were kept. ``gain`` is the mean QLIKE they saved on dates
     left out of their estimation. Without any gain there is no tree, and the forecasts are those
-    of the base model.
+    of the base model. The same dates chose the number of trees, so this gain is optimistic:
+    ``walk_forward`` measures the real one.
     """
 
     trees: Mapping[str, int]

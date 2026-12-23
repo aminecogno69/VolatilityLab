@@ -142,7 +142,9 @@ class GARCHFit:
     ) -> pd.DataFrame:
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
-        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``.
+        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``. The
+        variance starts from the mean of the first 75 squared returns, so the forecasts of the
+        first 74 dates of the sample also depend on a few later returns.
         """
         columns = steps(positive_integer("horizon", horizon))
         known, unit = len(self._result.conditional_volatility), self._specification.scale**2
@@ -160,7 +162,8 @@ class GARCHFit:
         if dates > known - past:
             raise ModelError(f"only {known - past} dates have a forecast beyond one step")
         # The conditional volatility of ``arch`` starts from a mean that includes the later returns.
-        # Its forecasts of step 1 do not, and they are the variances of the next periods.
+        # Its forecasts of step 1 only do so on the first dates (see the docstring), and they are
+        # the variances of the next periods.
         first = self._result.forecast(horizon=1, start=known - dates - past).variance
         table = self._simulate(first.to_numpy(), past, draws) / unit
         return pd.DataFrame(table, index=first.index[past:], columns=columns)
