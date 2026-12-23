@@ -12,6 +12,8 @@ The API can change between minor versions until 1.0.
   range.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
+- The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
+  The results of the other assets do not change.
 
 ## 0.2.0 (2026-12-22)
 

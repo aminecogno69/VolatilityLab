@@ -114,7 +114,7 @@ is 10%.
 ## The GARCH benchmark
 
 The [GARCH benchmark](garch-benchmark.md) follows this protocol with six models, on the stocks of four
-regions, the euro, the yen and bitcoin. To run
+regions, the euro and the yen. To run
 [its script](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/garch_benchmark.py)
 from a clone of the repository:
 
@@ -124,10 +124,9 @@ uv run experiments/volatility_forecasting/garch_benchmark.py
 
 It writes a report with its limits and a table of every score, and keeps the files that it downloads.
 They come from the
-[library of Kenneth R. French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html),
-the [European Central Bank](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html)
-and [Coin Metrics](https://github.com/coinmetrics/data). You can publish statistics about them if you
-name the source, but Coin Metrics excludes commercial use. They have no high and no low, so squared
+[library of Kenneth R. French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html)
+and the [European Central Bank](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html).
+You can publish statistics about them if you name the source. They have no high and no low, so squared
 returns are the only measure of what happened. The files for Europe, Japan and Asia-Pacific also have
 a return for the days without any open exchange, which the script adds to the next session.
 

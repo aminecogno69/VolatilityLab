@@ -19,7 +19,7 @@ STOCKS = {
     "Japanese stocks": "Japan",
     "Asia-Pacific stocks": "Pacific",
 }
-OTHERS = {"Euro": "Euro", "Yen": "Yen", "Bitcoin": "Bitcoin"}
+OTHERS = {"Euro": "Euro", "Yen": "Yen"}
 ASSETS = STOCKS | OTHERS
 MODELS = {
     "GJR-GARCH": "GJR-GARCH(1,1,1)",
