@@ -155,6 +155,16 @@ the protocol, the scores and the tests, and how to run the GARCH benchmark on op
   and derivative works. No market data is distributed with this project.
 - Nothing here is investment advice.
 
+## Roadmap
+
+- **0.3.0** is about forecasts: intraday prices, HAR, machine learning, volatility regimes and breaks,
+  stricter tests between models, and a dashboard in a single HTML file.
+- **0.4.0** adds a backtester, which will ask for the costs of every trade.
+- **0.5.0** adds a research agent. The engines will still compute every number.
+
+The [plan](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/architecture.md#plan) goes
+further.
+
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/aminecogno69/VolatilityLab/blob/main/CONTRIBUTING.md) for the
