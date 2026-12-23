@@ -97,7 +97,8 @@ class GARCHFit:
     """Estimated model of the GARCH family.
 
     ``conditional_variance`` uses parameters estimated on the whole sample. It describes
-    the past and is not an out-of-sample forecast.
+    the past and is not an out-of-sample forecast. With ``match_variance``,
+    ``parameters["factor"]`` is what multiplied the variance.
     """
 
     model: str
@@ -405,8 +406,11 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
 
     likelihood = float(result.loglikelihood) + len(values) * log(scale)
+    matching: dict[str, float] = {}
     if specification.match_variance:
-        result = model.fix(_matched(result))
+        # The mean of the squared shocks should be 1. No other factor has a lower QLIKE here.
+        factor = float((np.asarray(result.std_resid) ** 2).mean())
+        result, matching = model.fix(_multiplied(result.params, factor)), {"factor": factor}
         raw = _raw(result)
     persistence = _persistence(raw, kind)
     if persistence >= 1:
@@ -419,7 +423,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         model=name,
         kind=kind,
         origin=values.index[-1],
-        parameters=MappingProxyType(_decimal(raw, kind, scale)),
+        parameters=MappingProxyType(_decimal(raw, kind, scale) | matching),
         diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
         periods_per_year=annualisation(returns),
         _specification=specification,
@@ -427,15 +431,11 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     )
 
 
-def _matched(result: Any) -> pd.Series:
-    """Multiply the variance of a GARCH by the mean of its squared shocks, which should be 1.
-
-    This level has the lowest QLIKE over the estimation, whatever the distribution of the shocks.
-    """
-    parameters: pd.Series = result.params.copy()
-    factor = float((np.asarray(result.std_resid) ** 2).mean())
-    parameters[parameters.index.str.match("omega|alpha|gamma")] *= factor
-    return parameters
+def _multiplied(parameters: pd.Series, factor: float) -> pd.Series:
+    """Parameters of a GARCH whose variance is ``factor`` times larger."""
+    changed = parameters.copy()
+    changed[changed.index.str.match("omega|alpha|gamma")] *= factor
+    return changed
 
 
 def _raw(result: Any) -> dict[str, float]:

@@ -66,10 +66,11 @@ another one, the variance can be too high or too low at every date, and more ret
 ([Fan, Qi and Xiu, 2014](https://econpapers.repec.org/RePEc:taf:jnlbes:v:32:y:2014:i:2:p:178-191)).
 
 `GARCHModel(distribution="t", match_variance=True)` takes the level from the returns instead. It
-multiplies `omega` and `alpha` by the mean of the squared shocks of the estimation, which should be 1.
-No other factor gives a lower QLIKE on these returns, one day ahead. With normal shocks, the most likely
-level is already this one. `GJRGARCHModel` has the same option, which also multiplies `gamma`. EGARCH
-and APARCH do not have it, because their simulations need the right distribution too.
+multiplies `omega` and `alpha` by the mean of the squared shocks of the estimation, which should be 1,
+and reports this mean as `parameters["factor"]`. No other factor gives a lower QLIKE on these returns,
+one day ahead. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
+has the same option, which also multiplies `gamma`. EGARCH and APARCH do not have it, because their
+simulations need the right distribution too.
 
 `experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
 invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this

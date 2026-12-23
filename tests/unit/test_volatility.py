@@ -509,6 +509,7 @@ def test_matching_multiplies_the_variance_by_the_mean_squared_shock(model, unexp
     squares = (returns - likely.parameters.get("mu", 0.0)) ** 2
     factor = float((squares / likely.conditional_variance).mean())
     assert factor < 0.95
+    assert matched.parameters["factor"] == pytest.approx(factor, rel=1e-9)
     for name, value in likely.parameters.items():
         grows = name.startswith(("omega", "alpha", "gamma"))
         assert matched.parameters[name] == pytest.approx(value * (factor if grows else 1), rel=1e-9)
