@@ -18,6 +18,8 @@ The API can change between minor versions until 1.0.
   market that moves by 0.02% a day or less.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.
+- `match_variance=True`, for GARCH and GJR-GARCH with Student t shocks, takes the level of the variance
+  from the returns. Without it, this level can be wrong when the true shocks have another distribution.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 
