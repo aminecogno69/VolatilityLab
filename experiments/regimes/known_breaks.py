@@ -11,7 +11,7 @@ nothing.
 import os
 import warnings
 from collections.abc import Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Executor, ProcessPoolExecutor
 from itertools import product
 
 # Each process has its own core. NumPy reads this when it is imported.
@@ -42,7 +42,8 @@ GARCHS: dict[str, tuple[float, float, float | None]] = {
 # The logarithm of the variance is the sum of three parts. Each one has this standard deviation, and
 # loses half of its value in this number of days.
 SPREAD, HALF_LIVES = 0.5, (5, 25, 250)
-MARKETS = (*GARCHS, "2 regimes", "Slow moves")
+SLOW = "Slow moves"
+MARKETS = (*GARCHS, "2 regimes", SLOW)
 SEEDS = range(200)
 # Volatility of each period, over the one of the first, and where the breaks are in the sample.
 BREAKS: dict[str, tuple[Sequence[float], Sequence[float]]] = {
@@ -131,14 +132,19 @@ def draw(name: str, size: int, seed: int) -> pd.Series:
     if name in GARCHS:
         alpha, beta, nu = GARCHS[name]
         return simulate_breaks(size, [UNIT], alpha=alpha, beta=beta, nu=nu, seed=seed)["return"]
-    generator, logarithm = np.random.default_rng(seed), np.zeros(size)
+    return slow(size, seed)[0]
+
+
+def slow(size: int, seed: int) -> tuple[pd.Series, FloatArray]:
+    """Returns whose variance only moves slowly, and the three parts of its logarithm."""
+    generator, parts = np.random.default_rng(seed), []
     for days in HALF_LIVES:
         keep = 0.5 ** (1 / days)
         news = SPREAD * generator.standard_normal(size)
         news[1:] *= (1 - keep**2) ** 0.5
-        logarithm += lfilter([1.0], [1.0, -keep], news)
-    returns = (UNIT * np.exp(logarithm)) ** 0.5 * generator.standard_normal(size)
-    return pd.Series(returns, pd.bdate_range("2000-01-03", periods=size))
+        parts.append(lfilter([1.0], [1.0, -keep], news))
+    returns = (UNIT * np.exp(sum(parts))) ** 0.5 * generator.standard_normal(size)
+    return pd.Series(returns, pd.bdate_range("2000-01-03", periods=size)), np.array(parts)
 
 
 def alarms(name: str, size: int, seed: int) -> dict[str, bool]:
@@ -182,43 +188,51 @@ def find(name: str, seed: int) -> dict[str, float]:
     return result
 
 
-def score(name: str, seed: int) -> pd.DataFrame:
-    """QLIKE that each model loses against the best possible forecast, at each horizon."""
+def known(name: str, seed: int) -> tuple[pd.Series, dict[int, FloatArray]]:
+    """Returns of a market, and the best possible forecast on each date but the last."""
+    size = TRAIN_SIZE + FORECASTS
+    if name == SLOW:
+        returns, parts = slow(size, seed)
+        keep = 0.5 ** (np.arange(1, max(HORIZONS) + 1) / np.array(HALF_LIVES)[:, None])
+        # The logarithm of each later variance is normal, with this mean and this variance.
+        mean, spread = parts.T[:-1] @ keep, SPREAD**2 * (1 - keep**2).sum(axis=0)
+        days = UNIT * np.exp(mean + spread / 2)
+        return returns, {horizon: days[:, :horizon].mean(axis=1) for horizon in HORIZONS}
     ratios, true = FORECAST_MARKETS[name]
-    market = simulate_breaks(
-        TRAIN_SIZE + FORECASTS,
-        [UNIT * ratio**2 for ratio in ratios],
-        true,
-        alpha=ALPHA,
-        beta=BETA,
-        nu=FREEDOM,
-        seed=seed,
-    )
-    level = market["level"].to_numpy()
+    variances = [UNIT * ratio**2 for ratio in ratios]
+    market = simulate_breaks(size, variances, true, alpha=ALPHA, beta=BETA, nu=FREEDOM, seed=seed)
     # Nobody knows a break before it comes: the level is the one of the last return.
+    level = market["level"].to_numpy()[:-1]
     ahead = (market["variance"] / market["level"]).to_numpy()[1:]
+    best = {}
+    for horizon in HORIZONS:
+        remains = np.mean([(ALPHA + BETA) ** step for step in range(horizon)])
+        best[horizon] = level * (1 + remains * (ahead - 1))
+    return market["return"], best
+
+
+def score(name: str, seed: int) -> pd.Series:
+    """QLIKE lost against the best possible forecast, by model, window and horizon."""
+    returns, best = known(name, seed)
     garch = [GARCHModel(), GARCHModel(distribution="t")]
     made = {}
     for window, models in ((LAST, garch), (EVERY, [*garch, BreakModel()])):
         variance = walk_forward(
             models,
-            market["return"],
+            returns,
             horizon=max(HORIZONS),
             train_size=TRAIN_SIZE,
             refit_every=REFIT_EVERY,
             expanding=window == EVERY,
         ).variance
         made |= {(model.name, window): variance[model.name] for model in models}
-    losses: dict[int, dict[tuple[str, str], float]] = {}
-    for horizon in HORIZONS:
-        remains = np.mean([(ALPHA + BETA) ** step for step in range(horizon)])
-        best = (level[:-1] * (1 + remains * (ahead - 1)))[TRAIN_SIZE - 1 :]
-        losses[horizon] = {}
-        for key, forecasts in made.items():
-            forecast = forecasts.iloc[: len(best), :horizon].mean(axis=1).to_numpy()
-            ratio = best[: len(forecast)] / forecast
-            losses[horizon][key] = float((ratio - np.log(ratio) - 1).mean())
-    return pd.DataFrame(losses)
+    lost = {}
+    for key, forecasts in made.items():
+        for horizon, truth in best.items():
+            forecast = forecasts.iloc[:FORECASTS, :horizon].mean(axis=1).to_numpy()
+            ratio = truth[TRAIN_SIZE - 1 :][: len(forecast)] / forecast
+            lost[(*key, horizon)] = float((ratio - np.log(ratio) - 1).mean())
+    return pd.Series(lost)
 
 
 def table(head: list[str], lines: list[list[str]]) -> str:
@@ -231,65 +245,80 @@ def table(head: list[str], lines: list[list[str]]) -> str:
     )
 
 
+def print_alarms(pool: Executor) -> None:
+    """How often each method sees a break that does not exist."""
+    print("Markets without any break where each method sees one\n")
+    seen = {
+        (name, size): pool.map(alarms, [name] * len(SEEDS), [size] * len(SEEDS), SEEDS)
+        for name, size in product(MARKETS, SIZES)
+    }
+    lines = []
+    for (name, size), results in seen.items():
+        share = pd.DataFrame(list(results)).mean()
+        lines.append([name, f"{size:,}", *(f"{x:.0%}" for x in share)])
+    print(table(["Market", "Returns", *TESTS, "BreakModel", SURE], lines))
+
+
+def print_found(pool: Executor) -> None:
+    """How many of the true breaks are found, and how precise their dates are."""
+    print(f"\nBreaks found in {BREAK_SIZE:,} returns\n")
+    found = {name: pool.map(find, [name] * len(SEEDS), SEEDS) for name in BREAKS}
+    lines = []
+    for name, results in found.items():
+        each = pd.DataFrame(list(results))
+        lines.append(
+            [
+                name,
+                *(f"{each[kind].mean():.0%}" for kind in ("none", "right", "extra", "sure")),
+                f"{each['error'].median():.0f} days",
+                f"{each['inside'].mean():.0%}",
+                f"{each['width'].median():.0f} days",
+            ]
+        )
+    head = ["Volatility", "No break", "Right number", "Too many", SURE]
+    print(table([*head, "Date off by", "Inside", "Width"], lines))
+
+
+def print_scores(pool: Executor) -> None:
+    """How good the forecasts are, with breaks and then without any."""
+    results = {
+        name: pool.map(score, [name] * len(FORECAST_SEEDS), FORECAST_SEEDS)
+        for name in (*FORECAST_MARKETS, SLOW)
+    }
+    lost = pd.concat(
+        {name: pd.concat(list(each), axis=1) for name, each in results.items()}, axis=1
+    )
+    head, rows = ["Model", "Estimated on"], list(dict.fromkeys(key[:2] for key in lost.index))
+    days = {horizon: f"{horizon} day{'s' * (horizon > 1)}" for horizon in HORIZONS}
+
+    def cell(row: tuple[str, str], horizon: int, name: str) -> str:
+        each = lost.loc[(*row, horizon), name]
+        return f"{each.mean():.4f} ± {each.sem():.4f}"
+
+    for horizon, ahead in days.items():
+        print(f"\nQLIKE lost against the best possible forecast, {ahead} ahead\n")
+        lines = [[*row, *(cell(row, horizon, name) for name in FORECAST_MARKETS)] for row in rows]
+        print(table([*head, *FORECAST_MARKETS], lines))
+    print(f"\nQLIKE lost against the best possible forecast, {SLOW.lower()}\n")
+    lines = [[*row, *(cell(row, horizon, SLOW) for horizon in HORIZONS)] for row in rows]
+    print(table([*head, *days.values()], lines))
+
+    last = HORIZONS[-1]
+    print(f"\nMarkets where BreakModel loses less, {days[last]} ahead\n")
+    wins = [
+        (lost.loc[(*rows[-1], last)] < lost.loc[(*row, last)]).groupby(level=0, sort=False).sum()
+        for row in rows[:-1]
+    ]
+    lines = [[*row, *map(str, won)] for row, won in zip(rows[:-1], wins, strict=True)]
+    print(table([*head, *results], lines))
+
+
 def main() -> None:
     """Simulate every setting, and print the tables."""
     with ProcessPoolExecutor(initializer=warnings.simplefilter, initargs=("ignore",)) as pool:
-        seen = {
-            (name, size): pool.map(alarms, [name] * len(SEEDS), [size] * len(SEEDS), SEEDS)
-            for name, size in product(MARKETS, SIZES)
-        }
-        found = {name: pool.map(find, [name] * len(SEEDS), SEEDS) for name in BREAKS}
-        scores = {
-            name: pool.map(score, [name] * len(FORECAST_SEEDS), FORECAST_SEEDS)
-            for name in FORECAST_MARKETS
-        }
-
-        print("Markets without any break where each method sees one\n")
-        lines = []
-        for (name, size), results in seen.items():
-            share = pd.DataFrame(list(results)).mean()
-            lines.append([name, f"{size:,}", *(f"{x:.0%}" for x in share)])
-        print(table(["Market", "Returns", *TESTS, "BreakModel", SURE], lines))
-
-        print(f"\nBreaks found in {BREAK_SIZE:,} returns\n")
-        lines = []
-        for name, results in found.items():
-            each = pd.DataFrame(list(results))
-            lines.append(
-                [
-                    name,
-                    *(f"{each[kind].mean():.0%}" for kind in ("none", "right", "extra", "sure")),
-                    f"{each['error'].median():.0f} days",
-                    f"{each['inside'].mean():.0%}",
-                    f"{each['width'].median():.0f} days",
-                ]
-            )
-        head = ["Volatility", "No break", "Right number", "Too many", SURE]
-        print(table([*head, "Date off by", "Inside", "Width"], lines))
-
-        lost = {name: list(results) for name, results in scores.items()}
-        rows = list(lost["No break"][0].index)
-        head = ["Model", "Estimated on", *lost]
-        for horizon in HORIZONS:
-            lines = []
-            for row in rows:
-                each = [np.array([one.loc[row, horizon] for one in lost[name]]) for name in lost]
-                errors = [values.std(ddof=1) / len(values) ** 0.5 for values in each]
-                cells = [f"{x.mean():.4f} ± {y:.4f}" for x, y in zip(each, errors, strict=True)]
-                lines.append([*row, *cells])
-            days = f"{horizon} day{'s' * (horizon > 1)}"
-            print(f"\nQLIKE lost against the best possible forecast, {days} ahead\n")
-            print(table(head, lines))
-
-        print(f"\nMarkets where BreakModel loses less, {HORIZONS[-1]} days ahead\n")
-        lines = []
-        for row in rows[:-1]:
-            wins = [
-                sum(one.loc[rows[-1], horizon] < one.loc[row, horizon] for one in lost[name])
-                for name in lost
-            ]
-            lines.append([*row, *map(str, wins)])
-        print(table(head, lines))
+        print_alarms(pool)
+        print_found(pool)
+        print_scores(pool)
 
 
 if __name__ == "__main__":

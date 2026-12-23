@@ -53,7 +53,7 @@ def test_the_experiment_prints_the_tables_of_the_page(script, monkeypatch, capsy
             re.sub(" +", " ", line) for line, below in pairwise(lines) if below.startswith("| -")
         }
 
-    assert len(heads(printed)) == 3
+    assert len(heads(printed)) == 5
     assert heads(printed) <= heads(page)
     clear = next(line for line in printed if line.startswith("| 3 times"))
     assert re.findall(r"(\d+)%", clear) == ["0", "100", "0", "100", "100"]

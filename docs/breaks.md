@@ -28,10 +28,10 @@ print(f"{fit.diagnostics.persistence:.3f} with it")
             date   earliest     latest  gain
 break                                       
 1     2004-10-06 2004-09-01 2005-01-26  23.7
-            start        end  returns  variance
-period                                         
-1      2000-01-03 2004-10-05     1242  0.000093
-2      2004-10-06 2009-07-31     1258  0.000521
+            start        end  returns  variance     level
+period                                                   
+1      2000-01-03 2004-10-05     1242  0.000080  0.000092
+2      2004-10-06 2009-07-31     1258  0.000596  0.000526
 0.994 without the break
 0.975 with it
 ```
@@ -40,7 +40,8 @@ period
   almost as well, so never quote `date` alone.
 - `gain` tells how much the BIC would rise without this break. Under 5, the break is
   [doubtful](#does-it-see-breaks-that-do-not-exist).
-- The true persistence is 0.98.
+- `variance` is the variance of the returns of the period, and `level` the one that the GARCH goes back
+  to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
 
 ## Break or regime?
 
@@ -67,10 +68,10 @@ print(result.diebold_mariano("GARCH(1,1)-t with breaks", "GARCH(1,1)"))
 ```
 
 ```text
-GARCH(1,1)-t with breaks against GARCH(1,1): QLIKE difference -0.02633, t = -1.39, p = 0.171, 1500 forecasts
+GARCH(1,1)-t with breaks against GARCH(1,1): QLIKE difference -0.01845, t = -0.92, p = 0.364, 1500 forecasts
 ```
 
-A negative difference means that `BreakModel` loses less. With `p = 0.171`, it could be luck.
+A negative difference means that `BreakModel` loses less. With `p = 0.364`, it could be luck.
 
 ## The model
 
@@ -83,8 +84,8 @@ h[t+1] = 1 - alpha - beta + (alpha * z[t]² + beta) * h[t]
   else stays the same in every period.
 - The shocks `z` follow a Student t distribution with variance 1, so an extreme day is not a break.
 - `BreakModel(mean="zero")` leaves the mean out.
-- The variances are multiplied by `factor`, so that the squared shocks have a mean of 1. A Student t
-  distribution with the wrong tail would put every level too high or too low.
+- A `factor` for each period multiplies its variances, so that its squared shocks have a mean of 1. A
+  Student t distribution with the wrong tail would put the level too high or too low.
 
 ## How the breaks are found
 
@@ -194,7 +195,7 @@ One day ahead:
 | GARCH(1,1)-t             | last 1,000   | 0.0071 ± 0.0006 | 0.0225 ± 0.0014 | 0.0142 ± 0.0012 | 0.0488 ± 0.0026 |
 | GARCH(1,1)               | every return | 0.0083 ± 0.0007 | 0.0282 ± 0.0016 | 0.0203 ± 0.0022 | 0.0574 ± 0.0031 |
 | GARCH(1,1)-t             | every return | 0.0057 ± 0.0005 | 0.0253 ± 0.0015 | 0.0160 ± 0.0014 | 0.0514 ± 0.0027 |
-| GARCH(1,1)-t with breaks | every return | 0.0084 ± 0.0009 | 0.0174 ± 0.0014 | 0.0156 ± 0.0015 | 0.0499 ± 0.0025 |
+| GARCH(1,1)-t with breaks | every return | 0.0084 ± 0.0010 | 0.0188 ± 0.0016 | 0.0187 ± 0.0017 | 0.0505 ± 0.0026 |
 
 21 days ahead:
 
@@ -204,7 +205,7 @@ One day ahead:
 | GARCH(1,1)-t             | last 1,000   | 0.0147 ± 0.0012 | 0.0470 ± 0.0028 | 0.0360 ± 0.0032 | 0.1009 ± 0.0062 |
 | GARCH(1,1)               | every return | 0.0147 ± 0.0014 | 0.0567 ± 0.0032 | 0.0430 ± 0.0040 | 0.1195 ± 0.0077 |
 | GARCH(1,1)-t             | every return | 0.0123 ± 0.0012 | 0.0541 ± 0.0032 | 0.0406 ± 0.0034 | 0.1077 ± 0.0067 |
-| GARCH(1,1)-t with breaks | every return | 0.0161 ± 0.0019 | 0.0365 ± 0.0030 | 0.0324 ± 0.0031 | 0.1022 ± 0.0057 |
+| GARCH(1,1)-t with breaks | every return | 0.0161 ± 0.0020 | 0.0372 ± 0.0031 | 0.0356 ± 0.0032 | 0.1026 ± 0.0059 |
 
 63 days ahead:
 
@@ -214,35 +215,51 @@ One day ahead:
 | GARCH(1,1)-t             | last 1,000   | 0.0317 ± 0.0029 | 0.0843 ± 0.0051 | 0.0863 ± 0.0070 | 0.2003 ± 0.0137 |
 | GARCH(1,1)               | every return | 0.0289 ± 0.0029 | 0.1018 ± 0.0066 | 0.0895 ± 0.0072 | 0.2406 ± 0.0173 |
 | GARCH(1,1)-t             | every return | 0.0269 ± 0.0027 | 0.0978 ± 0.0064 | 0.0993 ± 0.0077 | 0.2176 ± 0.0153 |
-| GARCH(1,1)-t with breaks | every return | 0.0302 ± 0.0035 | 0.0678 ± 0.0060 | 0.0636 ± 0.0060 | 0.2012 ± 0.0117 |
+| GARCH(1,1)-t with breaks | every return | 0.0302 ± 0.0037 | 0.0683 ± 0.0061 | 0.0673 ± 0.0061 | 0.2017 ± 0.0120 |
+
+The next table is about `Slow moves`, the market whose volatility never takes a new level. Its best
+possible forecast knows the three parts of the volatility on each day.
+
+| Model                    | Estimated on | 1 day           | 21 days         | 63 days         |
+| ------------------------ | ------------ | --------------- | --------------- | --------------- |
+| GARCH(1,1)               | last 1,000   | 0.1306 ± 0.0029 | 0.0800 ± 0.0028 | 0.0701 ± 0.0036 |
+| GARCH(1,1)-t             | last 1,000   | 0.1304 ± 0.0028 | 0.0807 ± 0.0029 | 0.0719 ± 0.0039 |
+| GARCH(1,1)               | every return | 0.1302 ± 0.0028 | 0.0791 ± 0.0028 | 0.0684 ± 0.0037 |
+| GARCH(1,1)-t             | every return | 0.1300 ± 0.0027 | 0.0804 ± 0.0029 | 0.0714 ± 0.0039 |
+| GARCH(1,1)-t with breaks | every return | 0.1351 ± 0.0034 | 0.0933 ± 0.0047 | 0.0917 ± 0.0070 |
 
 Here are the markets, out of 100, where `BreakModel` loses less than each other model, 63 days ahead:
 
-| Model        | Estimated on | No break | Doubled before | Halved before | Doubles after |
-| ------------ | ------------ | -------- | -------------- | ------------- | ------------- |
-| GARCH(1,1)   | last 1,000   | 71       | 69             | 57            | 56            |
-| GARCH(1,1)-t | last 1,000   | 66       | 69             | 60            | 47            |
-| GARCH(1,1)   | every return | 63       | 78             | 64            | 60            |
-| GARCH(1,1)-t | every return | 59       | 75             | 67            | 49            |
+| Model        | Estimated on | No break | Doubled before | Halved before | Doubles after | Slow moves |
+| ------------ | ------------ | -------- | -------------- | ------------- | ------------- | ---------- |
+| GARCH(1,1)   | last 1,000   | 71       | 69             | 56            | 57            | 37         |
+| GARCH(1,1)-t | last 1,000   | 66       | 69             | 58            | 45            | 41         |
+| GARCH(1,1)   | every return | 63       | 77             | 64            | 64            | 36         |
+| GARCH(1,1)-t | every return | 60       | 78             | 67            | 50            | 50         |
 
-- **After a past break, the forecasts are better.** Over 63 days, `BreakModel` loses 20% to 36% less
-  than the other models on average, but it does not win everywhere: in 57 to 78 markets out of 100. One
-  day ahead, it is only better when the volatility has doubled.
+- **After a past break, the forecasts are better.** Over 63 days, `BreakModel` loses 17% to 33% less
+  than the other models on average, but it does not win everywhere: in 56 to 78 markets out of 100. One
+  day ahead, it is only clearly better when the volatility has doubled.
 - Keeping only the last 1,000 returns also helps a GARCH after a break, but less.
+- **When the volatility only moves slowly, the forecasts are worse.** `BreakModel` takes some passing
+  moves for lasting ones, and loses 28% to 34% more than the other models over 63 days.
 - **Without any break, it costs a little**: 0.0161 instead of 0.0123 over 21 days, against the same
   GARCH estimated on every return.
 - **Nobody sees a break coming.** When the volatility doubles after the first forecasts, every model
   loses 2 to 3 times more over 63 days than after a past break.
 
-One sudden change that lasts is the best case for this model. Expect less on real prices, where changes
-are often smaller or slower.
+One sudden change that lasts is the best case for this model, and slow moves are a bad one. Real prices
+can have both. So compare these forecasts with those of a GARCH before you use them.
 
 ## Limits
 
 - **Small breaks are missed.** So `BreakModel` never proves that the volatility did not change.
-- **Slow moves give breaks too.** They are hard to tell apart: [Granger and Hyung
-  (1999)](https://escholarship.org/uc/item/4d60t4jh) show that a few breaks can look like a very long
-  memory, and the first table above shows the reverse.
+- **Slow moves give breaks too**, and then worse forecasts than those of a GARCH. They are hard to tell
+  apart: [Granger and Hyung (1999)](https://escholarship.org/uc/item/4d60t4jh) show that a few breaks
+  can look like a very long memory, and the first table above shows the reverse.
+- **A level is hard to measure when the persistence is close to 1.** The variance hardly goes back to
+  it, so the returns say little about it, and long forecasts drift towards a wrong one. Compare `level`
+  and `variance` in `fit.periods` before you trust them.
 - **Only the level changes.** A break of `alpha` or `beta` is not looked for, and can look like a break
   of the level.
 - **No forecast of the next break.** The model expects the last level to stay forever.
