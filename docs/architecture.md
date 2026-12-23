@@ -22,8 +22,13 @@ The engines do not import each other. They exchange pandas objects and the contr
 
 1. **0.1:** data, historical volatility, EWMA, GARCH, EGARCH.
 2. **0.2:** GJR-GARCH, APARCH, out-of-sample comparison and a first benchmark.
-3. **0.3:** intraday data and HAR, one machine learning model, regimes, a vectorized backtester and a
-   small dashboard.
-4. **0.4:** experiment manager and research assistant.
-5. **0.5:** options and risk.
-6. **1.0:** event-driven backtester, portfolio and paper trading.
+3. **0.3:** intraday data and HAR, one machine learning model, volatility regimes and breaks, stricter
+   tests between models, and a dashboard that is a single HTML file.
+4. **0.4:** a vectorized backtester, which asks for the costs of every trade.
+5. **0.5:** experiment manager and research agent. The engines still compute every number.
+6. **0.6:** options and risk.
+7. **1.0:** event-driven backtester, portfolio and paper trading.
+
+Version 0.3 stays about the evaluation of forecasts, so that the backtester starts from forecasts that
+have been checked. Its dashboard is a file rather than a web application: it opens without a server,
+needs no other package, and can be archived with a study.
