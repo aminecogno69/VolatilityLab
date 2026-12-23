@@ -241,9 +241,9 @@ def test_simulated_variances_agree_with_arch(model, asymmetric) -> None:
 def test_long_memory_leaves_out_the_very_first_dates(model, asymmetric) -> None:
     fit = model.fit(asymmetric.iloc[:300])
     assert len(fit.rolling_forecast(1, 300)) == 300
-    assert len(fit.rolling_forecast(2, 299)) == 299
-    with pytest.raises(ModelError, match="only 299 dates"):
-        fit.rolling_forecast(2, 300)
+    assert len(fit.rolling_forecast(2, 298)) == 298
+    with pytest.raises(ModelError, match="only 298 dates"):
+        fit.rolling_forecast(2, 299)
 
 
 def test_aparch_persistence_with_student_t_shocks(asymmetric) -> None:
@@ -467,6 +467,16 @@ def falling(seed: int, count: int = 1000) -> pd.Series:
 def test_egarch_forecasts_do_not_collapse_later(returns: pd.Series, volatility: float) -> None:
     later = EGARCHModel().fit(returns.iloc[:1000]).apply(returns).rolling_forecast(1, 250)[1]
     assert later.between(volatility**2 / 3, volatility**2 * 3).all()
+
+
+@pytest.mark.parametrize("model", [EGARCHModel(1, 1, 2), APARCHModel(1, 1, 2)], ids=str)
+def test_later_returns_never_change_a_past_variance(model) -> None:
+    """These models forecast two steps ahead from the variances of the last two days."""
+    returns = falling(4, 1020)
+    fit = model.fit(returns.iloc[:1000])
+    returns.iloc[1000:] *= -5
+    forecast = fit.apply(returns).rolling_forecast(3, 21).iloc[0]
+    np.testing.assert_allclose(forecast, fit.forecast(3).variance, rtol=1e-12)
 
 
 @pytest.mark.parametrize("model", [EGARCHModel(), EGARCHModel(2, 1, 2)], ids=str)
