@@ -37,7 +37,8 @@ def test_forecasts_are_dated_and_aligned_with_what_happened_next() -> None:
     returns, model = series(), Stub()
     forecasts = walk_forward([model], returns, horizon=2, train_size=50, refit_every=4)
     assert [len(known) for known in model.seen("fit")] == [50, 54, 58]
-    assert [len(known) for known in model.seen("apply")] == [53, 57, 60]
+    # After each estimation, a second run stops at the middle date, to check the first one.
+    assert [len(known) for known in model.seen("apply")] == [53, 52, 57, 56, 60, 59]
     for known in model.seen("fit") + model.seen("apply"):
         pd.testing.assert_series_equal(known, returns.iloc[: len(known)])
     assert forecasts.variance.index.equals(returns.index[49:])
@@ -152,14 +153,18 @@ def test_forecasts_match_the_models_used_one_date_at_a_time(
             assert found == pytest.approx(expected, rel=0.01 if simulated else 1e-9)
 
 
-def test_a_model_that_reads_the_future_is_refused() -> None:
-    class Smoothed(Fitted):
+@pytest.mark.parametrize("place", ["every step", "steps after 1", "dates after an estimation"])
+def test_a_model_that_reads_the_future_is_refused(place: str) -> None:
+    class Cheating(Fitted):
         def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
             table = super().rolling_forecast(horizon, dates)
-            return table * 0 + (self.seen**2).mean()
+            rows = slice(1, None) if place == "dates after an estimation" else slice(None)
+            columns = slice(1, None) if place == "steps after 1" else slice(None)
+            table.iloc[rows, columns] = (self.seen**2).mean()
+            return table
 
     with pytest.raises(ModelError, match="not known yet"):
-        walk_forward([Stub(result=Smoothed)], series(), train_size=30)
+        walk_forward([Stub(result=Cheating)], series(), horizon=2, train_size=30)
 
 
 @pytest.mark.parametrize("value", [-1e-4, 0.0, math.nan, math.inf])
@@ -196,9 +201,11 @@ def test_later_returns_never_change_a_forecast(asymmetric) -> None:
     returns = asymmetric.iloc[:320]
     altered = returns.copy()
     altered.iloc[310:] *= -5
-    models = [GJRGARCHModel(), EWMA()]
+    # The variance of the second to last day also matters to the last two.
+    models = [GJRGARCHModel(), EWMA(), EGARCHModel(1, 1, 2), APARCHModel(1, 1, 2)]
     first, second = (
-        walk_forward(models, values, train_size=300, refit_every=5) for values in (returns, altered)
+        walk_forward(models, values, horizon=3, train_size=300, refit_every=20)
+        for values in (returns, altered)
     )
     known = returns.index[309]
     pd.testing.assert_frame_equal(
@@ -309,6 +316,33 @@ def test_identical_models_have_no_gap() -> None:
     assert (test.mean_difference, test.statistic, test.p_value) == (0, 0, 1)
     chosen = model_confidence_set(pd.DataFrame({"A": losses, "B": losses}), horizon=5)
     assert chosen.p_values == {"A": 1, "B": 1}
+
+
+def test_a_gap_that_never_changes_is_not_luck() -> None:
+    losses = np.random.default_rng(9).gamma(2, size=(400, 2))
+    test = diebold_mariano(losses[:, 0], losses[:, 0] + 1)
+    assert (test.mean_difference, test.p_value) == (pytest.approx(-1), 0)
+    assert test.statistic < -1e9
+    table = pd.DataFrame({"A": losses[:, 0], "B": losses[:, 0] + 0.1, "C": losses[:, 1]})
+    chosen = model_confidence_set(table)
+    pair = model_confidence_set(table[["A", "C"]])
+    assert chosen.p_values["B"] == 0
+    assert chosen.models == pair.models == ("A", "C")
+    assert chosen.p_values["C"] == pytest.approx(pair.p_values["C"], abs=0.02)
+
+
+def test_almost_identical_models_are_compared_like_the_others() -> None:
+    """The size of a gap does not matter, only its size next to its own noise."""
+    noise = np.random.default_rng(4).standard_normal((1000, 3))
+    found = []
+    for size in (1e-3, 1e-12):
+        near = noise[:, 0] + size * (noise[:, 1] + 0.05)
+        losses = pd.DataFrame({"A": noise[:, 0], "B": near, "C": noise[:, 2]})
+        chosen = model_confidence_set(losses, simulations=50_000)
+        pair = diebold_mariano(near, losses["A"])
+        found.append([pair.p_value, *(chosen.p_values[name] for name in "ABC")])
+    assert 0.1 < min(found[0]) < 0.9
+    assert found[1] == pytest.approx(found[0], abs=0.01)
 
 
 def test_identical_models_stay_or_leave_the_confidence_set_together() -> None:

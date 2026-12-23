@@ -106,7 +106,8 @@ root_package = "volatilitylab"
 name = "Each layer only imports the layers below it"
 type = "layers"
 layers = [
+    "volatilitylab.dashboard",
     "volatilitylab.forecasting",
-    "volatilitylab.volatility : volatilitylab.market_data",
+    "volatilitylab.volatility : volatilitylab.regimes : volatilitylab.market_data",
     "volatilitylab.core",
 ]
