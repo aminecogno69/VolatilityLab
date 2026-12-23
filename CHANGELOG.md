@@ -16,8 +16,8 @@ The API can change between minor versions until 1.0.
   looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
 - The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
   market that moves by 0.02% a day or less.
-- The GARCH models always search from two points, and keep the more likely estimate.
-  `diagnostics.log_likelihood` is now the log-likelihood of the decimal returns, not of percent.
+- `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
+  the one of the returns in percent.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 

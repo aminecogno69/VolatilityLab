@@ -26,8 +26,6 @@ from volatilitylab.core.returns import annualisation, checked, positive_integer,
 MINIMUM_RETURNS = 100
 # SciPy stops after 100 by default, which is too early when volatility hardly varies.
 MAXIMUM_ITERATIONS = 1000
-# Two searches that end at the same peak of the log-likelihood are closer than this.
-SAME_PEAK = 0.01
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
@@ -365,10 +363,6 @@ def _shocks(seed: int, degrees: float | None, size: tuple[int, int]) -> np.ndarr
 
 
 def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
-    """Search the most likely parameters from two points, and keep the best usable ones.
-
-    The likelihood can have several peaks, and a search stops at one of them.
-    """
     values = checked(returns, MINIMUM_RETURNS)
     name, kind = specification.name, specification.kind
     mean = float(values.mean()) if specification.mean == "constant" else 0.0
@@ -376,7 +370,6 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     specification = replace(specification, scale=scale)
     model = specification.on(values)
     constant = -len(values) / 2 * (log(2 * pi) + 1)
-    best, flaw = None, None
     for start in (None, _second_start(specification, mean * scale)):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -386,15 +379,13 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
                 starting_values=start,
                 options={"maxiter": MAXIMUM_ITERATIONS},
             )
-        found = _flaw(result, _raw(result), kind, constant)
-        if found is not None:
-            flaw = found
-        elif best is None or result.loglikelihood > best.loglikelihood + SAME_PEAK:
-            best = result
-    if best is None:
+        raw = _raw(result)
+        flaw = _flaw(result, raw, kind, constant)
+        if flaw is None:
+            break
+    else:
         raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
 
-    raw = _raw(best)
     persistence = _persistence(raw, kind)
     if persistence >= 1:
         warnings.warn(
@@ -402,7 +393,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
             ModelWarning,
             stacklevel=3,
         )
-    likelihood = float(best.loglikelihood) + len(values) * log(scale)
+    likelihood = float(result.loglikelihood) + len(values) * log(scale)
     return GARCHFit(
         model=name,
         kind=kind,
@@ -411,7 +402,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
         periods_per_year=annualisation(returns),
         _specification=specification,
-        _result=best,
+        _result=result,
     )
 
 

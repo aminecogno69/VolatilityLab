@@ -417,24 +417,6 @@ def test_two_unusable_estimates_are_an_error(
     assert starts[0] is None
 
 
-@pytest.mark.parametrize(("second", "kept"), [(-4.0, 0.2), (-4.999, 0.1), (-6.0, 0.1)])
-def test_the_most_likely_estimate_is_kept(
-    second: float, kept: float, monkeypatch: pytest.MonkeyPatch, simulated
-) -> None:
-    """The second search only wins when it finds another peak."""
-    results = [
-        SimpleNamespace(
-            convergence_flag=0,
-            params=pd.Series({"omega": 0.1, "alpha[1]": alpha, "beta[1]": 0.7}),
-            loglikelihood=likelihood,
-        )
-        for alpha, likelihood in ((0.1, -5.0), (0.2, second))
-    ]
-    model = SimpleNamespace(fit=lambda **options: results.pop(0))
-    monkeypatch.setattr("volatilitylab.volatility.garch.arch_model", lambda *a, **k: model)
-    assert GARCHModel(mean="zero").fit(simulated).parameters["alpha[1]"] == kept
-
-
 UNITS = [GARCHModel(), GARCHModel(distribution="t"), GJRGARCHModel(), EGARCHModel(), APARCHModel()]
 
 
