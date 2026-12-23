@@ -1,5 +1,6 @@
 import math
 import warnings
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -29,6 +30,7 @@ MODELS = [
     HistoricalVolatility(),
     EWMA(),
     GARCHModel(),
+    GARCHModel(distribution="t", match_variance=True),
     GJRGARCHModel(),
     EGARCHModel(),
     APARCHModel(),
@@ -320,7 +322,12 @@ def test_apply_on_the_same_returns_changes_nothing(model, asymmetric) -> None:
         (GARCHModel(2, 1), "GARCH(2,1)"),
         (GARCHModel(distribution="t"), "GARCH(1,1)-t"),
         (GARCHModel(mean="zero", distribution="t"), "GARCH(1,1)-t, zero mean"),
+        (GARCHModel(distribution="t", match_variance=True), "GARCH(1,1)-t, matched variance"),
         (GJRGARCHModel(), "GJR-GARCH(1,1,1)"),
+        (
+            GJRGARCHModel(mean="zero", distribution="t", match_variance=True),
+            "GJR-GARCH(1,1,1)-t, zero mean, matched variance",
+        ),
         (EGARCHModel(), "EGARCH(1,1,1)"),
         (APARCHModel(), "APARCH(1,1,1)"),
     ],
@@ -382,6 +389,7 @@ def test_bad_horizon(horizon, garch) -> None:
         lambda: GARCHModel(p=0),
         lambda: EGARCHModel(o=-1),
         lambda: GJRGARCHModel(o=0),
+        lambda: GJRGARCHModel(match_variance=True),
         lambda: APARCHModel(p=1, o=2),
     ],
 )
@@ -417,7 +425,14 @@ def test_two_unusable_estimates_are_an_error(
     assert starts[0] is None
 
 
-UNITS = [GARCHModel(), GARCHModel(distribution="t"), GJRGARCHModel(), EGARCHModel(), APARCHModel()]
+UNITS = [
+    GARCHModel(),
+    GARCHModel(distribution="t"),
+    GARCHModel(distribution="t", match_variance=True),
+    GJRGARCHModel(),
+    EGARCHModel(),
+    APARCHModel(),
+]
 
 
 @pytest.mark.parametrize("unit", [0.001, 100.0])
@@ -442,6 +457,79 @@ def test_the_likelihood_is_the_one_of_the_decimal_returns(garch, simulated) -> N
     squares = (simulated - garch.parameters["mu"]) ** 2 / variance
     expected = -(np.log(2 * math.pi * variance) + squares).sum() / 2
     assert garch.diagnostics.log_likelihood == pytest.approx(expected, rel=1e-9)
+
+
+@pytest.fixture(scope="module")
+def unexpected() -> list[tuple[pd.Series, np.ndarray]]:
+    """GARCH(1,1) paths with Laplace shocks, which no model expects, and the variances to forecast.
+
+    The parameters are those of ``simulated``. The variances have one column per step, up to 21.
+    """
+    omega, alpha, beta = 2e-6, 0.08, 0.90
+    usual, fading = omega / (1 - alpha - beta), (alpha + beta) ** np.arange(21)
+    index, paths = pd.date_range("1980-01-01", periods=3000, freq="B"), []
+    for seed in range(10):
+        rng, variance = np.random.default_rng(seed), usual
+        values, following = np.empty(len(index)), np.empty(len(index))
+        for step in range(len(index)):
+            values[step] = rng.laplace(scale=math.sqrt(variance / 2))
+            variance = following[step] = omega + alpha * values[step] ** 2 + beta * variance
+        truth = usual + (following[:, None] - usual) * fading
+        paths.append((pd.Series(values, index), truth))
+    return paths
+
+
+def test_a_matched_variance_is_right_with_unexpected_shocks(unexpected) -> None:
+    """The level is the ratio between the forecasts and the truth, at steps 1 and 21."""
+
+    def level(matched: bool) -> np.ndarray:
+        model, gaps = GARCHModel(distribution="t", match_variance=matched), []
+        for returns, truth in unexpected:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", ModelWarning)
+                forecasts = model.fit(returns).rolling_forecast(21, 2500).to_numpy()
+            gaps.append(np.log(forecasts / truth[-2500:]).mean(axis=0))
+        return np.exp(np.mean(gaps, axis=0))[[0, 20]]
+
+    likely, matched = level(matched=False), level(matched=True)
+    assert likely[0] > 1.08
+    assert likely[1] > 1.20
+    assert matched[0] == pytest.approx(1, abs=0.05)
+    assert matched[1] == pytest.approx(1, abs=0.10)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [GARCHModel(2, 1, distribution="t"), GJRGARCHModel(mean="zero", distribution="t")],
+    ids=str,
+)
+def test_matching_multiplies_the_variance_by_the_mean_squared_shock(model, unexpected) -> None:
+    returns = unexpected[0][0]
+    likely, matched = model.fit(returns), replace(model, match_variance=True).fit(returns)
+    squares = (returns - likely.parameters.get("mu", 0.0)) ** 2
+    factor = float((squares / likely.conditional_variance).mean())
+    assert factor < 0.95
+    assert matched.parameters["factor"] == pytest.approx(factor, rel=1e-9)
+    for name, value in likely.parameters.items():
+        grows = name.startswith(("omega", "alpha", "gamma"))
+        assert matched.parameters[name] == pytest.approx(value * (factor if grows else 1), rel=1e-9)
+    # Both start from the same variance, and this start fades.
+    np.testing.assert_allclose(
+        matched.conditional_variance.iloc[1000:],
+        likely.conditional_variance.iloc[1000:] * factor,
+        rtol=1e-6,
+    )
+    assert matched.diagnostics.persistence < likely.diagnostics.persistence
+    assert matched.diagnostics.log_likelihood == likely.diagnostics.log_likelihood
+
+
+def test_normal_shocks_already_match_the_variance(unexpected) -> None:
+    returns, _ = unexpected[0]
+    fit = GARCHModel().fit(returns)
+    squares = (returns - fit.parameters["mu"]) ** 2 / fit.conditional_variance
+    assert squares.mean() == pytest.approx(1, abs=2e-3)
+    with pytest.raises(ModelError, match="normal shocks already"):
+        GARCHModel(match_variance=True)
 
 
 @pytest.mark.parametrize("mean", ["constant", "zero"])

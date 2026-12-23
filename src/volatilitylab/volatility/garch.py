@@ -36,7 +36,7 @@ Kind = Literal["garch", "egarch", "aparch"]
 class FitDiagnostics:
     """Quality of an estimation. A persistence of 1 or more has no long-run variance.
 
-    ``log_likelihood`` is the one of the decimal returns.
+    ``log_likelihood`` is the one of the decimal returns, for the most likely parameters.
     """
 
     persistence: float
@@ -72,6 +72,7 @@ class _Specification:
     lags: tuple[int, int, int]
     mean: Mean
     distribution: Distribution
+    match_variance: bool = False
     scale: float = 1.0
 
     def on(self, returns: pd.Series) -> Any:
@@ -96,7 +97,8 @@ class GARCHFit:
     """Estimated model of the GARCH family.
 
     ``conditional_variance`` uses parameters estimated on the whole sample. It describes
-    the past and is not an out-of-sample forecast.
+    the past and is not an out-of-sample forecast. With ``match_variance``,
+    ``parameters["factor"]`` is what multiplied the variance.
     """
 
     model: str
@@ -229,28 +231,33 @@ class GARCHModel:
 
     ``variance[t] = omega + sum(alpha[i] * shock[t-i] ** 2) + sum(beta[j] * variance[t-j])``
     with ``p`` shock lags and ``q`` variance lags.
+
+    With Student t shocks, the most likely level of the variance can be wrong if the true shocks
+    have another distribution. ``match_variance`` takes it from the squared returns instead.
     """
 
     p: int = 1
     q: int = 1
     mean: Mean = "constant"
     distribution: Distribution = "normal"
+    match_variance: bool = False
 
     def __post_init__(self) -> None:
         if self.p < 1 or self.q < 0:
             raise ModelError("GARCH needs p >= 1 and q >= 0")
+        _check_matching(self.match_variance, self.distribution)
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
-        return _name(f"GARCH({self.p},{self.q})", self.mean, self.distribution)
+        base = f"GARCH({self.p},{self.q})"
+        return _name(base, self.mean, self.distribution, self.match_variance)
 
     def fit(self, returns: pd.Series) -> GARCHFit:
         """Estimate the parameters by maximum likelihood."""
         lags = (self.p, 0, self.q)
-        return _estimate(
-            returns, _Specification(self.name, "garch", lags, self.mean, self.distribution)
-        )
+        settings = (self.mean, self.distribution, self.match_variance)
+        return _estimate(returns, _Specification(self.name, "garch", lags, *settings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,6 +266,7 @@ class GJRGARCHModel:
 
     It adds ``sum(gamma[k] * shock[t-k] ** 2)`` to the GARCH variance, only after negative
     shocks. A positive ``gamma`` means that losses raise volatility more than gains.
+    ``match_variance`` is the option of :class:`GARCHModel`.
     """
 
     p: int = 1
@@ -266,22 +274,24 @@ class GJRGARCHModel:
     q: int = 1
     mean: Mean = "constant"
     distribution: Distribution = "normal"
+    match_variance: bool = False
 
     def __post_init__(self) -> None:
         if self.p < 1 or self.o < 1 or self.q < 0:
             raise ModelError("GJR-GARCH needs p >= 1, o >= 1 and q >= 0")
+        _check_matching(self.match_variance, self.distribution)
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
-        return _name(f"GJR-GARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+        base = f"GJR-GARCH({self.p},{self.o},{self.q})"
+        return _name(base, self.mean, self.distribution, self.match_variance)
 
     def fit(self, returns: pd.Series) -> GARCHFit:
         """Estimate the parameters by maximum likelihood."""
         lags = (self.p, self.o, self.q)
-        return _estimate(
-            returns, _Specification(self.name, "garch", lags, self.mean, self.distribution)
-        )
+        settings = (self.mean, self.distribution, self.match_variance)
+        return _estimate(returns, _Specification(self.name, "garch", lags, *settings))
 
 
 @dataclass(frozen=True, slots=True)
@@ -350,8 +360,17 @@ class APARCHModel:
         )
 
 
-def _name(base: str, mean: Mean, distribution: Distribution) -> str:
-    return base + ("-t" if distribution == "t" else "") + (", zero mean" if mean == "zero" else "")
+def _name(base: str, mean: Mean, distribution: Distribution, matched: bool = False) -> str:
+    shocks = "-t" if distribution == "t" else ""
+    options = (", zero mean" if mean == "zero" else "", ", matched variance" if matched else "")
+    return base + shocks + "".join(options)
+
+
+def _check_matching(matched: bool, distribution: Distribution) -> None:
+    if matched and distribution != "t":
+        raise ModelError(
+            "match_variance is for Student t shocks: normal shocks already match the variance"
+        )
 
 
 def _shocks(seed: int, degrees: float | None, size: tuple[int, int]) -> np.ndarray:
@@ -386,6 +405,13 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     else:
         raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
 
+    likelihood = float(result.loglikelihood) + len(values) * log(scale)
+    matching: dict[str, float] = {}
+    if specification.match_variance:
+        # The mean of the squared shocks should be 1. No other factor has a lower QLIKE here.
+        factor = float((np.asarray(result.std_resid) ** 2).mean())
+        result, matching = model.fix(_multiplied(result.params, factor)), {"factor": factor}
+        raw = _raw(result)
     persistence = _persistence(raw, kind)
     if persistence >= 1:
         warnings.warn(
@@ -393,17 +419,23 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
             ModelWarning,
             stacklevel=3,
         )
-    likelihood = float(result.loglikelihood) + len(values) * log(scale)
     return GARCHFit(
         model=name,
         kind=kind,
         origin=values.index[-1],
-        parameters=MappingProxyType(_decimal(raw, kind, scale)),
+        parameters=MappingProxyType(_decimal(raw, kind, scale) | matching),
         diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
         periods_per_year=annualisation(returns),
         _specification=specification,
         _result=result,
     )
+
+
+def _multiplied(parameters: pd.Series, factor: float) -> pd.Series:
+    """Parameters of a GARCH whose variance is ``factor`` times larger."""
+    changed = parameters.copy()
+    changed[changed.index.str.match("omega|alpha|gamma")] *= factor
+    return changed
 
 
 def _raw(result: Any) -> dict[str, float]:
