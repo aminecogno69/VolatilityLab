@@ -10,8 +10,8 @@ CI enforces this rule.
 | Trading | `strategies`, `backtesting` | planned |
 | Risk | `portfolio`, `risk` | planned |
 | Forecasting | `forecasting` | version 0.2 |
-| Forecasting | `regimes` | planned |
 | Engines | `market_data`, `volatility` | version 0.1 |
+| Engines | `regimes` | version 0.3 |
 | Engines | `options` | planned |
 | Core | `core` | version 0.1 |
 

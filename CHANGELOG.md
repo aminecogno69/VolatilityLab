@@ -12,6 +12,10 @@ The API can change between minor versions until 1.0.
   range.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
+- `RegimeModel` finds calm and volatile regimes with a hidden Markov model, and forecasts the variance.
+  `known_probabilities` gives the probability of each regime as it could be known on each date.
+- `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to
+  show when `RegimeModel` finds the right regimes, and when it does not.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 

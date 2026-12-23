@@ -8,6 +8,10 @@
 
 ::: volatilitylab.volatility
 
+## Regimes
+
+::: volatilitylab.regimes
+
 ## Comparison
 
 ::: volatilitylab.forecasting
