@@ -72,7 +72,8 @@ class RegimeFit:
 
     ``regimes`` describes each regime: its ``variance``, its mean ``duration`` in periods, the
     ``share`` of the periods of the estimation that it explains, and how many times it began.
-    The last two also use the returns that came later.
+    The last two also use the returns that came later. With ``match_variance``,
+    ``parameters["factor"]`` is what multiplied the variances. The probabilities do not use it.
     """
 
     model: str
@@ -151,7 +152,7 @@ class RegimeFit:
         values = checked(returns, 1)
         given = Parameters(
             np.array([self.parameters["mu"]]),
-            self.regimes["variance"].to_numpy()[None],
+            self.regimes["variance"].to_numpy()[None] / self.parameters.get("factor", 1.0),
             self.transitions.to_numpy()[None],
             np.array([self.parameters["nu"]]) if "nu" in self.parameters else None,
         )
@@ -176,11 +177,15 @@ class RegimeModel:
     Every return has the same mean. The shocks are normal, or follow a Student t distribution with
     the same degrees of freedom ``nu`` in every regime. The probability to change regime only
     depends on the regime of the day. ``regimes`` is 2, 3 or 4.
+
+    With Student t shocks, the most likely level of the variances can be wrong if the true shocks
+    have another distribution. ``match_variance`` takes it from the squared returns instead.
     """
 
     regimes: int = 2
     mean: Mean = "constant"
     distribution: Distribution = "normal"
+    match_variance: bool = False
 
     def __post_init__(self) -> None:
         if self.regimes not in NAMES:
@@ -189,12 +194,18 @@ class RegimeModel:
             raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
         if self.distribution not in ("normal", "t"):
             raise ModelError(f"distribution must be 'normal' or 't', got {self.distribution!r}")
+        if self.match_variance and self.distribution != "t":
+            raise ModelError(
+                "match_variance is for Student t shocks: normal shocks already match the variance"
+            )
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
         shocks = "-t" if self.distribution == "t" else ""
-        return f"HMM({self.regimes}){shocks}" + (", zero mean" if self.mean == "zero" else "")
+        mean = ", zero mean" if self.mean == "zero" else ""
+        matched = ", matched variance" if self.match_variance else ""
+        return f"HMM({self.regimes}){shocks}{mean}{matched}"
 
     def fit(self, returns: pd.Series) -> RegimeFit:
         """Search the most likely regimes from several points."""
@@ -220,8 +231,13 @@ class RegimeModel:
                 ModelWarning,
                 stacklevel=2,
             )
+        matching: dict[str, float] = {}
+        if self.match_variance:
+            # The mean of the squared shocks should be 1. No other factor has a lower QLIKE here.
+            expected = found.before[:, 0] @ best.variances[0]
+            matching["factor"] = float(((relative - best.mean[0]) ** 2 / expected).mean())
         names = pd.Index(NAMES[self.regimes], name="regime")
-        table = _describe(best, past, names, level)
+        table = _describe(best, past, names, level * matching.get("factor", 1.0))
         transitions = pd.DataFrame(best.moves[0], names.rename("from"), names.rename("to"))
         mean = middle + float(best.mean[0]) * level**0.5
         return RegimeFit(
@@ -237,6 +253,7 @@ class RegimeModel:
                         for j, end in enumerate(names)
                     },
                     **({} if best.nu is None else {"nu": float(best.nu[0])}),
+                    **matching,
                 }
             ),
             regimes=table,
