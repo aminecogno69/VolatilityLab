@@ -35,6 +35,12 @@ warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your sour
 end. A day of error would let a forecast see the return that it predicts, once these prices are used with
 a variance measured from intraday prices.
 
+Some daily bars do not follow the sessions of their calendar. The days of a currency often start at
+17:00 in New York, and those of an exchange in Asia at midnight in Tokyo. On the calendars `24/7` and
+`24/5`, such a bar ends in the session after the one where it starts. The import refuses it, because its
+close would be known too early. Give the time of its end, with `stamped="end"`: the bar then belongs to
+the session in which it ends, and can be used from the end of this session.
+
 ## Splits and dividends
 
 Prices are stored as traded. The return of a session is
@@ -65,6 +71,8 @@ night. It cannot notice it when the source has prices around the clock.
 
 - All bars must have the same length, which is read from the most common gap between two dates. A
   session whose bars last longer is left out, because their prices would be known too early.
+- A bar that spans the open or the close is cut there when the source has nothing else outside the
+  trading hours. When it has prices of the night too, such a bar mixes both and is left out.
 - Only the sessions that the source covers from the open to the close are kept, because half a session
   would look calm. Inside the file, a hole is reported and nothing is left out, because the import
   cannot tell a missing bar from a time without trades.

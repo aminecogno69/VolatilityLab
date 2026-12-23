@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from math import copysign, inf, sqrt
-from types import MappingProxyType
 from typing import Any, Literal
 
 import numpy as np
@@ -15,6 +14,7 @@ import scipy.fft
 import scipy.stats
 
 from volatilitylab.core.errors import ModelError
+from volatilitylab.core.mappings import read_only
 from volatilitylab.core.returns import positive_integer
 
 Loss = Literal["qlike", "mse"]
@@ -209,7 +209,7 @@ def model_confidence_set(
     return ModelConfidenceSet(
         loss=loss,
         level=level,
-        p_values=MappingProxyType(dict(reversed(p_values.items()))),
+        p_values=read_only(dict(reversed(p_values.items()))),
         observations=count,
         degrees=degrees,
     )

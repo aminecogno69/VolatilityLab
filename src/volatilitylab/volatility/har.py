@@ -5,13 +5,13 @@ from __future__ import annotations
 import warnings
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
-from types import MappingProxyType
 
 import numpy as np
 import pandas as pd
 
 from volatilitylab.core.errors import ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
+from volatilitylab.core.mappings import read_only
 from volatilitylab.core.measures import check_lags, check_measure, measured, windows
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 
@@ -151,7 +151,7 @@ class HARModel:
         return HARFit(
             model=self.name,
             origin=values.index[-1],
-            parameters=MappingProxyType(
+            parameters=read_only(
                 {
                     "const": float(coefficients[0]) * level,
                     **betas,

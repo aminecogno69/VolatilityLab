@@ -62,7 +62,7 @@ class HistoricalVolatility:
     window: int = 21
 
     def __post_init__(self) -> None:
-        if self.window < 2:
+        if positive_integer("window", self.window) < 2:
             raise ModelError("window must be at least 2")
 
     @property
@@ -105,8 +105,7 @@ class EWMA:
     def __post_init__(self) -> None:
         if not 0 < self.decay < 1:
             raise ModelError("decay must be strictly between 0 and 1")
-        if self.warmup < 1:
-            raise ModelError("warmup must be at least 1")
+        positive_integer("warmup", self.warmup)
 
     @property
     def name(self) -> str:

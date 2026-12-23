@@ -75,7 +75,8 @@ simulations need the right distribution too.
 `experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
 invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
 forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
-3,000 returns. Jumps are normal shocks, five times larger on 2% of the days.
+3,000 returns. Jumps are normal shocks, five times larger on 2% of the days. Rare jumps are fifteen
+times larger, on one day in 1,000.
 
 | True shocks          | Returns | Normal          | Student t       | Student t, matched |
 | -------------------- | ------- | --------------- | --------------- | ------------------ |
@@ -89,6 +90,8 @@ forecast one day ahead, and its standard error, over 200 markets. The models are
 | Laplace              | 3,000   | 0.0027 ± 0.0002 | 0.0131 ± 0.0007 | 0.0024 ± 0.0002    |
 | Jumps                | 1,000   | 0.0271 ± 0.0022 | 0.0173 ± 0.0012 | 0.0143 ± 0.0012    |
 | Jumps                | 3,000   | 0.0090 ± 0.0010 | 0.0116 ± 0.0006 | 0.0038 ± 0.0003    |
+| Rare jumps           | 1,000   | 0.0342 ± 0.0030 | 0.0200 ± 0.0011 | 0.0267 ± 0.0022    |
+| Rare jumps           | 3,000   | 0.0228 ± 0.0018 | 0.0150 ± 0.0005 | 0.0162 ± 0.0016    |
 | Larger losses        | 1,000   | 0.0076 ± 0.0008 | 0.0066 ± 0.0006 | 0.0065 ± 0.0006    |
 | Larger losses        | 3,000   | 0.0021 ± 0.0002 | 0.0019 ± 0.0001 | 0.0019 ± 0.0001    |
 
@@ -99,11 +102,20 @@ forecast one day ahead, and its standard error, over 200 markets. The models are
 - **When the tail is the right one, it costs something.** With 5 degrees of freedom the loss hardly
   changes. With 3 it can more than double, because a few extreme days then decide the mean of the
   squared shocks.
+- **Rare jumps also make it cost more than it gives**, for the same reason. After 1,000 returns, the
+  loss goes from 0.0200 to 0.0267 one day ahead, and from 0.050 to 0.071 over 21 days, although the
+  level becomes right on average. Read `parameters["factor"]`: far from 1, it may come from one day.
 - **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead or
   over 21 days.
 
 Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
 with [`walk_forward`](comparison.md).
+
+With very extreme returns and normal shocks, the search for the most likely parameters can also stop far
+from the best ones. It happened on 3 of 200 markets with Student t shocks of 3 degrees and 3,000 returns,
+and on none of these when the model had Student t shocks. The estimate can then change with the number of
+processor threads. The table was made with `OPENBLAS_NUM_THREADS=1`. With four threads, only the row with
+3 degrees of freedom and 3,000 returns moves, by less than one standard error.
 
 ## HAR
 
@@ -285,6 +297,9 @@ nothing about the quality of the forecasts. [Comparing models](comparison.md) do
 new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts made at each of the
 last `dates` dates, one per row, and each row only uses the returns up to its date. When the
 forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
+
+The first 74 dates of a GARCH model are an exception. Its variance starts from the mean of the first 75
+squared returns, so these rows depend on a few later returns. `walk_forward` never uses them.
 
 ## Checks
 

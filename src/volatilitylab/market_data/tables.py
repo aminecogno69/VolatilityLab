@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Mapping
 from typing import Literal
 
@@ -18,16 +17,6 @@ VALUES = ["open", "high", "low", "close", "volume"]
 DATE_NAMES = ("date", "datetime", "timestamp", "time", "open_time", "session")
 ACTION_NAMES = {"dividends": "dividend", "dividend": "dividend", "stock splits": "split"}
 ACTION_NAMES |= {"stock_splits": "split", "split": "split", "splits": "split"}
-
-
-def caller_level() -> int:
-    """Stack level of the first frame outside this package, for readable warnings."""
-    level, frame = 1, sys._getframe(1)
-    while frame.f_back is not None and frame.f_globals.get("__name__", "").startswith(
-        "volatilitylab."
-    ):
-        level, frame = level + 1, frame.f_back
-    return level
 
 
 def check_side(stamped: str) -> None:
