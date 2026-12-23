@@ -55,6 +55,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv build
+      - name: Check that the folder with another licence stays out
+        run: test -z "$(tar -tzf dist/*.tar.gz | grep /benchmarks/)"
       - name: Install the wheel alone, then run the README
         run: |
           uv venv --no-project /tmp/clean

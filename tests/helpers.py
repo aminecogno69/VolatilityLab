@@ -12,6 +12,18 @@ def bars(closes: dict[str, float], **extra: list[float]) -> pd.DataFrame:
     return pd.DataFrame({"date": list(closes), **columns, "volume": 1000.0, **extra})
 
 
+def tables(page: str) -> list[pd.DataFrame]:
+    """Tables of a Markdown page, as text, indexed by their first column."""
+    parsed = []
+    for block in page.split("\n\n"):
+        if block.startswith("| "):
+            lines = [
+                [cell.strip() for cell in line.split("|")[1:-1]] for line in block.splitlines()
+            ]
+            parsed.append(pd.DataFrame(lines[2:], columns=lines[0]).set_index(lines[0][0]))
+    return parsed
+
+
 def utc(text: str) -> pd.Timestamp:
     return pd.Timestamp(text, tz="UTC")
 
