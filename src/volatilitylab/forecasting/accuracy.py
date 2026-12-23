@@ -77,9 +77,15 @@ def diebold_mariano(
 ) -> DieboldMariano:
     """Test whether two series of losses, one per forecast date, have the same mean.
 
-    Forecasts with overlapping horizons have autocorrelated losses. The variance of the mean
-    uses the equal-weighted cosine estimator of Lazarus, Lewis, Stock and Watson (2018), with
-    fewer cosines when the horizon is long. Models with the same losses have a ``p_value`` of 1.
+    Forecasts with overlapping horizons have autocorrelated losses. The long-run variance of the
+    ``n`` gaps is the mean square of their ``B`` slowest cosine components. ``B`` is the smaller
+    of ``0.4 * n ** (2 / 3)``, the rule of Lazarus, Lewis, Stock and Watson (2018), and
+    ``n / (2 * horizon)``, which leaves out the waves that the overlap flattens. The p-value comes
+    from a Student t distribution with ``B`` degrees of freedom, and is 1 for models with the same
+    losses.
+
+    The test needs losses with a finite variance. With very extreme returns, a p-value just below
+    5% is weak evidence.
 
     Args:
         first_losses: Losses of the first model, in time order.

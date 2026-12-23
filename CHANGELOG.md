@@ -12,8 +12,11 @@ The API can change between minor versions until 1.0.
 - `RealizedMeasures` reads daily variances that were measured elsewhere, from your own files.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
+- `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the
+  returns known before each forecast. `rescaled` uses one factor for every date.
 - The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
-  boosted trees that find nothing to correct.
+  boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
+  the small sample correction of the test, and how often it finds a gap that does not exist.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.

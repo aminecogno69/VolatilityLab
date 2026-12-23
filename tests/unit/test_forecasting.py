@@ -75,6 +75,44 @@ def test_the_same_forecasts_serve_shorter_horizons_and_other_proxies(asymmetric)
         longest.evaluate(horizon=4)
 
 
+@pytest.mark.parametrize("expanding", [True, False])
+@pytest.mark.parametrize("horizon", [1, 3])
+def test_a_proxy_gets_the_level_of_the_returns_that_each_forecast_could_use(
+    horizon: int, expanding: bool
+) -> None:
+    returns = series()
+    proxy = ((returns**2 + 1e-4) * np.linspace(1, 3, len(returns))).rename("biased")
+    forecasts = walk_forward([EWMA()], returns, horizon=3, train_size=30, expanding=expanding)
+    result = forecasts.evaluate(proxy, horizon=horizon, rescale=True)
+    assert result.proxy == "biased, rescaled before each forecast"
+    plain = forecasts.evaluate(proxy, horizon=horizon)
+    pd.testing.assert_frame_equal(result.forecasts, plain.forecasts)
+    assert result.realized.index.equals(plain.realized.index)
+
+    squares, values = (returns**2).to_list(), proxy.to_list()
+    for known, value in enumerate(result.realized, start=30):
+        used = slice(0 if expanding else known - 30, known)
+        factor = math.fsum(squares[used]) / math.fsum(values[used])
+        happened = math.fsum(values[known : known + horizon]) / horizon
+        assert value == pytest.approx(factor * happened, rel=1e-12)
+
+
+@pytest.mark.parametrize("expanding", [True, False])
+def test_later_prices_never_change_a_rescaled_comparison(expanding: bool) -> None:
+    returns = series()
+    proxy = (returns**2 + 1e-4).rename("biased")
+    later = returns.index >= "2024-02-15"  # the 46th date
+    runs = []
+    for factor in (1, 5):
+        changed, measure = returns.mask(later, returns * factor), proxy.mask(later, proxy * factor)
+        forecasts = walk_forward([EWMA()], changed, horizon=3, train_size=30, expanding=expanding)
+        runs.append(forecasts.evaluate(measure, rescale=True))
+    first, second = (run.between(end="2024-02-11") for run in runs)
+    assert len(first.realized) == 13
+    pd.testing.assert_frame_equal(first.losses(), second.losses(), check_exact=True)
+    assert runs[0].realized["2024-02-12"] != runs[1].realized["2024-02-12"]
+
+
 def test_a_period_keeps_the_forecasts_made_in_it() -> None:
     result = walk_forward([EWMA(), HistoricalVolatility(5)], series(), train_size=30).evaluate()
     part = result.between("2024-02-05", "2024-02-10")
