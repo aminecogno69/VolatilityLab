@@ -136,3 +136,10 @@ a return for the days without any open exchange, which the script adds to the ne
 Add Yahoo symbols, such as `SPY GLD`, for prices that also have a high and a low. This needs
 `--extra yahoo` after `uv run`, and [the terms of Yahoo](data.md#yahoo-finance) apply. Add `sample` to
 try the script offline, on synthetic prices.
+
+## The bitcoin benchmark
+
+The [bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md)
+compares GARCH(1,1) with HAR models and boosted trees that read daily returns, daily ranges or
+5-minute prices. Its page is outside this site and outside the package, because its data has another
+licence, CC BY-SA 4.0.
