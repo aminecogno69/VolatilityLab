@@ -8,6 +8,8 @@ The API can change between minor versions until 1.0.
   calendar, and reports the sessions that are incomplete or doubtful.
 - `realized_variance` measures the variance of each session from these prices.
 - `RealizedMeasures` reads daily variances that were measured elsewhere, from your own files.
+- `BreakModel` finds the dates when the volatility took a new level, with the precision of each date. A
+  new page of the documentation shows how often it is right, on markets invented with `simulate_breaks`.
 - `RegimeModel` finds calm and volatile regimes with a hidden Markov model, and forecasts the variance.
   `known_probabilities` gives the probability of each regime as it could be known on each date.
 - `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to

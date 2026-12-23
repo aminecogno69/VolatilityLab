@@ -10,7 +10,7 @@ Every model follows the same steps: `model.fit(returns)` gives an immutable resu
 - `annualized_vol()` is `sqrt(mean variance * periods per year)`: 252 for exchanges, 365 for `24/7`.
   Returns that do not come from `MarketData` need `annualized_vol(252)`.
 - Missing or constant returns are refused.
-- `HARModel`, `RegimeModel` and `BoostedModel` are new in version 0.3.
+- `HARModel`, `RegimeModel`, `BreakModel` and `BoostedModel` are new in version 0.3.
 
 ## Historical volatility
 
@@ -100,6 +100,12 @@ print(walk_forward(models, data.returns, refit_every=63).evaluate())
 a few regimes that nobody sees, and each one has its own variance. The forecast is the mean of these
 variances, weighted by the probability of each regime. [Volatility regimes](regimes.md) explains the
 model, its probabilities and its limits.
+
+## Breaks
+
+`BreakModel()`, in `volatilitylab.regimes`, is a GARCH(1,1) with Student t shocks whose long-run variance
+takes a new level at a few dates. It finds these dates. [Volatility breaks](breaks.md) shows how often it
+is right, and when its forecasts are better.
 
 ## Boosted trees
 

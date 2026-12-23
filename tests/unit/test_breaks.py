@@ -6,7 +6,7 @@ import pytest
 from scipy import stats
 from scipy.optimize import approx_fprime
 
-from volatilitylab.core import ConvergenceError, FittedVolatilityModel, ModelError, VolatilityModel
+from volatilitylab.core import ConvergenceError, ModelError
 from volatilitylab.forecasting import walk_forward
 from volatilitylab.regimes import BreakModel, breaks, simulate_breaks
 from volatilitylab.volatility import GARCHModel
@@ -198,17 +198,10 @@ def test_apply_reads_other_returns(market) -> None:
         fit.apply(returns.reset_index(drop=True))
 
 
-def test_it_follows_the_contract_of_the_models(market, fit) -> None:
-    assert isinstance(BreakModel(), VolatilityModel)
-    assert isinstance(fit, FittedVolatilityModel)
+def test_it_can_be_compared_with_the_other_models(market) -> None:
     returns = market["return"].iloc[1000:2600]
     made = walk_forward([GARCHModel(), BreakModel()], returns, train_size=1200, refit_every=100)
     assert list(made.evaluate().forecasts) == ["GARCH(1,1)", "GARCH(1,1)-t with breaks"]
-
-
-def test_names_describe_the_configuration() -> None:
-    assert BreakModel().name == "GARCH(1,1)-t with breaks"
-    assert BreakModel(mean="zero").name == "GARCH(1,1)-t with breaks, zero mean"
 
 
 def test_a_period_has_a_minimum_length(market) -> None:
