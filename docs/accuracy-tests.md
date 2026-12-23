@@ -208,9 +208,9 @@ against 48%.
 | Errors halve in 69 days, precise measure, cosines   | 84.2%      | 27.3%        | 72.4%        | 38.1%          |
 | Errors halve in 69 days, precise measure, 8 cosines | 25.2%      | 19.2%        | 8.3%         | 10.3%          |
 
-For the next day, with a precise measure and errors that last, the usual set loses a good model in 72% to 84%
-of cases, so use `degrees=8` there, and many forecasts. Nothing here corrects the set for extreme returns: check its answer with `subsampling_test`, two
-models at a time.
+For the next day, with a precise measure and errors that last, the usual set loses a good model in 72% to
+84% of cases. Use `degrees=8` there, and many forecasts. Nothing here corrects the set for extreme returns:
+check its answer with `subsampling_test`, two models at a time.
 
 ## Limits
 
