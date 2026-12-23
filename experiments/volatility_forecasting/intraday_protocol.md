@@ -188,6 +188,9 @@ squared return, a range or a realized variance of zero is replaced by 1e-12 when
 | `LEVEL` | 0.05 | Level of the tests |
 | `SLOWEST` | 63 | Shortest horizon that the test assumes, see section 7 |
 | `BLOCK` | 3.0 | Blocks of the control test, see section 7 |
+| `FEWEST_DATES` | 1000 | Dates that a class needs for a reliable inference, section 7 |
+| `HALF_YEAR` | 126 | Sessions between two forecasts, for the memory of their ratio, section 7 |
+| `LASTING` | 0.2 | Highest memory for a reliable inference, section 7 |
 | `FEW_RETURNS` | 3.0 | Quality, section 3 |
 | `COMPARABLE` | 0.8, 1.25 | Target without a factor, section 8 |
 | `NEUTRAL` | 22 | Usual value of a suspect day in the impact table, section 8 |

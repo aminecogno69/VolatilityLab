@@ -45,6 +45,10 @@ SMALLEST_SAMPLE = 600  # forecasts of an asset, at the longest horizon
 LEVEL = 0.05
 SLOWEST = 63  # the test only reads waves of at least four times this number of sessions
 BLOCK = 3.0  # a block of the control test, divided by the root of the number of days
+FEWEST_DATES = 1000  # of a class, for an inference that can be trusted
+HALF_YEAR, LASTING = 126, 0.2  # sessions, and autocorrelation of the ratio of two forecasts
+
+LOGS = "logarithm of the forecast"  # in place of a loss, to compare forecasts without any target
 
 SQUARED = "squared return"
 UNSCALED = "rv5_ss, not rescaled"
@@ -83,10 +87,11 @@ QUALITY_SETTINGS = (
     "ROUNDING",
 )
 # Conclusions, from the first that is tried to the last. Exactly one applies.
-NO_DATA, UNCLEAR = "not enough data", "not established"
+NO_DATA, UNRELIABLE = "not enough data", "inference not reliable"
+UNCLEAR = "not established"
 DEPENDS = "fragile, depends on the suspect days"
 WORSE, FRAGILE, ROBUST = "worse", "improves, fragile", "improves, robust"
-CONCLUSIONS = (NO_DATA, UNCLEAR, DEPENDS, WORSE, FRAGILE, ROBUST)
+CONCLUSIONS = (NO_DATA, UNRELIABLE, UNCLEAR, DEPENDS, WORSE, FRAGILE, ROBUST)
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -109,6 +114,9 @@ def settings() -> dict[str, str]:
         "LEVEL": LEVEL,
         "SLOWEST": SLOWEST,
         "BLOCK": BLOCK,
+        "FEWEST_DATES": FEWEST_DATES,
+        "HALF_YEAR": HALF_YEAR,
+        "LASTING": LASTING,
         "NEUTRAL": NEUTRAL,
         "COMPARABLE": COMPARABLE,
     }
@@ -308,7 +316,7 @@ class Scores:
         return self._factors[key]
 
     def values(self, target: str, horizon: int, loss: str) -> FloatArray:
-        """Losses by origin and model, comparable between assets.
+        """Losses by origin and model, comparable between assets, or logarithms of the forecasts.
 
         A realized measure takes the level of the squared returns with the factor known at each
         origin. Squared errors are divided by the squared mean variance of the first window.
@@ -321,7 +329,9 @@ class Scores:
             ahead = np.lib.stride_tricks.sliding_window_view(measure, horizon).mean(axis=1)
             realized = (ahead[place + 1] * self.factor(target, horizon))[:, None]
             known = forecasts.to_numpy()
-            if loss == "qlike":
+            if loss == LOGS:
+                self._values[key] = np.log(known)
+            elif loss == "qlike":
                 self._values[key] = qlike(realized, known)
             else:
                 self._values[key] = ((realized - known) / self.unit) ** 2
@@ -703,7 +713,8 @@ class Comparison:
     """Mean gap between two models in a class, its 95% interval and its tests.
 
     A negative ``difference`` favours the first model. ``second`` is the answer of the control
-    test, :func:`subsampling`: -1, 0 or 1, or None without it.
+    test, :func:`subsampling`: -1, 0 or 1, or None without it. ``memory`` tells how long the
+    forecasts of both models stay apart, see :func:`memory`.
     """
 
     difference: float
@@ -712,6 +723,7 @@ class Comparison:
     p_value: float
     second: int | None
     dates: int
+    memory: float | None = None
 
 
 def class_mean(table: pd.DataFrame) -> pd.Series:
@@ -761,12 +773,28 @@ def subsampling(gap: FloatArray) -> int:
     return int(found > high) - int(found < low)
 
 
-def compare(gap: pd.Series, horizon: int, days: pd.Series | None = None) -> Comparison:
+def memory(ratio: pd.Series) -> float:
+    """Autocorrelation after ``HALF_YEAR`` sessions of the logarithm of a ratio of forecasts.
+
+    It reads no target, so it cannot tell which model wins. When it is high, one model stays above
+    the other one for months, and the sample holds few independent gaps.
+    """
+    values = ratio.to_numpy(dtype=float) - ratio.mean()
+    size = float((values**2).sum())
+    if len(values) <= HALF_YEAR or size < TINY:
+        return 0.0
+    return float((values[HALF_YEAR:] * values[:-HALF_YEAR]).sum()) / size
+
+
+def compare(
+    gap: pd.Series, horizon: int, days: pd.Series | None = None, ratio: pd.Series | None = None
+) -> Comparison:
     """Test whether the mean gap of a class is zero, with two methods.
 
     The mean over many assets hides their own noise, so what is left lasts longer. The test treats
     every horizon as at least ``SLOWEST`` sessions, which leaves it fewer and slower waves.
-    The control test reads the same gaps by target ``days``.
+    The control test reads the same gaps by target ``days``, and ``ratio`` is the logarithm of the
+    ratio of the two forecasts.
     """
     values = gap.to_numpy(dtype=float)
     test = diebold_mariano(values, np.zeros(len(values)), horizon=max(horizon, SLOWEST))
@@ -779,6 +807,7 @@ def compare(gap: pd.Series, horizon: int, days: pd.Series | None = None) -> Comp
         p_value=test.p_value,
         second=None if days is None else subsampling(days.to_numpy(dtype=float)),
         dates=len(values),
+        memory=None if ratio is None else memory(ratio),
     )
 
 
@@ -806,7 +835,10 @@ Cell = tuple[str, int]  # class, horizon
 def gaps(
     found: Found, scenario: str, target: str, horizon: int, loss: str, first: str, second: str
 ) -> pd.DataFrame:
-    """Loss of the first model minus loss of the second one: origins, then assets."""
+    """Loss of the first model minus loss of the second one: origins, then assets.
+
+    With ``LOGS`` as the loss, it is the logarithm of the ratio of both forecasts.
+    """
     names, columns, dates = [], [], []
     for symbol, scenarios in found.items():
         scores = scenarios.get(scenario)
@@ -915,9 +947,10 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
             pairs = list(product([INTRADAY], REFERENCES))
         for first, second in pairs:
             each = panel.gaps(scenario, target, horizon, loss, first, second)
-            days = None
+            days = ratio = None
             if loss == "qlike":
                 days = panel.by_day(scenario, target, horizon, first, second)
+                ratio = class_mean(panel.gaps(scenario, target, horizon, LOGS, first, second))
             rows.append(
                 {
                     "class": name,
@@ -927,7 +960,7 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
                     "loss": loss,
                     "model": first,
                     "reference": second,
-                    **vars(compare(class_mean(each), horizon, days)),
+                    **vars(compare(class_mean(each), horizon, days, ratio)),
                     "assets": each.shape[1],
                     "assets_better": int((each.mean() < 0).sum()),
                 }
@@ -1015,6 +1048,22 @@ def robustness(
     return pd.DataFrame(rows)
 
 
+def doubts(tests: Sequence[Comparison], sign: int, p_value: float) -> list[str]:
+    """Why the inference on a class cannot be trusted. No rule depends on which model is better.
+
+    ``sign`` and ``p_value`` are the answer of the main test. The control test is only asked to
+    confirm a gap that the main test finds.
+    """
+    found = []
+    if min(test.dates for test in tests) < FEWEST_DATES:
+        found.append("too few dates")
+    if any(test.memory is not None and test.memory > LASTING for test in tests):
+        found.append("the forecasts stay apart for months")
+    if p_value < LEVEL and any(test.second != sign for test in tests):
+        found.append("the control test does not confirm the gap")
+    return found
+
+
 def answers(table: pd.DataFrame, checks: pd.DataFrame, analysis: str) -> dict[Cell, dict]:
     """Answer of one analysis for each class and horizon, as section 7 of the protocol says."""
     main = table[
@@ -1051,12 +1100,14 @@ def answers(table: pd.DataFrame, checks: pd.DataFrame, analysis: str) -> dict[Ce
         squared = near["check"] == "squared error"
         same = same.where(~squared, near["first"].notna() & ~near["clearly_worse"])
         decides = near["decides"].astype(bool)
-        control = all(test.second == sign for test in cells[name, horizon])
-        if p_value >= LEVEL:
+        reasons = doubts(cells[name, horizon], sign, p_value)
+        if reasons:
+            answer = UNRELIABLE
+        elif p_value >= LEVEL:
             answer = UNCLEAR
         elif sign > 0:
             answer = WORSE
-        elif same[decides].all() and control:
+        elif same[decides].all():
             answer = ROBUST
         else:
             answer = FRAGILE
@@ -1064,7 +1115,7 @@ def answers(table: pd.DataFrame, checks: pd.DataFrame, analysis: str) -> dict[Ce
             "answer": answer,
             "tests": cells[name, horizon],
             "adjusted_p": p_value,
-            "control_agrees": control,
+            "doubts": ", ".join(reasons),
             "checks_opposed": ", ".join(near.loc[decides & ~same, "check"]),
             "diagnostics_opposed": ", ".join(near.loc[~decides & ~same, "check"]),
         }
@@ -1076,6 +1127,8 @@ def conclusion(main: Mapping | None, filtered: Mapping | None) -> str:
     if main is None or filtered is None:
         return NO_DATA
     one, two = main["answer"], filtered["answer"]
+    if UNRELIABLE in (one, two):
+        return UNRELIABLE
     if one == two == UNCLEAR:
         return UNCLEAR
     moved = any(
@@ -1105,7 +1158,7 @@ def verdicts(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
                 f"{label}_gap_garch": tests[0],
                 f"{label}_gap_daily_har": tests[1],
                 f"{label}_adjusted_p": side["adjusted_p"] if side else np.nan,
-                f"{label}_control_agrees": bool(side and side["control_agrees"]),
+                f"{label}_doubts": side["doubts"] if side else "",
                 f"{label}_checks_opposed": side["checks_opposed"] if side else "",
                 f"{label}_diagnostics_opposed": side["diagnostics_opposed"] if side else "",
                 f"{label}_answer": side["answer"] if side else NO_DATA,
@@ -1373,6 +1426,14 @@ def report(
             for label, title in zip(("with", "without"), ANALYSES, strict=True)
             if row[f"{label}_answer"].startswith("improves") and row[f"{label}_checks_opposed"]
         ]
+        unsure = [
+            f"- {row['class']}, {row['horizon']}, {title}: {row[f'{label}_doubts']}"
+            for _, row in found.iterrows()
+            for label, title in zip(("with", "without"), ANALYSES, strict=True)
+            if row[f"{label}_doubts"]
+        ]
+        if unsure:
+            parts += ["Why an inference is not reliable:", "\n".join(unsure)]
         if opposed:
             parts += ["Checks that disagree with a gain:", "\n".join(opposed)]
         noted = [

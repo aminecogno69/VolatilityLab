@@ -22,7 +22,8 @@ def study(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     import intraday_study
 
     text = PROTOCOL.read_text()
-    for name, value in {"TRAIN_SIZE": 250, "SMALLEST_SAMPLE": 150, "SLOWEST": 10}.items():
+    small = {"TRAIN_SIZE": 250, "SMALLEST_SAMPLE": 150, "SLOWEST": 10, "FEWEST_DATES": 150}
+    for name, value in small.items():
         monkeypatch.setattr(intraday_study, name, value)
         text = re.sub(rf"^(\| `{name}` \|) \S+ \|", rf"\1 {value} |", text, flags=re.MULTILINE)
     # The same protocol, with the settings of the small samples.
@@ -437,8 +438,11 @@ def test_a_target_far_from_the_returns_needs_its_factor(study, make) -> None:
     assert study.UNSCALED not in study.forecast(once(study, louder)).level
 
 
-def panel_of(study, main_gap: float, others: dict[str, float]):
-    """Invented gaps of a class: one value by default, others by scenario, target or model."""
+def panel_of(study, main_gap: float, others: dict[str, float], ratio=0.0):
+    """Invented gaps of a class: one value by default, others by scenario, target or model.
+
+    ``ratio`` is the logarithm of the ratio between the forecasts of two models.
+    """
 
     class Fixed(study.Panel):
         def models(self, scenario, target):
@@ -450,6 +454,8 @@ def panel_of(study, main_gap: float, others: dict[str, float]):
                 gap = others.get(name, gap)
             noise = np.random.default_rng(0).normal(0, 0.01, (600, 2))
             days = pd.bdate_range("2018-01-01", periods=600)
+            if loss == study.LOGS:
+                return pd.DataFrame(np.broadcast_to(ratio, 600), days).assign(B=ratio)
             return pd.DataFrame(gap + noise, days, ["A", "B"]) if gap else pd.DataFrame()
 
         def by_day(self, scenario, target, horizon, first, second):
@@ -480,6 +486,72 @@ def test_only_the_deciding_checks_change_a_conclusion(study, others, expected, n
     for kind in ("checks", "diagnostics"):
         text = found[f"with_{kind}_opposed"]
         assert named[1] in text if named and named[0] == kind else text == ""
+
+
+def lasting(remains: float, seed: int = 0) -> np.ndarray:
+    """A series that forgets a constant share of its past every day."""
+    new = np.random.default_rng(seed).standard_normal(600)
+    found = new.copy()
+    for day in range(1, 600):
+        found[day] = remains * found[day - 1] + np.sqrt(1 - remains**2) * new[day]
+    return found
+
+
+def answer(study, panel, control: int | None = None) -> dict:
+    """Answer of the main analysis for stocks at one session."""
+    name = study.CLASSES[0]
+    table = study.results(name, panel, study.ANALYSES)
+    if control is not None:
+        table["second"] = control
+    checks = study.robustness(name, panel, None, study.MAIN)
+    return study.answers(table, checks, study.MAIN)[name, 1]
+
+
+@pytest.mark.parametrize("gap", [-0.1, 0.1])  # a gain, then a loss
+def test_an_answer_needs_an_inference_that_can_be_trusted(study, monkeypatch, gap) -> None:
+    clear = {-0.1: "improves, robust", 0.1: "worse"}[gap]
+    sign = int(np.sign(gap))
+    usual = panel_of(study, gap, {}, lasting(0.5))
+    assert (answer(study, usual)["answer"], answer(study, usual)["doubts"]) == (clear, "")
+    # One model stays above the other one for 300 sessions, then below, whatever the gap.
+    for size in (gap, 0.0001):
+        found = answer(study, panel_of(study, size, {}, np.repeat([-0.3, 0.3], 300)))
+        assert found["answer"] == "inference not reliable"
+        assert found["doubts"] == "the forecasts stay apart for months"
+    # The control test finds nothing, or the reverse.
+    for control in (0, -sign):
+        found = answer(study, usual, control)
+        assert found["answer"] == "inference not reliable"
+        assert found["doubts"] == "the control test does not confirm the gap"
+    monkeypatch.setattr(study, "FEWEST_DATES", 601)
+    assert answer(study, usual)["doubts"] == "too few dates"
+
+
+def test_a_silent_control_test_says_nothing_about_a_gap_that_is_not_clear(study) -> None:
+    found = answer(study, panel_of(study, 0.00001, {}, lasting(0.5)), 0)
+    assert (found["answer"], found["doubts"]) == ("not established", "")
+
+
+def test_the_memory_of_a_ratio_does_not_read_its_level_or_its_sign(study) -> None:
+    ratio = pd.Series(lasting(0.99, 3))
+    found = study.memory(ratio)
+    lag = study.HALF_YEAR
+    centred = ratio - ratio.mean()
+    slow = sum(centred[day] * centred[day + lag] for day in range(600 - lag))
+    assert found == pytest.approx(slow / sum(centred**2))
+    assert study.memory(5 - ratio) == pytest.approx(found)
+    assert study.memory(ratio * 0 + 1) == 0
+    assert study.memory(ratio[:lag]) == 0
+
+
+def test_the_logarithms_of_the_forecasts_come_from_the_scored_origins(study, asset) -> None:
+    scores = study.analyse(asset()).scores[study.MAIN]
+    found = study.gaps(
+        {"AA": {study.MAIN: scores}}, study.MAIN, "rv5_ss", 5, study.LOGS, *study.REFERENCES
+    )
+    forecasts = scores.forecasts[5]
+    expected = np.log(forecasts[study.REFERENCES[0]] / forecasts[study.REFERENCES[1]])
+    pd.testing.assert_series_equal(found["AA"], expected, check_names=False)
 
 
 def test_an_error_has_three_periods(study, make, asset) -> None:
@@ -616,11 +688,17 @@ def test_only_the_estimation_changes_with_a_model_that_reads_two_series(study, m
 
 def side(study, answer: str, first=(-0.1, -0.2, 0.0), second=(-0.1, -0.2, 0.0)) -> dict:
     """An answer of one analysis, with its two gaps and their intervals."""
-    test = [study.Comparison(*gap, 0.01, -1, 500) for gap in (first, second)]
+    test = [study.Comparison(*gap, 0.01, -1, 500, 0.0) for gap in (first, second)]
     return {"answer": answer, "tests": test}
 
 
-ANSWERS = ("not established", "worse", "improves, fragile", "improves, robust")
+ANSWERS = (
+    "inference not reliable",
+    "not established",
+    "worse",
+    "improves, fragile",
+    "improves, robust",
+)
 
 
 @pytest.mark.parametrize("main", [None, *ANSWERS])
@@ -631,8 +709,9 @@ def test_every_pair_of_answers_has_one_conclusion(study, main, filtered) -> None
     # Each rule as the protocol words it, without the order of the code.
     rules = {
         "not enough data": None in pair,
+        "inference not reliable": None not in pair and "inference not reliable" in pair,
         "not established": pair == {"not established"},
-        "fragile, depends on the suspect days": None not in pair
+        "fragile, depends on the suspect days": not pair & {None, "inference not reliable"}
         and len({answer.split(",")[0] for answer in pair}) == 2,
         "worse": pair == {"worse"},
         "improves, fragile": pair <= gains and "improves, fragile" in pair,
