@@ -142,22 +142,29 @@ class GARCHFit:
         known = len(self._result.conditional_volatility)
         if positive_integer("dates", dates) > known:
             raise ModelError(f"only {known} dates have a forecast")
-        simulated = self._simulated(horizon)
-        raw = self._result.forecast(horizon=1 if simulated else horizon, start=known - dates)
-        table: pd.DataFrame = raw.variance
-        if simulated:
-            draws = _shocks(
-                seed,
-                self.parameters.get("nu"),
-                (horizon - 1, positive_integer("simulations", simulations)),
-            )
-            table = pd.DataFrame(self._simulate(table.to_numpy(), draws), index=table.index)
-        return (table / SCALE**2).set_axis(columns, axis=1)
+        if not self._simulated(horizon):
+            raw = self._result.forecast(horizon=horizon, start=known - dates).variance
+            return (raw / SCALE**2).set_axis(columns, axis=1)
+        draws = _shocks(
+            seed,
+            self.parameters.get("nu"),
+            (horizon - 1, positive_integer("simulations", simulations)),
+        )
+        past = max(self._specification.lags) - 1
+        if dates > known - past:
+            raise ModelError(f"only {known - past} dates have a forecast beyond one step")
+        # The conditional volatility of ``arch`` starts from a mean that includes the later returns.
+        # Its forecasts of step 1 do not, and they are the variances of the next periods.
+        first = self._result.forecast(horizon=1, start=known - dates - past).variance
+        table = self._simulate(first.to_numpy(), past, draws) / SCALE**2
+        return pd.DataFrame(table, index=first.index[past:], columns=columns)
 
-    def _simulate(self, first: np.ndarray, draws: np.ndarray) -> np.ndarray:
+    def _simulate(self, first: np.ndarray, past: int, draws: np.ndarray) -> np.ndarray:
         """Mean variance at each step, from the variance of step 1 and a row of shocks per step.
 
-        Every date uses the same shocks, so two dates only differ by what was known.
+        ``first`` starts ``past`` periods before the first date, because the models with several
+        lags read these variances too. Every date uses the same shocks, so two dates only differ
+        by what was known.
         """
         raw = {str(key): float(value) for key, value in self._result.params.items()}
         alphas, gammas, betas = (_values(raw, name) for name in ("alpha", "gamma", "beta"))
@@ -167,17 +174,17 @@ class GARCHFit:
             return np.log(variance) if logarithmic else variance ** (delta / 2)
 
         # Column vectors hold what is known at each date, and row vectors the simulated shocks.
-        dates, known = len(first), len(self._result.conditional_volatility)
-        past = max(self._specification.lags) - 1
-        ends = range(known - past + 1, known + 1)
-        if past and ends[0] < dates:
-            raise ModelError(f"only {ends[0]} dates have a forecast beyond one step")
-        volatility = np.asarray(self._result.conditional_volatility)[:, None]
-        residuals = np.asarray(self._result.resid)[:, None] / volatility
-        levels = [level(volatility[end - dates : end] ** 2) for end in ends] + [level(first)]
-        shocks = [residuals[end - dates : end] for end in ends] + [row[None, :] for row in draws]
+        dates = len(first) - past
+        variances = [first[start : start + dates] for start in range(past + 1)]
+        levels = [level(variance) for variance in variances]
+        # A variance is known one period before the return that it describes.
+        residuals = np.asarray(self._result.resid)[len(self._result.resid) - len(first) + 1 :, None]
+        shocks = [
+            residuals[start : start + dates] / np.sqrt(variance)
+            for start, variance in enumerate(variances[:past])
+        ] + [row[None, :] for row in draws]
 
-        means = [first[:, 0]]
+        means = [variances[-1][:, 0]]
         for now in range(past, past + len(draws)):
             following = np.full((dates, 1), raw["omega"])
             for lag, beta in enumerate(betas):

@@ -5,7 +5,6 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from math import isclose
 
 import numpy as np
 import numpy.typing as npt
@@ -268,11 +267,15 @@ def _forecasts(
                 raise ModelError(f"expected {dates} dates and {horizon} steps, got {table.shape}")
             if not (np.isfinite(table) & (table > 0)).all():
                 raise ModelError("a forecast is not positive and finite")
-            # The later returns must not change a forecast made before them. Only step 1 is
-            # compared, because it is never simulated.
-            known = fitted.forecast(1).variance.iloc[0]
-            if not isclose(table[0, 0], known, rel_tol=1e-6):
-                raise ModelError("a rolling forecast uses returns that were not known yet")
+            # The later returns must not change a forecast made before them.
+            for date in sorted({0, dates // 2}):
+                known = fitted.apply(returns.iloc[begin : first + date]) if date else fitted
+                alone = known.rolling_forecast(horizon, 1).to_numpy(dtype=float)
+                if not np.allclose(table[date], alone, rtol=1e-6, atol=0):
+                    raise ModelError(
+                        "a rolling forecast uses returns that were not known yet, or changes from "
+                        "one call to the next"
+                    )
         except ModelError as error:
             error.add_note(f"{model.name}, estimated on returns up to {origin}")
             raise

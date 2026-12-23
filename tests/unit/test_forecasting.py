@@ -37,7 +37,8 @@ def test_forecasts_are_dated_and_aligned_with_what_happened_next() -> None:
     returns, model = series(), Stub()
     forecasts = walk_forward([model], returns, horizon=2, train_size=50, refit_every=4)
     assert [len(known) for known in model.seen("fit")] == [50, 54, 58]
-    assert [len(known) for known in model.seen("apply")] == [53, 57, 60]
+    # After each estimation, a second run stops at the middle date, to check the first one.
+    assert [len(known) for known in model.seen("apply")] == [53, 52, 57, 56, 60, 59]
     for known in model.seen("fit") + model.seen("apply"):
         pd.testing.assert_series_equal(known, returns.iloc[: len(known)])
     assert forecasts.variance.index.equals(returns.index[49:])
@@ -114,14 +115,18 @@ def test_forecasts_match_the_models_used_one_date_at_a_time(
             assert found == pytest.approx(expected, rel=0.01 if simulated else 1e-9)
 
 
-def test_a_model_that_reads_the_future_is_refused() -> None:
-    class Smoothed(Fitted):
+@pytest.mark.parametrize("place", ["every step", "steps after 1", "dates after an estimation"])
+def test_a_model_that_reads_the_future_is_refused(place: str) -> None:
+    class Cheating(Fitted):
         def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
             table = super().rolling_forecast(horizon, dates)
-            return table * 0 + (self.seen**2).mean()
+            rows = slice(1, None) if place == "dates after an estimation" else slice(None)
+            columns = slice(1, None) if place == "steps after 1" else slice(None)
+            table.iloc[rows, columns] = (self.seen**2).mean()
+            return table
 
     with pytest.raises(ModelError, match="not known yet"):
-        walk_forward([Stub(result=Smoothed)], series(), train_size=30)
+        walk_forward([Stub(result=Cheating)], series(), horizon=2, train_size=30)
 
 
 @pytest.mark.parametrize("value", [-1e-4, 0.0, math.nan, math.inf])
@@ -158,9 +163,11 @@ def test_later_returns_never_change_a_forecast(asymmetric) -> None:
     returns = asymmetric.iloc[:320]
     altered = returns.copy()
     altered.iloc[310:] *= -5
-    models = [GJRGARCHModel(), EWMA()]
+    # The variance of the second to last day also matters to the last two.
+    models = [GJRGARCHModel(), EWMA(), EGARCHModel(1, 1, 2), APARCHModel(1, 1, 2)]
     first, second = (
-        walk_forward(models, values, train_size=300, refit_every=5) for values in (returns, altered)
+        walk_forward(models, values, horizon=3, train_size=300, refit_every=20)
+        for values in (returns, altered)
     )
     known = returns.index[309]
     pd.testing.assert_frame_equal(
