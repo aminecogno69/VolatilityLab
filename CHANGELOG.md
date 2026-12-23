@@ -51,6 +51,13 @@ The API can change between minor versions until 1.0.
 - Daily bars that start inside a session of `24/7` or `24/5`, such as at 17:00 in New York, are refused.
   They end in the next session, and `as_of` showed them up to 21 hours too early. Date them by their
   end instead, with `stamped="end"`.
+- The last bar of an intraday file is left out when it spans the close and the file also has prices of
+  the night. The variance of the last session could contain a move that came after it.
+- Every estimated model can be pickled and copied, so it can come back from another process.
+- The models refuse a mean or a distribution that they do not document. `arch` accepted some of them,
+  such as `skewt`, but the simulated forecasts and the name of the model were then wrong.
+- Whole numbers of NumPy are accepted for a horizon or a window. A warning tells when the returns look
+  like percentages or prices.
 - `revise` no longer changes the past: a session that only a later import has is unknown before it. It
   refuses data that were revised themselves, instead of dropping their first version.
 

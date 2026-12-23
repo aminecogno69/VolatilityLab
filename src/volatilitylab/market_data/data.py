@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 
 from volatilitylab.core.calendars import TradingCalendar
+from volatilitylab.core.callers import caller_level
 from volatilitylab.core.errors import AssumptionWarning, DataError, DataQualityWarning
 from volatilitylab.core.forecasts import PERIODS_PER_YEAR
 from volatilitylab.core.timestamps import (
@@ -26,7 +27,6 @@ from volatilitylab.market_data.quality import QualityIssue, QualityReport, check
 from volatilitylab.market_data.tables import (
     VALUES,
     Side,
-    caller_level,
     check_side,
     nanoseconds,
     numbers,

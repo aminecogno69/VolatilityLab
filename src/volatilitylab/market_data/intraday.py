@@ -14,6 +14,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from volatilitylab.core.calendars import TradingCalendar
+from volatilitylab.core.callers import caller_level
 from volatilitylab.core.errors import DataError, DataQualityWarning
 from volatilitylab.core.timestamps import (
     check_range,
@@ -29,7 +30,6 @@ from volatilitylab.market_data.quality import PRICES, QualityReport, issue
 from volatilitylab.market_data.tables import (
     VALUES,
     Side,
-    caller_level,
     check_side,
     nanoseconds,
     numbers,
