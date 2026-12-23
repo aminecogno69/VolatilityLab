@@ -222,6 +222,12 @@ def test_the_rows_match_direct_comparisons(expanding: bool, script: ModuleType, 
         assert row["difference"] == pytest.approx(test.mean_difference)
         assert row["p_value"] == pytest.approx(test.p_value)
         assert row["confidence"] == part.confidence_set("mse").p_values["Stub"]
+        assert pd.isna(row["answer"])
+        judged = part.compare("Stub", "EWMA(0.94)")
+        row = results.loc[("range", 5, period, "qlike", "Stub")]
+        assert (row["answer"], row["memory"]) == (judged.answer, pytest.approx(judged.memory))
+        assert row["cautious_p_value"] == pytest.approx(judged.cautious.p_value)
+        assert row["blocks_p_value"] == pytest.approx(judged.blocks.p_value)
 
 
 def test_the_summary_counts_the_significant_gaps(script: ModuleType) -> None:
@@ -239,6 +245,27 @@ def test_the_summary_counts_the_significant_gaps(script: ModuleType) -> None:
     cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
     assert cells[0] == ["Model", "SPY"]
     assert cells[2:] == [["GARCH", "(1)"], ["Other", "+1 -0 (2)"], ["Third", "+0 -1 (1)"]]
+
+
+def test_the_second_summary_counts_the_answers_of_three_tests(script: ModuleType) -> None:
+    rows = [
+        ("GARCH", None, None),
+        ("Other", -0.1, "gap"),
+        ("Other", 0.1, "not reliable"),
+        ("Third", 0.1, "gap"),
+        ("Third", -0.1, "no gap"),
+    ]
+    results = pd.DataFrame(rows, columns=["model", "difference", "answer"])
+    lines = script.answers(results.assign(asset="SPY")).splitlines()
+    cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
+    assert cells[2:] == [["Other", "+1 -0 ?1"], ["Third", "+0 -1 ?0"]]
+
+
+def test_a_period_too_short_for_blocks_has_no_reliable_answer(script: ModuleType, sample) -> None:
+    forecasts = walk_forward([Stub(), EWMA()], sample.returns.iloc[:1420], horizon=21)
+    part = forecasts.evaluate()
+    assert len(part.forecasts) == 400  # fewer than 21 squared
+    assert script.judge(part, "Stub") == {"answer": "not reliable"}
 
 
 def test_the_report_names_the_failures(
