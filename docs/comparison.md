@@ -121,7 +121,8 @@ still finds a gap. The columns give the number of forecasts and the horizon:
 
 With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
 Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
-But the test has two weak points.
+But the test has two weak points. [Which test to trust](accuracy-tests.md) compares it with six others, and
+gives a rule for the gaps that matter.
 
 **Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
 Student t distribution with 3.2 degrees of freedom, close to the daily returns of bitcoin, and squared
@@ -132,7 +133,8 @@ p-value is even below 5% / 30 in 2% to 10% of cases, instead of 0.2%.
 [Frederiksen, Matsui and Pedersen (2026)](https://arxiv.org/abs/2605.16866) explain why, and propose a
 test that compares the whole sample with each of its short blocks. The script has it as `subsampling`.
 In the last line, it finds a gap in 3% to 4% of cases for the next day, but in more than 25% for the next
-21 days: its blocks must be much longer than the horizon.
+21 days: its blocks must be much longer than the horizon. `result.subsampling_test(first, second)` changes
+it for this reason, and finds a gap there in 4% to 9% of cases.
 
 **Errors that last.** In this table, the error of a forecaster halves in 7 days. When it lasts longer,
 the gaps between the losses last longer too, and the sample holds fewer independent ones than the test
@@ -145,7 +147,9 @@ believes. With normal shocks and errors of the same size:
 | 69 days             | 14.9%      | 13.4%       | 7.6%         | 15.5%        | 13.2%         | 8.8%           |
 
 So when the forecasts of two models stay apart for months, a p-value just below 5% is weak evidence
-too. The autocorrelation of the logarithm of their ratio shows how long they do.
+too. The autocorrelation of the logarithm of their ratio shows how long they do. With a precise measure,
+such as a realized variance, less noise hides these gaps, and the test is wrong up to 38% of the time.
+`degrees=8` corrects most of it, in `diebold_mariano` and in `confidence_set`.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):

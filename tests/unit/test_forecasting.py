@@ -4,17 +4,19 @@ import warnings
 import numpy as np
 import pandas as pd
 import pytest
-from scipy import stats
+from scipy import signal, stats
 from tests.helpers import Fitted, Stub, utc
 
 from volatilitylab import MarketData
 from volatilitylab.core import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.forecasting import (
+    Evaluation,
     diebold_mariano,
     model_confidence_set,
     range_variance,
     rescaled,
     squared_returns,
+    subsampling_test,
     walk_forward,
 )
 from volatilitylab.forecasting.accuracy import LOSSES
@@ -295,6 +297,54 @@ def test_diebold_mariano_rarely_separates_equal_forecasts(horizon: int) -> None:
     assert 0.03 < np.mean(rejected) < 0.075
 
 
+def test_fewer_cosines_allow_gaps_that_last() -> None:
+    """Each gap keeps 99% of the one before, so it needs 69 periods to halve."""
+    noise = np.random.default_rng(0).standard_normal((500, 2500))
+    gaps = signal.lfilter([1], [1, -0.99], noise, axis=1)[:, 500:]
+    found = {
+        degrees: np.mean(
+            [diebold_mariano(gap, 0 * gap, degrees=degrees).p_value < 0.05 for gap in gaps]
+        )
+        for degrees in (None, 8)
+    }
+    assert found[None] > 0.35
+    assert found[8] < 0.15
+
+
+def test_the_number_of_cosines_can_only_be_lowered() -> None:
+    first, second = np.random.default_rng(5).gamma(2, size=(2, 300))
+    waves = math.pi * (np.arange(1, 301) - 0.5) / 300
+    weights = [
+        math.sqrt(2 / 300) * math.fsum((first - second) * np.cos(term * waves))
+        for term in range(1, 9)
+    ]
+    error = math.sqrt(math.fsum(weight**2 for weight in weights) / 8 / 300)
+    test = diebold_mariano(first, second, horizon=5, degrees=8)
+    assert test.degrees == 8
+    assert test.statistic == pytest.approx((first - second).mean() / error, rel=1e-10)
+    assert test.p_value == pytest.approx(2 * stats.t.sf(abs(test.statistic), 8), rel=1e-10)
+    assert diebold_mariano(first, second, horizon=5, degrees=99) == diebold_mariano(
+        first, second, horizon=5
+    )
+    losses = pd.DataFrame({"A": first, "B": second})
+    assert model_confidence_set(losses, horizon=5, degrees=8).degrees == 8
+    assert model_confidence_set(losses, horizon=5, degrees=99).degrees == 17
+    for test_with in (
+        lambda degrees: diebold_mariano(first, second, degrees=degrees),
+        lambda degrees: model_confidence_set(losses, degrees=degrees),
+    ):
+        with pytest.raises(ModelError, match="degrees must be at least 4"):
+            test_with(3)
+
+
+def test_an_evaluation_can_use_fewer_cosines() -> None:
+    names = ("EWMA(0.94)", "HistoricalVolatility(5)")
+    result = walk_forward([EWMA(), HistoricalVolatility(5)], series(400), train_size=30).evaluate()
+    assert result.diebold_mariano(*names).degrees == 20
+    assert result.diebold_mariano(*names, degrees=8).degrees == 8
+    assert result.confidence_set(degrees=8).degrees == 8
+
+
 @pytest.mark.parametrize(("gap", "text"), [(1.0, "p < 0.001"), (0.0, "p = 0.")])
 def test_a_tiny_probability_is_not_shown_as_zero(gap: float, text: str) -> None:
     first, second = np.random.default_rng(2).standard_normal((2, 400))
@@ -343,6 +393,137 @@ def test_almost_identical_models_are_compared_like_the_others() -> None:
         found.append([pair.p_value, *(chosen.p_values[name] for name in "ABC")])
     assert 0.1 < min(found[0]) < 0.9
     assert found[1] == pytest.approx(found[0], abs=0.01)
+
+
+@pytest.mark.parametrize("loss", ["qlike", "mse"])
+@pytest.mark.parametrize(("horizon", "rescale"), [(1, False), (3, False), (3, True)])
+def test_each_period_takes_its_share_of_the_losses(loss: str, horizon: int, rescale: bool) -> None:
+    returns = series()
+    proxy = (returns**2 + 1e-4).rename("biased")
+    forecasts = walk_forward([EWMA(), HistoricalVolatility(5)], returns, horizon=3, train_size=30)
+    result = forecasts.evaluate(proxy, horizon=horizon, rescale=rescale)
+    shares = result.losses(loss, by_period=True)
+    assert shares.index.equals(returns.index[30:])
+    assert list(shares) == list(result.forecasts)
+
+    for model, known in result.forecasts.items():
+        expected = [0.0] * len(shares)
+        for date, forecast in enumerate(known):
+            used = slice(0, 30 + date)
+            factor = (returns**2).iloc[used].mean() / proxy.iloc[used].mean() if rescale else 1.0
+            for step in range(horizon):
+                happened = factor * proxy.iloc[30 + date + step]
+                expected[date + step] += LOSSES[loss](happened, forecast) / horizon
+        np.testing.assert_allclose(shares[model], expected, rtol=1e-12)
+    gaps = [table.iloc[:, 0] - table.iloc[:, 1] for table in (shares, result.losses(loss))]
+    assert gaps[0].sum() == pytest.approx(gaps[1].sum(), rel=1e-9)
+
+
+def test_a_part_of_the_forecasts_keeps_the_periods_that_they_cover() -> None:
+    models = [EWMA(), HistoricalVolatility(5)]
+    proxy = (series() ** 2 + 1e-4).rename("biased")
+    result = walk_forward(models, series(), horizon=3, train_size=30).evaluate(proxy, rescale=True)
+    part = result.between("2024-02-05", "2024-02-10")
+    assert len(part.forecasts) == 6
+    shares = part.losses(by_period=True)
+    assert shares.index.equals(series().index[36:44])
+    # Three forecasts cover these periods, and all of them were made in this part.
+    whole = result.losses(by_period=True)
+    pd.testing.assert_frame_equal(shares.iloc[2:6], whole.loc[shares.index[2:6]])
+
+
+def test_subsampling_matches_the_explicit_formula() -> None:
+    first, second = np.random.default_rng(3).standard_t(3, (2, 240))
+    first += 0.25
+
+    def ratio(values: np.ndarray) -> float:
+        return math.fsum(values) / math.sqrt(math.fsum(values**2))
+
+    length = int(3 * math.sqrt(240))
+    blocks = [ratio((first - second)[start : start + length]) for start in range(241 - length)]
+    whole = ratio(first - second)
+    beyond = min(sum(block <= whole for block in blocks), sum(block >= whole for block in blocks))
+    result = subsampling_test(first, second, first="A", second="B", loss="qlike")
+    assert result.p_value == pytest.approx(2 * (1 + beyond) / (1 + len(blocks)), rel=1e-12)
+    assert 0.001 < result.p_value < 0.5
+    assert result.mean_difference == pytest.approx((first - second).mean(), rel=1e-12)
+    assert (result.observations, result.block) == (240, length)
+    assert str(result) == (
+        f"A against B: QLIKE difference {result.mean_difference:+.4g}, p = {result.p_value:.3f} "
+        f"from blocks of {length} periods, 240 forecasts"
+    )
+    swapped = subsampling_test(second, first)
+    assert swapped.p_value == result.p_value
+    assert swapped.mean_difference == -result.mean_difference
+
+
+def test_subsampling_allows_a_gap_that_is_almost_always_small() -> None:
+    """The mean gap is zero, but it only shows once a rare and large value comes."""
+    rng = np.random.default_rng(0)
+    usual, blocks = 0, 0
+    for _ in range(400):
+        gaps = 2.5 - rng.pareto(1.4, 1000)
+        assert np.isfinite(gaps).all()
+        usual += diebold_mariano(gaps, np.zeros(1000)).p_value < 0.05
+        blocks += subsampling_test(gaps, np.zeros(1000)).p_value < 0.05
+    assert usual > 60
+    assert blocks < 32
+
+
+def test_subsampling_of_an_evaluation_uses_the_share_of_each_period() -> None:
+    returns = series(700)
+    forecasts = walk_forward([EWMA(), HistoricalVolatility(20)], returns, horizon=5, train_size=30)
+    result = forecasts.evaluate()
+    found = result.subsampling_test("EWMA(0.94)", "HistoricalVolatility(20)", "mse")
+    shares = result.losses("mse", by_period=True)
+    alone = subsampling_test(shares["EWMA(0.94)"], shares["HistoricalVolatility(20)"])
+    assert (found.p_value, found.block) == (alone.p_value, alone.block)
+    usual = result.diebold_mariano("EWMA(0.94)", "HistoricalVolatility(20)", "mse")
+    assert found.mean_difference == usual.mean_difference
+    assert found.observations == usual.observations == 666
+    assert (found.first, found.second, found.loss) == (usual.first, usual.second, "mse")
+    assert result.subsampling_test("EWMA(0.94)", "EWMA(0.94)").p_value == 1
+    with pytest.raises(ModelError, match="no model named 'GARCH'"):
+        result.subsampling_test("EWMA(0.94)", "GARCH")
+
+
+def test_subsampling_needs_long_blocks() -> None:
+    with pytest.raises(ModelError, match="224 periods are too few"):
+        subsampling_test(np.arange(224.0), np.zeros(224))
+    assert subsampling_test(np.arange(225.0), np.zeros(225)).block == 45
+    with pytest.raises(ModelError, match="finite"):
+        subsampling_test(np.full(300, np.nan), np.zeros(300))
+    with pytest.raises(ModelError, match="one loss per"):
+        subsampling_test(np.zeros(300), np.zeros(301))
+    models, names = [EWMA(), HistoricalVolatility(5)], ("EWMA(0.94)", "HistoricalVolatility(5)")
+    forecasts = walk_forward(models, series(451), horizon=21, train_size=30)
+    # Blocks of 61 periods do not hold three horizons of 21 periods.
+    with pytest.raises(ModelError, match="too few to test a horizon of 21"):
+        forecasts.evaluate().subsampling_test(*names)
+    assert forecasts.evaluate(horizon=20).subsampling_test(*names).block == 61
+
+
+def test_a_gap_that_never_changes_is_not_luck_for_the_blocks_either() -> None:
+    assert subsampling_test(np.ones(400), np.zeros(400)).p_value == pytest.approx(2 / 342)
+    assert subsampling_test(np.ones(400), np.ones(400)).p_value == 1
+    # Models that differ on ten days only: some blocks hold the whole gap, up to rounding.
+    for days in np.random.default_rng(0).normal(-1, 1, (300, 10)):
+        gaps = np.zeros(366)
+        gaps[200:210] = days
+        assert subsampling_test(gaps, np.zeros(366)).p_value > 0.05
+
+
+def test_an_evaluation_made_by_hand_needs_the_proxy_of_each_period() -> None:
+    models, names = [EWMA(), HistoricalVolatility(5)], ("EWMA(0.94)", "HistoricalVolatility(5)")
+    forecasts = walk_forward(models, series(400), horizon=2, train_size=30)
+    for horizon in (1, 2):
+        whole = forecasts.evaluate(horizon=horizon)
+        fields = ("forecasts", "realized", "horizon", "train_size", "expanding", "refit_every")
+        given = {field: getattr(whole, field) for field in fields}
+        alone = Evaluation(**given, periods_per_year=None)
+        assert alone.diebold_mariano(*names) == whole.diebold_mariano(*names)
+        with pytest.raises(ModelError, match="proxy of each period"):
+            alone.losses(by_period=True)
 
 
 def test_identical_models_stay_or_leave_the_confidence_set_together() -> None:

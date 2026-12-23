@@ -21,6 +21,9 @@ Loss = Literal["qlike", "mse"]
 FloatArray = npt.NDArray[np.float64]
 
 MINIMUM_DEGREES = 4
+# Subsampling test: length of a block in square roots of the number of periods, and number of
+# blocks that the sample must hold without overlap.
+BLOCK_LENGTH, MINIMUM_BLOCKS = 3, 5
 
 
 def qlike(realized: Any, forecast: Any) -> Any:
@@ -57,10 +60,9 @@ class DieboldMariano:
     degrees: int
 
     def __str__(self) -> str:
-        probability = "p < 0.001" if self.p_value < 0.001 else f"p = {self.p_value:.3f}"
         return (
             f"{self.first} against {self.second}: {self.loss.upper()} difference "
-            f"{self.mean_difference:+.4g}, t = {self.statistic:.2f}, {probability}, "
+            f"{self.mean_difference:+.4g}, t = {self.statistic:.2f}, {_shown(self.p_value)}, "
             f"{self.observations} forecasts"
         )
 
@@ -73,6 +75,7 @@ def diebold_mariano(
     first: str = "first",
     second: str = "second",
     loss: str = "loss",
+    degrees: int | None = None,
 ) -> DieboldMariano:
     """Test whether two series of losses, one per forecast date, have the same mean.
 
@@ -83,8 +86,9 @@ def diebold_mariano(
     from a Student t distribution with ``B`` degrees of freedom, and is 1 for models with the same
     losses.
 
-    The test needs losses with a finite variance. With very extreme returns, a p-value just below
-    5% is weak evidence.
+    The test needs gaps that do not last too long, and with a finite variance. When the gaps keep
+    the same sign for months, try ``degrees=8``. When returns are very extreme, try
+    :func:`subsampling_test`.
 
     Args:
         first_losses: Losses of the first model, in time order.
@@ -93,18 +97,15 @@ def diebold_mariano(
         first: Name of the first model.
         second: Name of the second model.
         loss: Name of the loss.
+        degrees: Largest value of ``B``, at least 4. A smaller one allows gaps that last longer,
+            and finds fewer real gaps.
 
     Raises:
         ModelError: The losses cannot be compared, or there are too few of them.
     """
-    one, two = (np.asarray(values, dtype=float) for values in (first_losses, second_losses))
-    if one.ndim != 1 or one.shape != two.shape:
-        raise ModelError("both models need one loss per forecast, on the same dates")
-    difference = one - two
-    if not np.isfinite(difference).all():
-        raise ModelError("losses must be finite")
-    cosines = _cosines(difference, horizon)
-    count, degrees = len(difference), len(cosines)
+    difference = _difference(first_losses, second_losses)
+    cosines = _cosines(difference, horizon, degrees)
+    count, used = len(difference), len(cosines)
     mean = float(difference.mean())
     error = sqrt(float(np.mean(cosines**2)) / count)
     constant = copysign(inf, mean) if mean else 0.0  # The gap never changes.
@@ -115,9 +116,84 @@ def diebold_mariano(
         loss=loss,
         mean_difference=mean,
         statistic=statistic,
-        p_value=float(2 * scipy.stats.t.sf(abs(statistic), degrees)),
+        p_value=float(2 * scipy.stats.t.sf(abs(statistic), used)),
         observations=count,
-        degrees=degrees,
+        degrees=used,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SubsamplingTest:
+    """Test that two models have the same expected loss, which allows extreme returns.
+
+    A negative ``mean_difference`` favours the first model. ``block`` is the number of periods in
+    each block that the whole sample is compared with.
+    """
+
+    first: str
+    second: str
+    loss: str
+    mean_difference: float
+    p_value: float
+    observations: int
+    block: int
+
+    def __str__(self) -> str:
+        return (
+            f"{self.first} against {self.second}: {self.loss.upper()} difference "
+            f"{self.mean_difference:+.4g}, {_shown(self.p_value)} from blocks of {self.block} "
+            f"periods, {self.observations} forecasts"
+        )
+
+
+def subsampling_test(
+    first_losses: npt.ArrayLike,
+    second_losses: npt.ArrayLike,
+    *,
+    horizon: int = 1,
+    first: str = "first",
+    second: str = "second",
+    loss: str = "loss",
+) -> SubsamplingTest:
+    """Test whether two series of losses, one per period, have the same mean.
+
+    The sum of the gaps, divided by the root of the sum of their squares, is compared with the
+    same ratio on every block of ``3 * n ** 0.5`` consecutive periods. No variance is estimated,
+    so it can be infinite, and gaps that last stay together in the blocks. This is the test of
+    Frederiksen, Matsui and Pedersen (2026), with blocks twice as long.
+
+    It is safer than :func:`diebold_mariano` when returns are extreme or when gaps last, and it
+    misses more real gaps. With ``mse``, it finds almost none.
+
+    Args:
+        first_losses: Losses of the first model, in time order.
+        second_losses: Losses of the second model, on the same periods.
+        horizon: Number of periods covered by each forecast. The losses must then be the shares
+            of each period, as in :meth:`Evaluation.losses`, and not overlap.
+        first: Name of the first model.
+        second: Name of the second model.
+        loss: Name of the loss.
+
+    Raises:
+        ModelError: The losses cannot be compared, or there are too few of them.
+    """
+    difference = _difference(first_losses, second_losses)
+    count, root = len(difference), sqrt(len(difference))
+    if root < MINIMUM_BLOCKS * BLOCK_LENGTH or root < positive_integer("horizon", horizon):
+        raise ModelError(f"{count} periods are too few to test a horizon of {horizon} with blocks")
+    length = int(BLOCK_LENGTH * root)
+    whole = _ratio(difference)
+    blocks = _ratio(np.lib.stride_tricks.sliding_window_view(difference, length))
+    rounding = 1e-9
+    beyond = min((blocks <= whole + rounding).sum(), (blocks >= whole - rounding).sum())
+    return SubsamplingTest(
+        first=first,
+        second=second,
+        loss=loss,
+        mean_difference=float(difference.mean()),
+        p_value=min(1.0, float(2 * (1 + beyond) / (1 + len(blocks)))),
+        observations=count,
+        block=length,
     )
 
 
@@ -155,6 +231,7 @@ def model_confidence_set(
     loss: str = "loss",
     seed: int = 0,
     simulations: int = 10_000,
+    degrees: int | None = None,
 ) -> ModelConfidenceSet:
     """Find the models that could be the best one, as Hansen, Lunde and Nason (2011).
 
@@ -170,6 +247,7 @@ def model_confidence_set(
         loss: Name of the loss.
         seed: Seed of the simulation.
         simulations: Number of simulated samples.
+        degrees: Largest number of cosines, as in :func:`diebold_mariano`.
 
     Raises:
         ModelError: The losses cannot be compared, or there are too few of them.
@@ -185,13 +263,13 @@ def model_confidence_set(
     names = [[str(losses.columns[place]) for place in places] for places in twins.values()]
     values = values[:, [places[0] for places in twins.values()]]
     count, models = values.shape
-    cosines = _cosines(values - values.mean(axis=1, keepdims=True), horizon) / sqrt(count)
-    degrees = len(cosines)
+    cosines = _cosines(values - values.mean(axis=1, keepdims=True), horizon, degrees)
+    cosines, used = cosines / sqrt(count), len(cosines)
     observed = _gaps(values.mean(axis=0), cosines)
 
     # Without any real gap, the mean and the cosines are draws of the same normal distribution.
-    _, scales, axes = np.linalg.svd(cosines / sqrt(degrees), full_matrices=False)
-    size = (positive_integer("simulations", simulations), degrees + 1, len(scales))
+    _, scales, axes = np.linalg.svd(cosines / sqrt(used), full_matrices=False)
+    size = (positive_integer("simulations", simulations), used + 1, len(scales))
     draws = np.random.default_rng(seed).standard_normal(size) @ (scales[:, None] * axes)
     luck = _gaps(draws[:, 0], draws[:, 1:])
 
@@ -211,17 +289,44 @@ def model_confidence_set(
         level=level,
         p_values=MappingProxyType(dict(reversed(p_values.items()))),
         observations=count,
-        degrees=degrees,
+        degrees=used,
     )
 
 
-def _cosines(losses: FloatArray, horizon: int) -> FloatArray:
+def _shown(p_value: float) -> str:
+    """A probability as text, and never as zero."""
+    return "p < 0.001" if p_value < 0.001 else f"p = {p_value:.3f}"
+
+
+def _difference(first_losses: npt.ArrayLike, second_losses: npt.ArrayLike) -> FloatArray:
+    """Gap between two series of losses."""
+    one, two = (np.asarray(values, dtype=float) for values in (first_losses, second_losses))
+    if one.ndim != 1 or one.shape != two.shape:
+        raise ModelError("both models need one loss per forecast, on the same dates")
+    difference: FloatArray = one - two
+    if not np.isfinite(difference).all():
+        raise ModelError("losses must be finite")
+    return difference
+
+
+def _ratio(gaps: FloatArray) -> FloatArray:
+    """Sum of the last axis, divided by the root of its sum of squares."""
+    size = np.sqrt(np.einsum("...i,...i", gaps, gaps))
+    ratio: FloatArray = np.divide(gaps.sum(axis=-1), size, np.zeros_like(size), where=size > 0)
+    return ratio
+
+
+def _cosines(losses: FloatArray, horizon: int, most: int | None) -> FloatArray:
     """Slow cosine components of the losses, whose mean square is their long-run variance."""
     count = len(losses)
     longest = 2 * positive_integer("horizon", horizon)
     degrees = min(int(0.4 * count ** (2 / 3)), count // longest)
     if degrees < MINIMUM_DEGREES:
         raise ModelError(f"{count} forecasts are too few to test a horizon of {horizon}")
+    if most is not None:
+        if positive_integer("degrees", most) < MINIMUM_DEGREES:
+            raise ModelError(f"degrees must be at least {MINIMUM_DEGREES}")
+        degrees = min(degrees, most)
     components: FloatArray = scipy.fft.dct(losses, axis=0, norm="ortho")
     return components[1 : degrees + 1]
 

@@ -27,6 +27,11 @@ The API can change between minor versions until 1.0.
 - The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
   boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
   the small sample correction of the test, and how often it finds a gap that does not exist.
+- `subsampling_test` is a second test of accuracy, for extreme returns, and `degrees=8` makes the
+  Diebold-Mariano test and the confidence set allow gaps that last for months. The usual tests do not
+  change. A new page of the documentation compares seven tests on invented markets, with their false gaps
+  and the real ones that they miss.
+- `losses(loss, by_period=True)` shares the loss of each forecast between the periods that it covers.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
 - EGARCH and APARCH with several lags no longer use the mean of later returns when `rolling_forecast`

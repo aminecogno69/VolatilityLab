@@ -9,6 +9,7 @@ how often the confidence set loses one of six. docs/comparison.md explains the r
 about a minute and downloads nothing.
 """
 
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
 from itertools import product
 
@@ -39,6 +40,54 @@ FORECASTERS = {
 REMAINS = {"7 days": 0.9, "23 days": 0.97, "69 days": 0.99}
 
 
+def simulate(
+    rng: np.random.Generator,
+    forecasters: Sequence[tuple[float, float]],
+    size: int,
+    horizon: int,
+    *,
+    shocks: str = "Normal",
+    halving: str = "7 days",
+    markets: int = MARKETS,
+    prices: int = 1,
+) -> tuple[FloatArray, FloatArray]:
+    """Measured variance of each day, and mean variance that each forecaster expects before it.
+
+    The variance follows a GARCH(1,1). The measure is the squared return of the day, or the
+    realized variance of several returns in the day. The first axis of the forecasts has one row
+    per forecaster. The last axis of both arrays has one column per market.
+    """
+    mean, deviation = np.array(forecasters).T[:, :, None]
+    remains = REMAINS[halving]
+    fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
+    variance = np.ones(markets)
+    error = deviation * rng.standard_normal((len(forecasters), markets))
+    measured, forecasts = [], []
+    for _ in range(WARM_UP + size + horizon):
+        forecasts.append((1 + fall * (variance - 1)) * np.exp(mean + error))
+        if shocks == "Normal":
+            shock = rng.standard_normal(markets)
+        else:
+            shock = rng.standard_t(FREEDOM, markets) * np.sqrt(1 - 2 / FREEDOM)
+        square = variance * shock**2
+        if prices > 1:
+            measured.append(variance * rng.chisquare(prices, markets) / prices)
+        else:
+            measured.append(square)
+        variance = 1 - ARCH - GARCH + ARCH * square + GARCH * variance
+        fresh = np.sqrt(1 - remains**2) * deviation * rng.standard_normal(error.shape)
+        error = remains * error + fresh
+    known = np.stack(forecasts[WARM_UP : WARM_UP + size], axis=1)
+    return np.array(measured[WARM_UP:]), known
+
+
+def ahead(measured: FloatArray, size: int, horizon: int) -> FloatArray:
+    """Mean of the measure over the days that each forecast covers."""
+    total = np.cumsum([np.zeros(measured.shape[1]), *measured], axis=0)
+    mean: FloatArray = (total[horizon:] - total[:-horizon])[:size] / horizon
+    return mean
+
+
 def losses(
     size: int,
     horizon: int,
@@ -48,29 +97,12 @@ def losses(
     pairs: int = 1,
     markets: int = MARKETS,
 ) -> FloatArray:
-    """QLIKE of each forecaster, at each date of each market. The variance follows a GARCH(1,1)."""
+    """QLIKE of each forecaster, at each date of each market."""
     case = SHOCKS.index(shocks), list(FORECASTERS).index(pair)
     rng = np.random.default_rng([size, horizon, *case])
-    mean, deviation = np.array(FORECASTERS[pair] * pairs).T[:, :, None]
-    remains = REMAINS[halving]
-    fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
-    variance = np.ones(markets)
-    error = deviation * rng.standard_normal((2 * pairs, markets))
-    squares, forecasts = [], []
-    for _ in range(WARM_UP + size + horizon):
-        forecasts.append((1 + fall * (variance - 1)) * np.exp(mean + error))
-        if shocks == "Normal":
-            shock = rng.standard_normal(markets)
-        else:
-            shock = rng.standard_t(FREEDOM, markets) * np.sqrt(1 - 2 / FREEDOM)
-        squares.append(variance * shock**2)
-        variance = 1 - ARCH - GARCH + ARCH * squares[-1] + GARCH * variance
-        fresh = np.sqrt(1 - remains**2) * deviation * rng.standard_normal(error.shape)
-        error = remains * error + fresh
-    total = np.cumsum([np.zeros(markets), *squares[WARM_UP:]], axis=0)
-    realized = (total[horizon:] - total[:-horizon])[:size] / horizon
-    known = np.stack(forecasts[WARM_UP : WARM_UP + size], axis=1)
-    found: FloatArray = qlike(realized, known)
+    chosen = {"shocks": shocks, "halving": halving, "markets": markets}
+    measured, known = simulate(rng, FORECASTERS[pair] * pairs, size, horizon, **chosen)
+    found: FloatArray = qlike(ahead(measured, size, horizon), known)
     return found
 
 

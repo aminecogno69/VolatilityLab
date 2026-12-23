@@ -18,8 +18,10 @@ from volatilitylab.forecasting.accuracy import (
     DieboldMariano,
     Loss,
     ModelConfidenceSet,
+    SubsamplingTest,
     diebold_mariano,
     model_confidence_set,
+    subsampling_test,
 )
 from volatilitylab.forecasting.proxies import squared_returns
 
@@ -37,6 +39,8 @@ class Evaluation:
 
     ``forecasts`` has one column per model and ``realized`` holds the proxy. Both are mean
     variances per period over the horizon, indexed by the last return a forecast could use.
+    ``measured`` holds the proxy of each period that the forecasts cover, and ``factors`` what
+    multiplied it for each forecast, if it was rescaled.
     """
 
     forecasts: pd.DataFrame
@@ -46,26 +50,58 @@ class Evaluation:
     expanding: bool
     refit_every: int
     periods_per_year: int | None
+    measured: pd.Series | None = None
+    factors: pd.Series | None = None
 
     def between(self, start: str | None = None, end: str | None = None) -> Evaluation:
         """Keep the forecasts made from ``start`` to ``end``, both included."""
         forecasts = self.forecasts.loc[start:end]
         if forecasts.empty:
             raise ModelError(f"no forecast was made from {start} to {end}")
-        return replace(self, forecasts=forecasts, realized=self.realized.loc[start:end])
+        measured, factors = self.measured, self.factors
+        if measured is not None:
+            position = self.forecasts.index.get_indexer(forecasts.index[:1])[0]
+            measured = measured.iloc[position : position + len(forecasts) + self.horizon - 1]
+        return replace(
+            self,
+            forecasts=forecasts,
+            realized=self.realized.loc[start:end],
+            measured=measured,
+            factors=None if factors is None else factors.loc[start:end],
+        )
 
     @property
     def proxy(self) -> str:
         """Name of the proxy the forecasts are compared with."""
         return str(self.realized.name)
 
-    def losses(self, loss: Loss = "qlike") -> pd.DataFrame:
-        """Loss of each forecast, with ``qlike`` or ``mse``."""
+    def losses(self, loss: Loss = "qlike", *, by_period: bool = False) -> pd.DataFrame:
+        """Loss of each forecast, with ``qlike`` or ``mse``.
+
+        With ``by_period``, there is one row per period instead. Each forecast gives an equal
+        share of its loss to every period that it covers, measured on this period alone. The
+        gaps between models keep the same sum, but horizons no longer make them overlap.
+        """
         if loss not in LOSSES:
             raise ModelError(f"unknown loss {loss!r}, use one of {sorted(LOSSES)}")
-        realized = self.realized.to_numpy()[:, None]
-        table: pd.DataFrame = LOSSES[loss](realized, self.forecasts)
-        return table
+        if not by_period:
+            realized = self.realized.to_numpy()[:, None]
+            table: pd.DataFrame = LOSSES[loss](realized, self.forecasts)
+            return table
+        if self.measured is None:
+            raise ModelError("this evaluation does not hold the proxy of each period")
+        ahead = np.lib.stride_tricks.sliding_window_view(self.measured.to_numpy(), self.horizon)
+        if self.factors is not None:
+            ahead = ahead * self.factors.to_numpy()[:, None]
+        periods = np.add.outer(np.arange(len(ahead)), np.arange(self.horizon)).ravel()
+        shares = {
+            model: LOSSES[loss](ahead, forecast.to_numpy()[:, None]).ravel() / self.horizon
+            for model, forecast in self.forecasts.items()
+        }
+        return pd.DataFrame(
+            {model: np.bincount(periods, share) for model, share in shares.items()},
+            index=self.measured.index,
+        )
 
     def scores(self) -> pd.DataFrame:
         """Average errors, best QLIKE first.
@@ -86,11 +122,15 @@ class Evaluation:
         )
         return table.sort_values("qlike")
 
-    def diebold_mariano(self, first: str, second: str, loss: Loss = "qlike") -> DieboldMariano:
-        """Test whether two models have the same expected loss."""
-        unknown = [name for name in (first, second) if name not in self.forecasts]
-        if unknown:
-            raise ModelError(f"no model named {unknown[0]!r}, use one of {list(self.forecasts)}")
+    def diebold_mariano(
+        self, first: str, second: str, loss: Loss = "qlike", *, degrees: int | None = None
+    ) -> DieboldMariano:
+        """Test whether two models have the same expected loss.
+
+        ``degrees=8`` gives fewer false gaps when the gaps between two models last for months,
+        but misses more real ones.
+        """
+        self._check_names(first, second)
         losses = self.losses(loss)
         return diebold_mariano(
             losses[first],
@@ -99,11 +139,44 @@ class Evaluation:
             first=first,
             second=second,
             loss=loss,
+            degrees=degrees,
         )
 
-    def confidence_set(self, loss: Loss = "qlike", level: float = 0.90) -> ModelConfidenceSet:
-        """Find the models that could be the best one."""
-        return model_confidence_set(self.losses(loss), horizon=self.horizon, level=level, loss=loss)
+    def subsampling_test(self, first: str, second: str, loss: Loss = "qlike") -> SubsamplingTest:
+        """Test whether two models have the same expected loss, even with extreme returns.
+
+        This second opinion on :meth:`diebold_mariano` gives fewer false gaps when returns are
+        extreme or when gaps last, but misses more real ones. It uses the losses of each period.
+        """
+        self._check_names(first, second)
+        shares = self.losses(loss, by_period=True)
+        found = subsampling_test(
+            shares[first],
+            shares[second],
+            horizon=self.horizon,
+            first=first,
+            second=second,
+            loss=loss,
+        )
+        losses = self.losses(loss)
+        difference = float((losses[first] - losses[second]).mean())
+        return replace(found, mean_difference=difference, observations=len(losses))
+
+    def confidence_set(
+        self, loss: Loss = "qlike", level: float = 0.90, *, degrees: int | None = None
+    ) -> ModelConfidenceSet:
+        """Find the models that could be the best one.
+
+        ``degrees`` has the same role as in :meth:`diebold_mariano`.
+        """
+        return model_confidence_set(
+            self.losses(loss), horizon=self.horizon, level=level, loss=loss, degrees=degrees
+        )
+
+    def _check_names(self, *names: str) -> None:
+        unknown = [name for name in names if name not in self.forecasts]
+        if unknown:
+            raise ModelError(f"no model named {unknown[0]!r}, use one of {list(self.forecasts)}")
 
     def __str__(self) -> str:
         dates = [_date(self.forecasts.index[position]) for position in (0, -1)]
@@ -172,10 +245,11 @@ class RollingForecasts:
         measured = _measured(proxy, self.returns.index)
         windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
         realized = windows[self.train_size :].mean(axis=1)
-        name = measured.name
+        name, factors = measured.name, None
         if rescale:
             level = self._past_mean(self.returns**2) / self._past_mean(measured)
-            realized = realized * level.to_numpy()[: len(realized)]
+            factors = level.iloc[: len(realized)]
+            realized = realized * factors.to_numpy()
             name = f"{name}, rescaled before each forecast"
         known = self.variance.iloc[: len(realized)]
         return Evaluation(
@@ -191,6 +265,8 @@ class RollingForecasts:
             expanding=self.expanding,
             refit_every=self.refit_every,
             periods_per_year=annualisation(self.returns),
+            measured=measured.iloc[self.train_size :],
+            factors=factors,
         )
 
     def _past_mean(self, values: pd.Series) -> pd.Series:
