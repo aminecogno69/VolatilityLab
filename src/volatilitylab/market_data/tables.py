@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
+from typing import Literal
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from volatilitylab.core.errors import DataError
+
+Side = Literal["start", "end"]
 
 VALUES = ["open", "high", "low", "close", "volume"]
 DATE_NAMES = ("date", "datetime", "timestamp", "time", "open_time", "session")
@@ -24,6 +28,17 @@ def caller_level() -> int:
     ):
         level, frame = level + 1, frame.f_back
     return level
+
+
+def check_side(stamped: str) -> None:
+    """Refuse anything but the two sides of a bar."""
+    if stamped not in ("start", "end"):
+        raise DataError(f"stamped must be 'start' or 'end', got {stamped!r}")
+
+
+def nanoseconds(times: pd.Series | pd.Index) -> npt.NDArray[np.int64]:
+    """Times as whole numbers, to compare and search them quickly."""
+    return pd.DatetimeIndex(times).as_unit("ns").asi8
 
 
 def renamed(frame: pd.DataFrame, columns: Mapping[str, str] | None) -> pd.DataFrame:

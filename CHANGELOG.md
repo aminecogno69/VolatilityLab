@@ -14,6 +14,13 @@ The API can change between minor versions until 1.0.
   they learned. It needs the new extra `volatilitylab[ml]`.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
+- Daily bars of futures that are dated by the time when their session opens, the evening before, get
+  the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
+  early.
+- `MarketData` takes `stamped`, which tells whether each date is the start or the end of its session.
+  Dates at midnight UTC give a warning without it on a market that never closes, because they could be
+  both.
+- `revise` no longer changes the past: a session that only a later import has is unknown before it.
 
 ## 0.2.0 (2026-12-22)
 
