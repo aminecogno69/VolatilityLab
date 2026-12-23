@@ -87,16 +87,31 @@ def test_subsampling_compares_the_sample_with_its_blocks(
     assert expected[5] == 0
 
 
+def test_rounding_never_makes_a_tie_clear(script: ModuleType) -> None:
+    """Models that differ on ten days only: 19 of the 339 blocks hold the whole gap."""
+    for days in np.random.default_rng(0).normal(-1, 1, (300, 10)):
+        gaps = np.zeros((366, 1))
+        gaps[200:210, 0] = days
+        assert script.subsampling(gaps).item() == 0
+
+
 @pytest.mark.skipif(not (ROOT / "docs").exists(), reason="needs the docs")
 def test_the_docs_give_the_results_of_the_simulations(script: ModuleType) -> None:
     page = (ROOT / "docs/comparison.md").read_text(encoding="utf-8")
-    alarms, lost = tables(page)
+    alarms, lasting, lost = tables(page)
     cases = [", ".join(case) for case in product(script.SHOCKS, script.FORECASTERS)]
     assert list(alarms.index) == list(lost.index) == cases
     for shocks, pair in product(script.SHOCKS, script.FORECASTERS):
         found = script.alarms(365, 5, shocks, pair)
         text = alarms.loc[f"{shocks}, {pair}", "365, 5 days"]
         assert found["Cosines, as here"] == pytest.approx(float(text.strip("%")) / 100, abs=0.01)
+    # The level that Holm's correction asks for the smallest of 30 p-values.
+    assert 0.02 < found["Cosines, as here, at the level of 5% / 30"] < 0.1
+    assert list(lasting.index) == list(script.REMAINS)
+    assert list(lasting.iloc[0]) == list(alarms.iloc[0])
+    found = script.alarms(365, 1, *cases[0].split(", "), "69 days")
+    text = lasting.loc["69 days", "365, 1 day"]
+    assert found["Cosines, as here"] == pytest.approx(float(text.strip("%")) / 100, abs=0.02)
     found = script.lost(365, 1, "Extreme", "one noisy, one 27% too low")
     text = lost.loc["Extreme, one noisy, one 27% too low", "365, 1 day"]
     assert found == pytest.approx(float(text.strip("%")) / 100, abs=0.03)

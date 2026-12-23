@@ -66,6 +66,10 @@ gives it the level of the squared returns. Each forecast has its own factor: the
 divided by the mean of the proxy, over the last `train_size` returns known at that date, or over every
 past return if `expanding`. A later price never changes the score of an earlier forecast.
 
+This factor comes from squared returns, so it is noisy too. `HARModel` multiplies its forecasts by
+almost the same one. The comparison then hides a part of its error on the level, and favours it a
+little, mostly when returns are extreme. So look at squared returns first: they need no factor.
+
 `rescaled(proxy, returns)` uses one factor for every date instead, as
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889) do.
 This factor also depends on the returns that come after a forecast, so it can favour a model when the
@@ -114,18 +118,33 @@ still finds a gap. The columns give the number of forecasts and the horizon:
 | Extreme, errors of the same size    | 4.2%       | 4.2%        | 4.7%         | 3.4%         | 4.0%          | 3.4%           |
 | Extreme, one noisy, one 27% too low | 14.9%      | 18.9%       | 26.6%        | 14.3%        | 17.0%         | 24.9%          |
 
-With normal shocks, the test stays close to 5%. In the first line, a more common choice, the Bartlett
-kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
+With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
+Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
+But the test has two weak points.
 
-**Extreme returns are the weak point.** The test needs losses with a finite variance. Here, the extreme
-shocks follow a Student t distribution with 3.2 degrees of freedom, close to the daily returns of
-bitcoin, and squared returns then have no finite variance. When one model is noisy and the other one is
-too low, the test finds a gap far too often, and more forecasts do not help. So with such returns, a
-p-value just below 5% is weak evidence.
+**Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
+Student t distribution with 3.2 degrees of freedom, close to the daily returns of bitcoin, and squared
+returns then have no finite variance. When one model is noisy and the other one is too low, the test
+finds a gap far too often, and more forecasts do not help. So with such returns, a p-value just below
+5% is weak evidence. A correction for many comparisons does not solve this: in the last line, the
+p-value is even below 5% / 30 in 2% to 10% of cases, instead of 0.2%.
 [Frederiksen, Matsui and Pedersen (2026)](https://arxiv.org/abs/2605.16866) explain why, and propose a
 test that compares the whole sample with each of its short blocks. The script has it as `subsampling`.
 In the last line, it finds a gap in 3% to 4% of cases for the next day, but in more than 25% for the next
 21 days: its blocks must be much longer than the horizon.
+
+**Errors that last.** In this table, the error of a forecaster halves in 7 days. When it lasts longer,
+the gaps between the losses last longer too, and the sample holds fewer independent ones than the test
+believes. With normal shocks and errors of the same size:
+
+| The errors halve in | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| 7 days              | 4.8%       | 4.7%        | 4.3%         | 5.3%         | 5.0%          | 5.1%           |
+| 23 days             | 7.4%       | 6.2%        | 4.8%         | 7.4%         | 6.3%          | 5.3%           |
+| 69 days             | 14.9%      | 13.4%       | 7.6%         | 15.5%        | 13.2%         | 8.8%           |
+
+So when the forecasts of two models stay apart for months, a p-value just below 5% is weak evidence
+too. The autocorrelation of the logarithm of their ratio shows how long they do.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
