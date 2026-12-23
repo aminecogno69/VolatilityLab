@@ -38,10 +38,11 @@ inference is not reliable when:**
 3. one of the three tests finds a gap at 5% and another one does not.
 
 **These criteria can show that an inference is not reliable. They never prove that it is.** A gap describes
-the period studied. On invented markets whose volatility takes a new level every two years, usual models
-that are equally good in the long run still pass them with a false gap in 13% to 16% of cases, and in 42% for
-the worst pair. Nothing in the sample can show it, because the sample holds too few of these changes. So
-before you say that a model is better in general, look for the same gap in other periods and on other assets.
+the period studied. Take invented markets whose volatility gets a new level every two years, and usual models
+that are equally good in the long run. When `compare` gives an answer there, it is a false gap in 31% to 51%
+of cases, and in up to 75% for the worst pair. Nothing in the sample can show it, because the sample holds too
+few of these changes. So before you say that a model is better in general, look for the same gap in other
+periods and on other assets.
 
 This caution has a cost. With a real gap of three standard errors, the usual test finds it in 85% of cases,
 and the three together in 58%.
@@ -95,7 +96,8 @@ and the self-normalized statistic is the one of
 - **Longer blocks.** They have `3 * n ** 0.5` days instead of half of that, for the reasons given
   [below](#the-length-of-the-blocks).
 
-It needs at least 225 forecasts, and at least the square of the horizon: 441 for 21 days.
+It needs at least 225 periods, and at least the square of the horizon. For 21 days, this is 441 periods, so 421
+forecasts. With fewer of them, `subsampling_test` and `compare` raise a `ModelError`.
 
 ## False gaps
 
@@ -192,30 +194,33 @@ When the errors of the models last for months, the three tests are wrong togethe
 slowly: to come back close to 5%, the sample must hold about sixty times the time that the errors need to
 halve. Large surprises hide the problem, as the noise of squared returns does.
 
-The second criterion sees it in the forecasts themselves. With the same markets and the criteria, what remains is:
+The second criterion sees it in the forecasts themselves, and refuses to conclude. With 1,000 forecasts, the
+criteria refuse 33% to 36% of the cases where errors halve in 23 days, and 90% at 69 days. With 4,000 forecasts,
+they refuse at most 1% and 19%.
 
-| Surprises, errors halve in | 500, 1 day | 1,000, 1 day | 2,000, 1 day | 4,000, 1 day | 500, 21 days | 1,000, 21 days | 2,000, 21 days | 4,000, 21 days |
-| -------------------------- | ---------- | ------------ | ------------ | ------------ | ------------ | -------------- | -------------- | -------------- |
-| Normal, 7 days             | 0.0%       | 3.5%         | 2.5%         | 3.0%         | 0.0%         | 3.3%           | 3.1%           | 2.4%           |
-| Normal, 23 days            | 0.0%       | 5.5%         | 4.9%         | 3.9%         | 0.0%         | 2.1%           | 3.0%           | 3.6%           |
-| Normal, 69 days            | 0.0%       | 3.5%         | 5.1%         | 5.9%         | 0.0%         | 1.6%           | 2.3%           | 3.8%           |
-| Normal, 139 days           | 0.0%       | 2.4%         | 3.1%         | 6.6%         | 0.0%         | 0.8%           | 1.7%           | 4.1%           |
-| Normal, 231 days           | 0.0%       | 1.1%         | 1.9%         | 3.2%         | 0.0%         | 0.9%           | 1.6%           | 2.9%           |
-| Moderate, 7 days           | 0.0%       | 2.6%         | 2.2%         | 2.9%         | 0.0%         | 3.1%           | 2.1%           | 2.1%           |
-| Moderate, 23 days          | 0.0%       | 2.6%         | 3.1%         | 3.2%         | 0.0%         | 2.1%           | 2.5%           | 2.9%           |
-| Moderate, 69 days          | 0.0%       | 2.1%         | 4.9%         | 4.5%         | 0.0%         | 0.7%           | 1.6%           | 2.6%           |
-| Moderate, 139 days         | 0.0%       | 1.4%         | 4.0%         | 5.2%         | 0.0%         | 0.5%           | 1.5%           | 2.5%           |
-| Moderate, 231 days         | 0.0%       | 0.8%         | 2.1%         | 3.9%         | 0.0%         | 0.4%           | 1.1%           | 2.2%           |
-| Extreme, 7 days            | 0.0%       | 1.8%         | 1.3%         | 0.9%         | 0.0%         | 4.7%           | 3.6%           | 2.2%           |
-| Extreme, 23 days           | 0.0%       | 0.8%         | 1.5%         | 0.9%         | 0.0%         | 2.6%           | 2.5%           | 2.1%           |
-| Extreme, 69 days           | 0.0%       | 0.2%         | 0.2%         | 1.0%         | 0.0%         | 0.2%           | 0.5%           | 1.2%           |
-| Extreme, 139 days          | 0.0%       | 0.1%         | 0.1%         | 0.4%         | 0.0%         | 0.1%           | 0.1%           | 0.4%           |
-| Extreme, 231 days          | 0.0%       | 0.1%         | 0.3%         | 0.3%         | 0.0%         | 0.1%           | 0.0%           | 0.4%           |
+An answer is still weak when they let such a case pass. This is the share of false gaps among the markets where
+`compare` gives an answer, with a dash when it answers for fewer than 2% of them:
 
-It works by refusing to conclude. With 1,000 forecasts, the criteria refuse 34% of the cases where errors halve in
-23 days, and 90% at 69 days. With 4,000 forecasts, they refuse 1% and 18%. The answer is still weak when they
-let such a case pass: with 4,000 forecasts and errors that halve in 231 days, they let 13% of the markets pass,
-and a quarter of these have a false gap.
+| Surprises, errors halve in | 1,000, 1 day | 2,000, 1 day | 4,000, 1 day | 1,000, 21 days | 2,000, 21 days | 4,000, 21 days |
+| -------------------------- | ------------ | ------------ | ------------ | -------------- | -------------- | -------------- |
+| Normal, 7 days             | 3.9%         | 2.7%         | 3.2%         | 3.6%           | 3.3%           | 2.5%           |
+| Normal, 23 days            | 9.4%         | 5.8%         | 4.4%         | 3.4%           | 3.4%           | 3.9%           |
+| Normal, 69 days            | 47.3%        | 18.3%        | 9.3%         | 18.7%          | 7.0%           | 5.4%           |
+| Normal, 139 days           | 75.8%        | 50.0%        | 25.8%        | 34.1%          | 24.6%          | 14.5%          |
+| Normal, 231 days           | -            | 75.0%        | 43.0%        | -              | 38.8%          | 26.9%          |
+| Moderate, 7 days           | 2.8%         | 2.3%         | 3.1%         | 3.4%           | 2.3%           | 2.3%           |
+| Moderate, 23 days          | 4.5%         | 3.6%         | 3.6%         | 3.5%           | 2.8%           | 3.1%           |
+| Moderate, 69 days          | 29.0%        | 17.6%        | 6.8%         | 8.1%           | 4.9%           | 3.6%           |
+| Moderate, 139 days         | 55.1%        | 48.5%        | 20.2%        | 22.2%          | 20.1%          | 7.6%           |
+| Moderate, 231 days         | -            | 67.2%        | 44.8%        | -              | 36.1%          | 21.9%          |
+| Extreme, 7 days            | 2.2%         | 1.5%         | 1.1%         | 6.1%           | 4.7%           | 2.9%           |
+| Extreme, 23 days           | 1.3%         | 1.8%         | 1.1%         | 5.0%           | 3.5%           | 2.8%           |
+| Extreme, 69 days           | 2.9%         | 0.6%         | 1.4%         | 3.2%           | 1.8%           | 2.0%           |
+| Extreme, 139 days          | 3.1%         | 1.2%         | 1.3%         | 5.9%           | 1.3%           | 1.3%           |
+| Extreme, 231 days          | -            | 8.1%         | 2.4%         | 2.4%           | 0.0%           | 3.4%           |
+
+Counted over all the markets, the false gaps are at most 6.6%, but only because there are few answers. With errors
+that last for months, do not trust an answer from one sample, even a long one.
 
 ### Usual models
 
@@ -223,29 +228,32 @@ Real models do not disagree on one time scale. The same script compares a GARCH(
 EWMA(0.97), the means of the last 63 and 250 days, and a HAR model that reads the precise measure. The
 better model of each pair is made worse, on 1,000 markets together, until both have the same expected loss: it
 becomes too low, too high, or closer to the usual level of the market. The horizons are 1 and 21 days, and the
-surprises are moderate. Each line covers 21 to 23 pairs, and the worst one is the pair with the most false gaps:
+surprises are moderate. Each line covers 21 to 23 pairs, and the worst one is the pair with the most false gaps.
+The first columns count the markets where the three tests agree on a false gap. The last ones give the share of
+false gaps among the markets where `compare` gives an answer:
 
-| Market, forecasts           | Mean  | Worst | Refused | Mean, with criteria | Worst, with criteria |
-| --------------------------- | ----- | ----- | ------- | ------------------- | -------------------- |
-| One level, 500              | 10.1% | 21.1% | 100.0%  | 0.0%                | 0.0%                 |
-| One level, 1,000            | 11.7% | 26.7% | 55.3%   | 8.2%                | 26.5%                |
-| One level, 2,000            | 12.0% | 28.0% | 30.6%   | 10.6%               | 25.4%                |
-| One level, 4,000            | 10.2% | 22.8% | 9.1%    | 10.0%               | 22.7%                |
-| Two speeds, 500             | 6.5%  | 11.7% | 100.0%  | 0.0%                | 0.0%                 |
-| Two speeds, 1,000           | 5.4%  | 8.1%  | 56.7%   | 3.4%                | 6.5%                 |
-| Two speeds, 2,000           | 3.9%  | 7.2%  | 48.6%   | 2.9%                | 6.8%                 |
-| Two speeds, 4,000           | 3.3%  | 6.7%  | 23.2%   | 2.9%                | 5.9%                 |
-| A level that changes, 500   | 19.5% | 46.7% | 100.0%  | 0.0%                | 0.0%                 |
-| A level that changes, 1,000 | 21.1% | 45.0% | 67.0%   | 13.4%               | 41.6%                |
-| A level that changes, 2,000 | 19.5% | 37.8% | 55.6%   | 15.8%               | 34.9%                |
-| A level that changes, 4,000 | 15.8% | 27.0% | 39.2%   | 14.9%               | 26.3%                |
+| Market, forecasts           | Three tests, mean | Three tests, worst | Answered | Among the answers, mean | Among the answers, worst |
+| --------------------------- | ----------------- | ------------------ | -------- | ----------------------- | ------------------------ |
+| One level, 1,000            | 11.7%             | 26.7%              | 37.2%    | 21.9%                   | 51.3%                    |
+| One level, 2,000            | 12.0%             | 28.0%              | 58.0%    | 18.2%                   | 37.4%                    |
+| One level, 4,000            | 10.2%             | 22.8%              | 75.8%    | 13.2%                   | 30.1%                    |
+| Two speeds, 1,000           | 5.4%              | 8.1%               | 37.9%    | 8.9%                    | 36.7%                    |
+| Two speeds, 2,000           | 3.9%              | 7.2%               | 46.1%    | 6.3%                    | 24.7%                    |
+| Two speeds, 4,000           | 3.3%              | 6.7%               | 69.9%    | 4.2%                    | 13.7%                    |
+| A level that changes, 1,000 | 21.1%             | 45.0%              | 26.4%    | 50.6%                   | 74.8%                    |
+| A level that changes, 2,000 | 19.5%             | 37.8%              | 35.5%    | 44.5%                   | 74.1%                    |
+| A level that changes, 4,000 | 15.8%             | 27.0%              | 48.3%    | 30.7%                   | 57.2%                    |
 
-- With one level of volatility, or with two speeds, the three tests are wrong together in 3% to 12% of cases.
-- When the level changes every two years or so, they are wrong in 16% to 21% of cases, and in up to 47% for one pair.
-- The criteria remove few of these false gaps. GARCH, for example, is worse than HAR after a change of level, and
-  better the rest of the time. So the answer depends on the number of changes in the sample, and nothing
-  in the forecasts says whether this number is usual. **No criterion can see what the sample does not
-  hold.**
+- With two speeds, the answers are close to what the tests promise when there are many forecasts. With one level, 13% to
+  22% of the answers are false gaps.
+- When the level changes every two years or so, a third to a half of the answers are false gaps. GARCH, for example, is
+  worse than HAR after a change of level, and better the rest of the time. So the answer depends on the number
+  of changes in the sample, and nothing in the forecasts says whether this number is usual. **No criterion
+  can see what the sample does not hold.**
+- Over all the markets where the level changes, 13% to 16% end with a false gap. The share among the answers is
+  higher because `compare` only answers for a quarter to a half of them.
+- These pairs have no gap at all in the long run. With a real gap, more answers are right, so these numbers do not say
+  how often a gap found on real prices is false.
 
 We tried other criteria, such as the autocorrelation of the gaps between the losses. The noise of the measure
 hides it. We did not add tests until the numbers looked right: a rule tuned on these markets

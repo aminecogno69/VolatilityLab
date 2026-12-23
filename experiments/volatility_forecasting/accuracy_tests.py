@@ -309,8 +309,11 @@ def lost(name: str, size: int, horizon: int, degrees: int | None, models: int = 
 
 
 def table(head: list[str], rows: dict[str, list[float]]) -> str:
-    """Write shares as a Markdown table."""
-    lines = [[name, *(f"{share:.1%}" for share in shares)] for name, shares in rows.items()]
+    """Write shares as a Markdown table, with a dash for those that are unknown."""
+    lines = [
+        [name, *("-" if np.isnan(share) else f"{share:.1%}" for share in shares)]
+        for name, shares in rows.items()
+    ]
     widths = [max(map(len, column)) for column in zip(head, *lines, strict=True)]
     lines = [head, ["-" * width for width in widths], *lines]
     return "\n".join(

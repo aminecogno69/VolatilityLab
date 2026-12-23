@@ -229,6 +229,13 @@ def test_the_number_of_breaks_has_a_maximum(market) -> None:
     assert len(BreakModel(maximum=1).fit(market["return"]).breaks) <= 1
 
 
+def test_the_search_goes_on_while_more_breaks_are_better() -> None:
+    """The first search advises one break here, and the best number is not close to it."""
+    dates = [300 * i for i in range(1, 12)]
+    crowded = simulate_breaks(3600, [1e-4, 16e-4] * 6, dates, nu=6, seed=1)["return"]
+    assert len(BreakModel().fit(crowded).breaks) == 8
+
+
 def test_an_index_without_dates_works(market, fit) -> None:
     numbers = BreakModel().fit(market["return"].reset_index(drop=True))
     assert list(market.index[numbers.breaks["date"]]) == list(fit.breaks["date"])

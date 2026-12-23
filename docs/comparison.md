@@ -208,10 +208,10 @@ aim is 10%:
 
 | Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
 | ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
-| Normal, errors of the same size     | 8.7%       | 7.5%        | 7.9%         | 8.4%         | 10.0%         | 8.7%           |
-| Normal, one noisy, one 27% too low  | 8.6%       | 10.0%       | 11.2%        | 12.4%        | 13.2%         | 14.1%          |
-| Extreme, errors of the same size    | 8.1%       | 11.2%       | 9.5%         | 8.1%         | 8.1%          | 7.6%           |
-| Extreme, one noisy, one 27% too low | 26.9%      | 30.8%       | 34.6%        | 26.4%        | 31.7%         | 38.7%          |
+| Normal, errors of the same size     | 9.6%       | 9.1%        | 8.4%         | 8.8%         | 10.4%         | 8.6%           |
+| Normal, one noisy, one 27% too low  | 9.7%       | 10.5%       | 11.6%        | 11.9%        | 13.2%         | 13.7%          |
+| Extreme, errors of the same size    | 8.8%       | 12.1%       | 9.8%         | 8.0%         | 8.2%          | 7.3%           |
+| Extreme, one noisy, one 27% too low | 27.5%      | 31.5%       | 34.8%        | 26.0%        | 31.7%         | 38.5%          |
 
 ## Limits
 

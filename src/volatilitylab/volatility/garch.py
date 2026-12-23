@@ -421,7 +421,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     likelihood = float(result.loglikelihood) + len(values) * log(scale)
     matching: dict[str, float] = {}
     if specification.match_variance:
-        # The mean of the squared shocks should be 1. No other factor has a lower QLIKE here.
+        # The mean of the squared shocks should be 1. It has almost the lowest QLIKE.
         factor = float((np.asarray(result.std_resid) ** 2).mean())
         result, matching = model.fix(_multiplied(result.params, factor)), {"factor": factor}
         raw = _raw(result)

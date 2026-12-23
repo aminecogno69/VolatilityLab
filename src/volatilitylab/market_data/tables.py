@@ -77,6 +77,13 @@ def parsed_dates(dates: pd.Series) -> pd.Series:
         raise DataError(f"dates must follow ISO 8601, such as 2024-01-31: {error}") from error
 
 
+def names_days(dates: pd.Series) -> bool:
+    """Tell whether each date is the name of a day, such as 2024-01-31, without a time."""
+    if pd.api.types.is_datetime64_any_dtype(dates.dtype):
+        return False
+    return bool((dates.dropna().astype("string").str.strip().str.len() <= 10).all())
+
+
 def numbers(table: pd.DataFrame) -> pd.DataFrame:
     """Keep the prices, the volume and the actions, as floats."""
     names = {name: name for name in VALUES if name in table}

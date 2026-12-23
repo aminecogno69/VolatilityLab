@@ -37,7 +37,8 @@ The API can change between minor versions until 1.0.
   no criterion can see.
 - The GARCH benchmark also asks these three tests, and `benchmark_changes.py` compares two of its runs.
 - `subsampling_test` is a second test of accuracy, for extreme returns. `degrees=8` gives fewer false gaps
-  with the Diebold-Mariano test and the confidence set when gaps last. The usual tests do not change.
+  with the Diebold-Mariano test and the confidence set when gaps last. The usual Diebold-Mariano test does
+  not change. The p-values of the confidence set can move a little, for example from 0.007 to 0.008.
 - `model_confidence_set` refuses two columns with the same name, instead of dropping one of them.
 - `losses(loss, by_period=True)` shares the loss of each forecast between the periods that it covers.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
@@ -56,8 +57,8 @@ The API can change between minor versions until 1.0.
   the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
   early.
 - `MarketData` takes `stamped`, which tells whether each date is the start or the end of its session.
-  Dates at midnight UTC give a warning without it on a market that never closes, because they could be
-  both.
+  Dates at midnight give a warning without it on a market that never closes, because they could be both.
+  A date without a time names its day.
 - Daily bars that start inside a session of `24/7` or `24/5`, such as at 17:00 in New York, are refused.
   They end in the next session, and `as_of` showed them up to 21 hours too early. Date them by their
   end instead, with `stamped="end"`.
