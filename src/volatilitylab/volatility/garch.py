@@ -143,7 +143,7 @@ class GARCHFit:
         if positive_integer("dates", dates) > known:
             raise ModelError(f"only {known} dates have a forecast")
         if not self._simulated(horizon):
-            raw = self._result.forecast(horizon=horizon, start=known - dates).variance
+            raw: pd.DataFrame = self._result.forecast(horizon=horizon, start=known - dates).variance
             return (raw / SCALE**2).set_axis(columns, axis=1)
         draws = _shocks(
             seed,
