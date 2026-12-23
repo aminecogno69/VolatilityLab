@@ -55,7 +55,15 @@ TABLES = {
 PERIODS = {
     "Prices since 2018": "recent",
     "Prices from March 2013 to September 2020": "early",
+    "Both periods together": "both",
 }
+# Titles of the tables that show every forecast.
+WHOLE = [
+    f"{QLIKE}, {GARCH}",
+    f"{NEAR}, {GARCH}",
+    f"MSE with squared returns, {GARCH}",
+    f"{QLIKE}, {GARCH}, when the models use every past return",
+]
 
 
 def split(report: str) -> dict[tuple[str, str], str]:
@@ -153,6 +161,8 @@ def check(report: str, results: pd.DataFrame) -> int:
             count += len(wanted)
             continue
         titles = [title for section, title in TABLES if section == name]
+        if period == "both":
+            titles = WHOLE
         assert list(found) == titles
         for title in titles:
             choices, reference = TABLES[name, title]

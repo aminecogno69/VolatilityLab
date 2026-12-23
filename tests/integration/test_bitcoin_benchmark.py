@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import re
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from itertools import product
 from pathlib import Path
 from types import ModuleType
@@ -265,6 +266,7 @@ def test_the_results_match_direct_comparisons(
 
     period = script.read("early", minutes, [tuple(CLOSED)])
     reduced = script.without_outage(period)
+    recent = script.read("recent", minutes, [tuple(CLOSED)])
     six, five = [*models[:4], *models[6:]], [models[0], *models[2:6]]
     near, square = "5-minute variance", "squared return"
     seen = 0
@@ -320,12 +322,29 @@ def test_the_results_match_direct_comparisons(
             result = main.evaluate(proxy, horizon=horizon)
             verify(sample.name, variant, label, near, result)
         if sample is period and not expanding:
-            # The first window without the halt: 21 returns from 9 April.
-            after = main.evaluate(horizon=horizon).between("2013-04-29")
+            # The first window without the halt ends on 29 April, but these forecasts still come
+            # from the estimation of 12 April. The next one is made on 3 May.
+            after = main.evaluate(horizon=horizon).between("2013-05-03")
             verify("early", "after outage", label, square, after)
             after = main.evaluate(sample.variance, horizon=horizon, rescale=True)
-            verify("early", "after outage", label, near, after.between("2013-04-29"))
-    chosen = results[results["period"].str.startswith("early") & (results["dates"] == "all")]
+            verify("early", "after outage", label, near, after.between("2013-05-03"))
+        if sample is period:
+            others = walk_forward(six, recent.returns, **settings)
+            for measure, first, second in (
+                (square, main.evaluate(horizon=horizon), others.evaluate(horizon=horizon)),
+                (
+                    near,
+                    main.evaluate(sample.variance, horizon=horizon, rescale=True),
+                    others.evaluate(recent.variance, horizon=horizon, rescale=True),
+                ),
+            ):
+                both = replace(
+                    first,
+                    forecasts=pd.concat([first.forecasts, second.forecasts]),
+                    realized=pd.concat([first.realized, second.realized]),
+                )
+                verify("both", "main", label, measure, both)
+    chosen = results[(results["period"] != "recent") & (results["dates"] == "all")]
     assert seen == len(chosen)
 
     years = results.groupby(["period", "variant"])["dates"].agg(set).to_dict()
@@ -354,8 +373,9 @@ def test_the_results_match_direct_comparisons(
         "the price never moved: 2013-04-07",
         "the days from 2013-04-06 to 2013-04-08 are left out",
         "78 forecasts one day ahead, made from 2013-03-21 to 2013-06-09",
-        "Then, only the forecasts whose 21 returns all come after the outage",
-        "42 forecasts one day ahead, made from 2013-04-29 to 2013-06-09",
+        "Then, only the forecasts of models that were estimated on returns after the outage",
+        "38 forecasts one day ahead, made from 2013-05-03 to 2013-06-09",
+        "We chose the cut between the two periods",
         f"until {script.SEEN}",
         "Nobody outside the project",
     ):

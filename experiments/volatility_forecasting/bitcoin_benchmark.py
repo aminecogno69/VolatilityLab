@@ -71,10 +71,12 @@ LONG_HALT = 12 * 60  # minutes
 ONE_DAY = pd.Timedelta(days=1)
 LEVEL, SIGNIFICANCE = 0.90, 0.05
 GARCH, SPAN, HAR = "GARCH(1,1)", "HAR(1,5,22) on range", "HAR(1,5,22) on 5-minute variance"
+NEAR = "5-minute variance"
 # HAR with the lags of a market that never closes, and the same model with the usual lags.
 NEVER_CLOSED = (1, 7, 30)
 USUAL = {"HAR(1,7,30) on range": SPAN, "HAR(1,7,30) on 5-minute variance": HAR}
 SIGNS = {-1: "better", 0: "unclear", 1: "worse"}
+BOTH = "both"
 
 
 @dataclass(frozen=True)
@@ -160,7 +162,7 @@ def read(name: str, minutes: pd.DataFrame, halts: list[tuple[pd.Timestamp, ...]]
         )
         daily = data.daily()
     span = range_variance(daily).rename("range")
-    variance = realized_variance(data, "5min").rename("5-minute variance").loc[span.index]
+    variance = realized_variance(data, "5min").rename(NEAR).loc[span.index]
     moved = (variance > 0) & (span > 0)
     returns = daily.returns[moved]
     squares = squared_returns(returns)
@@ -282,44 +284,79 @@ def scores(result: Evaluation, loss: str) -> list[dict[str, object]]:
     return rows
 
 
+def evaluate(
+    period: Period, forecasts: RollingForecasts, names: list[str]
+) -> dict[tuple[str, int], Evaluation]:
+    """Compare some models with the two measures of what happened, at each horizon."""
+    chosen = replace(forecasts, variance=forecasts.variance[names])
+    measures = {"squared return": {}, NEAR: {"proxy": period.variance, "rescale": True}}
+    return {
+        (measure, horizon): chosen.evaluate(horizon=horizon, **settings)
+        for (measure, settings), horizon in product(measures.items(), HORIZONS)
+    }
+
+
 def compare(period: Period, expanding: bool, forecasts: RollingForecasts) -> pd.DataFrame:
     """Return one row per comparison and model.
 
     The main variant covers the whole period and each year. Each other variant changes one choice:
     the lags of HAR, the factor of the 5-minute variance, or the dates.
     """
-    names = list(forecasts.variance.columns.unique("model"))
-    main, lags = (
-        replace(forecasts, variance=forecasts.variance[chosen])
-        for chosen in (
-            [name for name in names if name not in USUAL],
-            [GARCH, *USUAL.values(), *USUAL],
-        )
-    )
-    near, found = "5-minute variance", []
-    measures = {"squared return": {}, near: {"proxy": period.variance, "rescale": True}}
-    for (measure, settings), horizon in product(measures.items(), HORIZONS):
-        whole = main.evaluate(horizon=horizon, **settings)
+    names, found = main_models(forecasts), []
+    for (measure, _), whole in evaluate(period, forecasts, names).items():
         found.append(("main", measure, "all", whole))
         years = whole.forecasts.index.year
         for year in sorted(set(years)):
             if (years == year).sum() >= SHORTEST_YEAR:
                 part = whole.between(f"{year}-01-01", f"{year}-12-31")
                 found.append(("main", measure, str(year), part))
-        found.append(("lags", measure, "all", lags.evaluate(horizon=horizon, **settings)))
         if len(period.closed) and not expanding:
-            free = period.returns.index[period.returns.index > period.closed[-1]][TRAIN_SIZE - 1]
-            found.append(("after outage", measure, "all", whole.between(str(free.date()))))
+            # Between two estimations, the parameters still come from the window of the first one.
+            later = period.returns.index[period.returns.index > period.closed[-1]]
+            estimations = whole.forecasts.index[::REFIT_EVERY]
+            first = estimations[estimations >= later[TRAIN_SIZE - 1]][0]
+            found.append(("after outage", measure, "all", whole.between(str(first.date()))))
+    lags = [GARCH, *USUAL.values(), *USUAL]
+    for (measure, _), whole in evaluate(period, forecasts, lags).items():
+        found.append(("lags", measure, "all", whole))
     factors = {
         "one factor": rescaled(period.variance, period.returns),
         "no factor": period.variance,
     }
+    main = replace(forecasts, variance=forecasts.variance[names])
     for (variant, proxy), horizon in product(factors.items(), HORIZONS):
-        found.append((variant, near, "all", main.evaluate(proxy, horizon=horizon)))
+        found.append((variant, NEAR, "all", main.evaluate(proxy, horizon=horizon)))
+    return scored(period.name, expanding, found)
+
+
+def compare_together(runs: list[tuple[Period, RollingForecasts]], expanding: bool) -> pd.DataFrame:
+    """Compare the models on the forecasts of several periods, one after the other."""
+    parts = [evaluate(period, forecasts, main_models(forecasts)) for period, forecasts in runs]
+    found = []
+    for measure, horizon in parts[0]:
+        chosen = [part[measure, horizon] for part in parts]
+        whole = replace(
+            chosen[0],
+            forecasts=pd.concat([part.forecasts for part in chosen]),
+            realized=pd.concat([part.realized for part in chosen]),
+        )
+        found.append(("main", measure, "all", whole))
+    return scored(BOTH, expanding, found)
+
+
+def main_models(forecasts: RollingForecasts) -> list[str]:
+    """Names of the models of the main comparison, which have the usual lags."""
+    return [name for name in forecasts.variance.columns.unique("model") if name not in USUAL]
+
+
+def scored(
+    period: str, expanding: bool, found: list[tuple[str, str, str, Evaluation]]
+) -> pd.DataFrame:
+    """Score every model of each comparison, given with its variant, its measure and its dates."""
     rows = []
     for (variant, measure, dates, part), loss in product(found, ("qlike", "mse")):
         settings = {
-            "period": period.name,
+            "period": period,
             "variant": variant,
             "estimation": "expanding" if expanding else "rolling",
             "measure": measure,
@@ -372,8 +409,11 @@ percentages. Bold values are in the confidence set of the models of the table.
 - The library was developed with the prices of this exchange at hand, until {seen}. HAR works on the
   variance and not on its logarithm, and the trees end with a line that corrects their level, partly
   because of what they gave here. Only later prices can give a fully independent test.
-- The lags of 1, 7 and 30 days, the factor of each forecast and the checks on the outage were added
-  after a first version of this benchmark, when its results were known.
+- The lags of 1, 7 and 30 days, the factor of each forecast, the checks on the outage and the tables
+  of both periods together were added after a first version of this benchmark, when its results were
+  known.
+- HAR multiplies its own forecasts by almost the same factor as the 5-minute variance. So this
+  measure hides a part of its error on the level, and favours it a little.
 - This is one asset on one exchange. It says nothing about the others.
 - Volatility is never observed, and its measures are noisy: a real gap can go unnoticed.
 - The tests need losses with a finite variance, and the returns of bitcoin are too extreme for that.
@@ -390,6 +430,7 @@ percentages. Bold values are in the confidence set of the models of the table.
 TITLES = {
     "recent": "Prices since 2018",
     "early": "Prices from March 2013 to September 2020",
+    BOTH: "Both periods together",
 }
 
 
@@ -435,34 +476,42 @@ def other_tests(rows: pd.DataFrame) -> str:
     return f"{title}:\n\n{markdown(pd.Series(cells).rename_axis(['model', 'test']), 'test')}"
 
 
+def pick(results: pd.DataFrame, name: str, **choices: object) -> pd.DataFrame:
+    """Rows of the main comparison of a period, or of another one."""
+    main = {"variant": "main", "estimation": "rolling", "measure": "squared return", "dates": "all"}
+    rows = results[results["period"] == name]
+    for column, value in (main | choices).items():
+        rows = rows[rows[column] == value]
+    return rows
+
+
+def made(rows: pd.DataFrame) -> list[str]:
+    """Notes on the forecasts of a table."""
+    first = rows.iloc[0]
+    cosines = rows.groupby("horizon")["cosines"].first()
+    return [
+        f"{first['forecasts']:,} forecasts one day ahead, made from {first['first']} to "
+        f"{first['last']}",
+        f"The tests use {', '.join(map(str, cosines[:-1]))} and {cosines.iloc[-1]} cosines at "
+        f"{', '.join(map(str, cosines.index[:-1]))} and {ahead(cosines.index[-1])}",
+    ]
+
+
+def bullets(notes: list[str]) -> str:
+    """List of notes."""
+    return "\n".join(f"- {note}." for note in notes)
+
+
+def show(title: str, rows: pd.DataFrame, against: str = "garch", by: str = "horizon") -> str:
+    """Table with its title."""
+    return f"{title}:\n\n{table(rows, against, by)}"
+
+
 def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]]) -> str:
     """Tables of one period, from the most to the least important."""
-
-    def pick(name: str = period.name, **choices: object) -> pd.DataFrame:
-        main = {"variant": "main", "estimation": "rolling", "measure": "squared return"}
-        rows = results[results["period"] == name]
-        for column, value in (main | {"dates": "all"} | choices).items():
-            rows = rows[rows[column] == value]
-        return rows
-
-    def made(rows: pd.DataFrame) -> list[str]:
-        first = rows.iloc[0]
-        cosines = rows.groupby("horizon")["cosines"].first()
-        return [
-            f"{first['forecasts']:,} forecasts one day ahead, made from {first['first']} to "
-            f"{first['last']}",
-            f"The tests use {', '.join(map(str, cosines[:-1]))} and {cosines.iloc[-1]} cosines at "
-            f"{', '.join(map(str, cosines.index[:-1]))} and {ahead(cosines.index[-1])}",
-        ]
-
-    def bullets(notes: list[str]) -> str:
-        return "\n".join(f"- {note}." for note in notes)
-
-    def show(title: str, rows: pd.DataFrame, against: str = "garch", by: str = "horizon") -> str:
-        return f"{title}:\n\n{table(rows, against, by)}"
-
-    near = {"measure": "5-minute variance", "loss": "qlike"}
-    usual, lags = pick(loss="qlike"), pick(loss="qlike", variant="lags")
+    near = {"measure": NEAR, "loss": "qlike"}
+    usual = pick(results, period.name, loss="qlike")
+    lags = pick(results, period.name, loss="qlike", variant="lags")
     every = results[(results["period"] == period.name) & (results["dates"] != "all")]
     years = every[
         (every["estimation"] == "rolling")
@@ -475,9 +524,18 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
         bullets([*period.notes, *made(usual), *messages[period.name]]),
         show("QLIKE with squared returns, against GARCH(1,1)", usual),
         show("QLIKE with squared returns, against HAR-RV", usual, "har"),
-        show("QLIKE with the 5-minute variance, against GARCH(1,1)", pick(**near)),
-        show("QLIKE with the 5-minute variance, against HAR-RV", pick(**near), "har"),
-        show("MSE with squared returns, against GARCH(1,1)", pick(loss="mse")),
+        show(
+            "QLIKE with the 5-minute variance, against GARCH(1,1)",
+            pick(results, period.name, **near),
+        ),
+        show(
+            "QLIKE with the 5-minute variance, against HAR-RV",
+            pick(results, period.name, **near),
+            "har",
+        ),
+        show(
+            "MSE with squared returns, against GARCH(1,1)", pick(results, period.name, loss="mse")
+        ),
         show(
             "QLIKE with squared returns, against GARCH(1,1), one day ahead, by year",
             years,
@@ -485,7 +543,7 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
         ),
         show(
             "QLIKE with squared returns, against GARCH(1,1), when the models use every past return",
-            pick(loss="qlike", estimation="expanding"),
+            pick(results, period.name, loss="qlike", estimation="expanding"),
         ),
         "### Lags of 1, 7 and 30 days",
         "The usual lags of HAR are made for markets that close on weekends. Bitcoin never closes, "
@@ -501,11 +559,11 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
         "factor, the models that are too high win when the 5-minute variance is too high.",
         show(
             "QLIKE with the 5-minute variance, against GARCH(1,1), with one factor for every date",
-            pick(**near, variant="one factor"),
+            pick(results, period.name, **near, variant="one factor"),
         ),
         show(
             "QLIKE with the 5-minute variance, against GARCH(1,1), without any factor",
-            pick(**near, variant="no factor"),
+            pick(results, period.name, **near, variant="no factor"),
         ),
         "### Other tests",
         "Three tests give their answer at the 5% level. The first one is the test of every table, "
@@ -514,12 +572,15 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
         "The third one, subsampling (Frederiksen, Matsui and Pedersen, 2026), accepts losses "
         "without a finite variance, but its blocks of 1.5 √n dates must be much longer than the "
         "horizon.",
-        other_tests(pd.concat([usual, pick(loss="mse")])),
+        other_tests(pd.concat([usual, pick(results, period.name, loss="mse")])),
     ]
     name = f"{period.name} without outage"
     if name in messages:
-        reduced = {loss: pick(name, loss=loss) for loss in ("qlike", "mse")}
-        after = {loss: pick(loss=loss, variant="after outage") for loss in ("qlike", "mse")}
+        reduced = {loss: pick(results, name, loss=loss) for loss in ("qlike", "mse")}
+        after = {
+            loss: pick(results, period.name, loss=loss, variant="after outage")
+            for loss in ("qlike", "mse")
+        }
         days = f"{period.closed[0].date()} to {period.closed[-1].date()}"
         parts += [
             "### The outage",
@@ -532,7 +593,7 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
             show(
                 "MSE with squared returns, against GARCH(1,1), without these days", reduced["mse"]
             ),
-            f"Then, only the forecasts whose {TRAIN_SIZE:,} returns all come after the outage.",
+            "Then, only the forecasts of models that were estimated on returns after the outage.",
             bullets(made(after["qlike"])),
             show(
                 "QLIKE with squared returns, against GARCH(1,1), after the outage", after["qlike"]
@@ -540,6 +601,32 @@ def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]
             show("MSE with squared returns, against GARCH(1,1), after the outage", after["mse"]),
         ]
     return "\n\n".join(parts)
+
+
+def together(results: pd.DataFrame) -> str:
+    """Tables of all the forecasts."""
+    usual = pick(results, BOTH, loss="qlike")
+    return "\n\n".join(
+        [
+            f"## {TITLES[BOTH]}",
+            "We chose the cut between the two periods. Trades are rare on this exchange before "
+            f"2018, and the first forecast needs {TRAIN_SIZE:,} returns. But we had seen results "
+            "on both sides of the cut when we chose it. These tables have the forecasts of both "
+            "periods, one after the other.",
+            bullets(made(usual)),
+            show("QLIKE with squared returns, against GARCH(1,1)", usual),
+            show(
+                "QLIKE with the 5-minute variance, against GARCH(1,1)",
+                pick(results, BOTH, loss="qlike", measure=NEAR),
+            ),
+            show("MSE with squared returns, against GARCH(1,1)", pick(results, BOTH, loss="mse")),
+            show(
+                "QLIKE with squared returns, against GARCH(1,1), when the models use every past "
+                "return",
+                pick(results, BOTH, loss="qlike", estimation="expanding"),
+            ),
+        ]
+    )
 
 
 def report(periods: list[Period], results: pd.DataFrame, messages: dict[str, list[str]]) -> str:
@@ -557,9 +644,21 @@ def report(periods: list[Period], results: pd.DataFrame, messages: dict[str, lis
         software=f"{software()}, scikit-learn {version('scikit-learn')}",
         seen=SEEN,
         periods="\n\n".join(
-            section(period, results, messages) for period in periods if period.name in TITLES
+            [
+                *(
+                    section(period, results, messages)
+                    for period in periods
+                    if period.name in TITLES
+                ),
+                together(results),
+            ]
         ),
     )
+
+
+def start_of(period: Period) -> pd.Timestamp:
+    """First date of a period."""
+    return period.returns.index[0]
 
 
 def main() -> None:
@@ -584,6 +683,10 @@ def main() -> None:
         tables.append(compare(period, expanding, run))
         returns = "every past return" if expanding else f"the last {TRAIN_SIZE:,} returns"
         messages[period.name] += [f"Estimated on {returns}: {text}" for text in warned]
+    ordered = sorted((period for period in periods if period.name in PERIODS), key=start_of)
+    for expanding in (False, True):
+        runs = [(period, forecasts[period.name, expanding][0]) for period in ordered]
+        tables.append(compare_together(runs, expanding))
 
     results = pd.concat(tables, ignore_index=True)
     results.to_csv(folder / "results.csv", index=False, float_format="%.10g")
