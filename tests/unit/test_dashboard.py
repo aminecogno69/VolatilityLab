@@ -10,7 +10,7 @@ import pytest
 
 from volatilitylab.core import ModelError
 from volatilitylab.dashboard import score_table, write_dashboard
-from volatilitylab.forecasting import RollingForecasts, walk_forward
+from volatilitylab.forecasting import RollingForecasts, squared_returns, walk_forward
 from volatilitylab.regimes import RegimeModel, simulate_regimes
 from volatilitylab.volatility import EWMA, HistoricalVolatility
 
@@ -74,6 +74,53 @@ def test_scores_are_those_of_the_library(made: RollingForecasts) -> None:
         else:
             test = found.diebold_mariano(row.model, HISTORICAL, row.loss)
             assert (row.difference, row.p_value) == (test.mean_difference, test.p_value)
+
+
+@pytest.fixture(scope="module")
+def low(returns: pd.Series) -> pd.Series:
+    """A measure that misses a part of each day, as 5-minute prices miss the night."""
+    noise = np.random.default_rng(8).gamma(20, 1 / 20, len(returns))
+    return (0.6 * noise * returns**2).rename("invented measure")
+
+
+def test_a_measure_can_take_the_level_of_the_returns(
+    made: RollingForecasts, low: pd.Series, tmp_path: Path
+) -> None:
+    measures = [squared_returns(made.returns), low]
+    page = write_dashboard(
+        tmp_path / "page.html", **WORDS, forecasts=made, measures=measures, rescale=True
+    )
+    given = content(page)
+    squares, scaled = given["study"]["series"]
+    found = made.evaluate(low, horizon=1, rescale=True)
+    assert scaled["measure"] == found.proxy == "invented measure, rescaled before each forecast"
+    np.testing.assert_allclose(
+        dated(given["study"], scaled["measured"])[found.realized.index],
+        100 * found.realized**0.5,
+        rtol=1e-5,
+    )
+    # The squared returns already have this level, so their name does not change.
+    assert squares["measure"] == made.evaluate(horizon=1).proxy
+    assert any("rescaled before each forecast" in text for text in given["assumptions"])
+
+
+def test_the_scores_use_the_rescaled_measure(made: RollingForecasts, low: pd.Series) -> None:
+    table = score_table(made, measures=[low], rescale=True).set_index(["loss", "model"])
+    found = made.evaluate(low, horizon=1, rescale=True)
+    for loss in ("qlike", "mse"):
+        expected = found.diebold_mariano(HMM, EWMA94, loss)
+        assert table.loc[(loss, HMM), "difference"] == expected.mean_difference
+        assert table.loc[(loss, HMM), "p_value"] == expected.p_value
+    raw = score_table(made, measures=[low]).set_index(["loss", "model"])
+    assert (raw["measure"] == "invented measure").all()
+    assert (raw["score"] != table["score"]).all()
+
+
+def test_a_page_without_rescaling_does_not_mention_it(
+    made: RollingForecasts, low: pd.Series, tmp_path: Path
+) -> None:
+    page = write_dashboard(tmp_path / "page.html", **WORDS, forecasts=made, measures=[low])
+    assert not any("rescaled" in text for text in content(page)["assumptions"])
 
 
 @pytest.mark.parametrize("loss", ["qlike", "mse"])

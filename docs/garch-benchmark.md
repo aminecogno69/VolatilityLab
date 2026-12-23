@@ -72,6 +72,10 @@ On the euro and the yen, each cell covers 4 comparisons:
   often move together.
 - The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 31 of 32
   cases when the years are split into four periods.
+- These results come from the usual test alone. [Which test to trust](accuracy-tests.md) shows that a p-value
+  just below 5% is weak evidence when returns are extreme, or when the forecasts of two models stay apart for
+  months. The script now also asks the three tests of `compare`, so the next run of this benchmark will
+  say which gaps can be trusted.
 - A larger gap can still be luck. On the yen, EWMA is ahead by 0.033 with the last 1,000 returns, but
   the p-value is 0.267, and GARCH(1,1) is ahead with every past return.
 
@@ -146,3 +150,9 @@ here, and the published
 [results.csv](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/published/results.csv)
 holds every score. `garch_benchmark_page.py`, in the same folder, draws the figure and prints the
 tables from it.
+
+To see what changed between these results and yours, score by score and conclusion by conclusion:
+
+```bash
+uv run experiments/volatility_forecasting/benchmark_changes.py garch-benchmark/results.csv
+```

@@ -18,8 +18,8 @@ market = simulate_breaks(2500, variances=[1e-4, 4e-4], breaks=[1250], nu=5, seed
 returns = market["return"]
 
 fit = BreakModel().fit(returns)
-print(fit.breaks.round(1))
-print(fit.periods.round(6))
+print(fit.breaks.round({"gain": 1}))
+print(fit.periods.round({"variance": 6, "level": 6}))
 print(f"{fit.diagnostics.persistence_without_breaks:.3f} without the break")
 print(f"{fit.diagnostics.persistence:.3f} with it")
 ```
@@ -38,7 +38,9 @@ period
 
 - `date` is the first day of the new level. Any date from `earliest` to `latest` explains the returns
   almost as well, so never quote `date` alone.
-- `gain` tells how much the BIC would rise without this break. Under 5, the break is
+- `gain` tells how much the BIC would rise without this break, the other breaks keeping their dates. With
+  several breaks, it can be high for each of them although all of them together bring little. So first look at
+  the total gain, `diagnostics.bic_without_breaks - diagnostics.bic`. Under 5, the breaks are
   [doubtful](#does-it-see-breaks-that-do-not-exist).
 - `variance` is the variance of the returns of the period, and `level` the one that the GARCH goes back
   to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
@@ -96,7 +98,8 @@ h[t+1] = 1 - alpha - beta + (alpha * z[t]² + beta) * h[t]
   parameter estimated again.
 - **Number of breaks.** The one with the lowest BIC, after [Yao
   (1988)](https://econpapers.repec.org/RePEc:eee:stapro:v:6:y:1988:i:3:p:181-189). A break costs two
-  parameters: its date and its new level.
+  parameters: its date and its new level. If the answer has `maximum` breaks, 8 by default, there may be
+  more: raise it.
 - **Precision of a date.** `earliest` and `latest` are the first and the last date whose likelihood is
   close to the highest one. The limit comes from [Eo and Morley
   (2015)](https://econpapers.repec.org/RePEc:wly:quante:v:6:y:2015:i:2:p:463-497), for a confidence of
@@ -201,7 +204,7 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0181 ± 0.0014 | 0.0504 ± 0.0029 | 0.0394 ± 0.0038 | 0.1141 ± 0.0073 |
+| GARCH(1,1)               | last 1,000   | 0.0181 ± 0.0014 | 0.0504 ± 0.0029 | 0.0395 ± 0.0038 | 0.1141 ± 0.0073 |
 | GARCH(1,1)-t             | last 1,000   | 0.0147 ± 0.0012 | 0.0470 ± 0.0028 | 0.0360 ± 0.0032 | 0.1009 ± 0.0062 |
 | GARCH(1,1)               | every return | 0.0147 ± 0.0014 | 0.0567 ± 0.0032 | 0.0430 ± 0.0040 | 0.1195 ± 0.0077 |
 | GARCH(1,1)-t             | every return | 0.0123 ± 0.0012 | 0.0541 ± 0.0032 | 0.0406 ± 0.0034 | 0.1077 ± 0.0067 |
@@ -211,7 +214,7 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0902 ± 0.0058 | 0.0809 ± 0.0067 | 0.2264 ± 0.0159 |
+| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0902 ± 0.0058 | 0.0812 ± 0.0067 | 0.2264 ± 0.0159 |
 | GARCH(1,1)-t             | last 1,000   | 0.0317 ± 0.0029 | 0.0843 ± 0.0051 | 0.0863 ± 0.0070 | 0.2003 ± 0.0137 |
 | GARCH(1,1)               | every return | 0.0289 ± 0.0029 | 0.1018 ± 0.0066 | 0.0895 ± 0.0072 | 0.2406 ± 0.0173 |
 | GARCH(1,1)-t             | every return | 0.0269 ± 0.0027 | 0.0978 ± 0.0064 | 0.0993 ± 0.0077 | 0.2176 ± 0.0153 |

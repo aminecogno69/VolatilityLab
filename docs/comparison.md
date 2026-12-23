@@ -12,9 +12,28 @@ data = load_sample()
 forecasts = walk_forward([EWMA(), GARCHModel()], data.returns, horizon=5)
 result = forecasts.evaluate()
 print(result)
-print(result.diebold_mariano("GARCH(1,1)", "EWMA(0.94)"))
+print(result.compare("GARCH(1,1)", "EWMA(0.94)"))
 print(result.confidence_set())
 ```
+
+```text
+1511 forecasts from 2018-12-21 to 2024-12-23, horizon 5
+Proxy: squared return
+Estimation: every 21 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+             qlike       mse mae_volatility rmse_volatility
+GARCH(1,1) -8.3702 5.154e-09         0.0412          0.0530
+EWMA(0.94) -8.3556 5.282e-09         0.0410          0.0533
+GARCH(1,1) against EWMA(0.94): QLIKE difference -0.01458, t = -1.84, p = 0.072, 1511 forecasts
+With 8 degrees: p = 0.025. From blocks of 116 periods: p = 0.041
+Statistical inference is not reliable: only 2 of 3 tests find a gap at 5%.
+90% confidence set, QLIKE, 1511 forecasts: GARCH(1,1)
+```
+
+`compare` asks three tests whether the gap between two models can be luck. Its answer is a gap, no gap, or
+that statistical inference is not reliable, and it says why. [Which test to trust](accuracy-tests.md)
+explains its criteria.
 
 The report gives the dates, the horizon, the proxy and the estimation settings with the scores. Quote
 them with any number you publish.
@@ -25,6 +44,17 @@ shorter horizons and shorter periods:
 ```python
 next_day = forecasts.evaluate(range_variance(data), horizon=1)
 print(next_day.between("2020-01-01", "2020-12-31"))
+```
+
+```text
+253 forecasts from 2020-01-02 to 2020-12-31, horizon 1
+Proxy: squared overnight return plus Parkinson range
+Estimation: every 21 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+             qlike       mse mae_volatility rmse_volatility
+GARCH(1,1) -8.1400 1.647e-08         0.0627          0.0793
+EWMA(0.94) -8.1286 1.675e-08         0.0634          0.0800
 ```
 
 ## Protocol
@@ -66,6 +96,18 @@ A proxy that is always too low favours the models that are too low. `evaluate(pr
 gives it the level of the squared returns. Each forecast has its own factor: the mean squared return
 divided by the mean of the proxy, over the last `train_size` returns known at that date, or over every
 past return if `expanding`. A later price never changes the score of an earlier forecast.
+
+```python
+half = 0.5 * range_variance(data).rename("half of the daily range")
+for rescale in (False, True):
+    scored = forecasts.evaluate(half, horizon=1, rescale=rescale)
+    print(f"{scored.forecasts['GARCH(1,1)'].mean() / scored.realized.mean():.2f}")
+```
+
+```text
+2.13
+1.03
+```
 
 This factor comes from squared returns, so it is noisy too. `HARModel` multiplies its forecasts by
 almost the same one. The comparison then hides a part of its error on the level, and favours it a
@@ -121,7 +163,8 @@ still finds a gap. The columns give the number of forecasts and the horizon:
 
 With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
 Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
-But the test has two weak points.
+But the test has two weak points. [Which test to trust](accuracy-tests.md) compares it with six others, and
+gives a rule for the gaps that matter. `result.compare(first, second)` applies this rule.
 
 **Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
 Student t distribution with 3.2 degrees of freedom, close to the daily returns of bitcoin, and squared
@@ -132,7 +175,8 @@ p-value is even below 5% / 30 in 2% to 10% of cases, instead of 0.2%.
 [Frederiksen, Matsui and Pedersen (2026)](https://arxiv.org/abs/2605.16866) explain why, and propose a
 test that compares the whole sample with each of its short blocks. The script has it as `subsampling`.
 In the last line, it finds a gap in 3% to 4% of cases for the next day, but in more than 25% for the next
-21 days: its blocks must be much longer than the horizon.
+21 days: its blocks must be much longer than the horizon. `result.subsampling_test(first, second)` changes
+it for this reason, and finds a gap there in 4% to 9% of cases.
 
 **Errors that last.** In this table, the error of a forecaster halves in 7 days. When it lasts longer,
 the gaps between the losses last longer too, and the sample holds fewer independent ones than the test
@@ -145,7 +189,10 @@ believes. With normal shocks and errors of the same size:
 | 69 days             | 14.9%      | 13.4%       | 7.6%         | 15.5%        | 13.2%         | 8.8%           |
 
 So when the forecasts of two models stay apart for months, a p-value just below 5% is weak evidence
-too. The autocorrelation of the logarithm of their ratio shows how long they do.
+too. The autocorrelation of the logarithm of their ratio shows how long they do. With a precise measure,
+such as a realized variance, less noise hides these gaps, and the test is wrong much more often.
+`degrees=8` corrects a part of it, in `diebold_mariano` and in `confidence_set`, but not when the gaps last
+for a large part of the sample.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
@@ -161,10 +208,10 @@ aim is 10%:
 
 | Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
 | ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
-| Normal, errors of the same size     | 8.7%       | 7.5%        | 7.9%         | 8.4%         | 10.0%         | 8.7%           |
-| Normal, one noisy, one 27% too low  | 8.6%       | 10.0%       | 11.2%        | 12.4%        | 13.2%         | 14.1%          |
-| Extreme, errors of the same size    | 8.1%       | 11.2%       | 9.5%         | 8.1%         | 8.1%          | 7.6%           |
-| Extreme, one noisy, one 27% too low | 26.9%      | 30.8%       | 34.6%        | 26.4%        | 31.7%         | 38.7%          |
+| Normal, errors of the same size     | 9.6%       | 9.1%        | 8.4%         | 8.8%         | 10.4%         | 8.6%           |
+| Normal, one noisy, one 27% too low  | 9.7%       | 10.5%       | 11.6%        | 11.9%        | 13.2%         | 13.7%          |
+| Extreme, errors of the same size    | 8.8%       | 12.1%       | 9.8%         | 8.0%         | 8.2%          | 7.3%           |
+| Extreme, one noisy, one 27% too low | 27.5%      | 31.5%       | 34.8%        | 26.0%        | 31.7%         | 38.5%          |
 
 ## Limits
 
@@ -176,6 +223,8 @@ aim is 10%:
 - **Many comparisons.** Among twenty pairs without any real gap, one is expected below 5%. The
   confidence set allows for the number of its models, so it can keep a model that is significantly
   worse than another one. It does not allow for several assets or horizons.
+- **Other periods.** Every test describes the period studied. A gap that holds in one period can disappear
+  or change its sign in another one.
 - **Revised prices.** The returns come from the latest version of each bar. If a source corrected a
   price later, the models see the corrected one.
 - **Speed.** Most of the time goes to the estimations, and to the simulations of EGARCH and APARCH

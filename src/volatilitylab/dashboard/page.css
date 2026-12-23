@@ -119,7 +119,8 @@ li {
   max-width: 80ch;
 }
 
-.controls {
+.controls,
+.period {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
@@ -137,7 +138,9 @@ li {
 
 .control {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
+  max-width: 100%;
   font-size: 13px;
   color: var(--soft);
 }
@@ -160,6 +163,10 @@ input {
   color: var(--ink);
   font: inherit;
   font-size: 14px;
+}
+
+select {
+  max-width: 100%;
 }
 
 button {

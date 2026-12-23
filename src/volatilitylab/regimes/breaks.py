@@ -6,7 +6,6 @@ from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import product
 from math import log
-from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 import numpy as np
@@ -18,7 +17,8 @@ from scipy.special import digamma, gammaln
 
 from volatilitylab.core.errors import ConvergenceError, ModelError
 from volatilitylab.core.forecasts import VarianceForecast
-from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.core.mappings import read_only
+from volatilitylab.core.returns import annualisation, checked, one_of, positive_integer, steps
 
 FloatArray = npt.NDArray[np.float64]
 Mean = Literal["constant", "zero"]
@@ -66,7 +66,9 @@ class BreakFit:
 
     ``breaks`` gives the first ``date`` of each new level, the ``earliest`` and ``latest`` dates
     that explain the returns almost as well, and the ``gain``: how much the BIC would rise without
-    this break. Periods and breaks use the whole estimation, later returns included.
+    this break, if the others kept their dates. The gain of all of them is
+    ``diagnostics.bic_without_breaks - diagnostics.bic``. Periods and breaks use the whole
+    estimation, later returns included.
     """
 
     model: str
@@ -158,8 +160,7 @@ class BreakModel:
         positive_integer("maximum", self.maximum)
         if positive_integer("minimum", self.minimum) < SHORTEST:
             raise ModelError(f"minimum must be at least {SHORTEST}, got {self.minimum}")
-        if self.mean not in ("constant", "zero"):
-            raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
+        one_of("mean", self.mean, Mean)
 
     @property
     def name(self) -> str:
@@ -193,7 +194,7 @@ class BreakModel:
         return BreakFit(
             model=self.name,
             origin=values.index[-1],
-            parameters=MappingProxyType(
+            parameters=read_only(
                 {
                     "mu": mean,
                     "alpha": alpha,
@@ -278,13 +279,16 @@ class _Search:
         maximum = min(maximum, self.size // self.minimum - 1)
         plans = [self.plan(_point(*dynamics, []), maximum) for dynamics in DYNAMICS]
         advised = int(np.argmin([min(map(self.bic, same)) for same in zip(*plans, strict=True)]))
-        found = []
-        for number in range(min(maximum, advised + MORE) + 1):
+        found: list[_Peak] = []
+        best = advised
+        while len(found) <= min(maximum, best + MORE):
+            number = len(found)
             rough = sorted((plan[number] for plan in plans), key=_height)
             if number:  # one start for each set of dates
                 rough = list({peak.breaks: peak for peak in rough}.values())
             climbed = [self.climb(peak.breaks, peak.point) for peak in rough]
             found.append(self.adjust(max(climbed, key=_height)))
+            best = max(advised, int(np.argmin([self.bic(peak) for peak in found])))
         return found
 
     def bic(self, peak: _Peak) -> float:

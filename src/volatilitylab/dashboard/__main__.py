@@ -11,19 +11,28 @@ import pandas as pd
 
 from volatilitylab.core import ModelWarning, VolatilityModel
 from volatilitylab.dashboard.page import score_table, write_dashboard
-from volatilitylab.forecasting import walk_forward
+from volatilitylab.forecasting import squared_returns, walk_forward
 from volatilitylab.regimes import RegimeModel, simulate_regimes
 from volatilitylab.volatility import EWMA, GARCHModel, HistoricalVolatility
 
 HORIZONS = (1, 5, 21)
 REFIT_EVERY = 250
 MODELS: list[VolatilityModel] = [GARCHModel(), HistoricalVolatility(), EWMA(), RegimeModel()]
+# Two regimes: calm most of the time, and volatile for about 25 days in a row.
+VARIANCES = {"low": 0.5e-4, "high": 4e-4}
+TRANSITIONS = [[0.99, 0.01], [0.04, 0.96]]
+STEPS, NIGHT = 78, 0.3  # 5-minute returns in a session, and share of the variance at night
 
 
-def two_regimes(size: int, seed: int) -> pd.Series:
-    """Invent a market that is calm most of the time, and volatile for about 25 days in a row."""
-    variances, transitions = [0.5e-4, 4e-4], [[0.99, 0.01], [0.04, 0.96]]
-    return simulate_regimes(size, variances, transitions, seed=seed)["return"]
+def two_regimes(size: int, seed: int) -> tuple[pd.Series, pd.Series]:
+    """Invent a market with two regimes, and the variance that its 5-minute prices show."""
+    regime = simulate_regimes(size, list(VARIANCES.values()), TRANSITIONS, seed=seed)["regime"]
+    deviation = regime.map(VARIANCES).astype(float) ** 0.5
+    shocks = np.random.default_rng(seed).standard_normal((size, STEPS + 1))
+    session = ((1 - NIGHT) / STEPS) ** 0.5 * shocks[:, 1:]
+    returns = deviation * (session.sum(axis=1) + NIGHT**0.5 * shocks[:, 0])
+    measured = deviation**2 * (session**2).sum(axis=1)
+    return returns.rename("return"), measured.rename("5-minute variance")
 
 
 def garch(size: int, seed: int) -> pd.Series:
@@ -49,7 +58,7 @@ def main() -> None:
     warnings.simplefilter("ignore", ModelWarning)
 
     markets = {
-        "Two regimes": two_regimes(2000, seed=2),
+        "Two regimes": two_regimes(2000, seed=2)[0],
         "GARCH(1,1)": garch(2000, seed=2),
         "Constant variance": calm(2000, seed=2),
     }
@@ -60,20 +69,21 @@ def main() -> None:
         table.insert(0, "market", name)
         tables.append(table)
 
+    returns, measured = two_regimes(3000, seed=1)
     write_dashboard(
         path,
         title="Four volatility models on an invented market",
-        source="Returns made by simulate_regimes with seed 1. They are not market data.",
+        source="Two regimes made by simulate_regimes with seed 1. This is not market data.",
         limits=[
             "Nothing here is a result on a real market.",
             "This market has two regimes, so it favours HMM(2), which assumes them. "
             "The benchmark below also has markets without regimes.",
             "Each invented market is drawn once. Another seed gives other scores.",
         ],
-        forecasts=walk_forward(
-            MODELS, two_regimes(3000, seed=1), horizon=max(HORIZONS), refit_every=REFIT_EVERY
-        ),
+        forecasts=walk_forward(MODELS, returns, horizon=max(HORIZONS), refit_every=REFIT_EVERY),
         horizons=HORIZONS,
+        measures=[squared_returns(returns), measured],
+        rescale=True,
         regimes=RegimeModel(),
         results=pd.concat(tables),
     )

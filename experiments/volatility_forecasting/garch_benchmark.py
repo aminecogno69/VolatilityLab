@@ -13,6 +13,8 @@ compares six models on several assets, horizons and periods. The results go to t
 Pass Yahoo symbols instead, such as ``SPY GLD``, to use prices with a high and a low. They need the
 ``yahoo`` extra and are for personal use only. The exact prices go to ``snapshots``, and a snapshot
 id can replace a symbol. Pass ``sample`` to try the script offline, on synthetic prices.
+
+``benchmark_changes.py``, in the same folder, compares the results with the published ones.
 """
 
 import argparse
@@ -43,11 +45,13 @@ from volatilitylab import MarketData
 from volatilitylab.core import (
     DataError,
     DataQualityWarning,
+    ModelError,
     ModelWarning,
     TradingCalendar,
     VolatilityLabError,
 )
 from volatilitylab.forecasting import (
+    Evaluation,
     RollingForecasts,
     range_variance,
     rescaled,
@@ -212,7 +216,8 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 
-The settings were not tuned on these assets.
+One setting was chosen after a first run on the open data: the limits of the EGARCH search, which
+had no usable estimate for US stocks from 1990 to 1994. The others were not tuned.
 
 ## Summary
 
@@ -223,6 +228,17 @@ are not separate proofs. A model can be significantly worse and still be in the 
 the set allows for the number of models.
 
 {summaries}
+
+## What can be trusted
+
+The tables above come from the usual test. Here, a gap counts only when three tests agree on it,
+with QLIKE. `+2 -1 ?1` means better than {reference} twice, worse once, and one answer that is not
+reliable. Statistical inference is not reliable when there are fewer than 1,000 forecasts, when the
+gap between two forecasts lasts too long for their number, or when one test finds a gap at 5% and
+another does not. These criteria never prove that an inference is reliable: a gap describes the
+period studied. `results.csv` has the p-value of each test.
+
+{reliable}
 
 ## Results by asset
 
@@ -397,8 +413,24 @@ def compare(asset: Asset, expanding: bool) -> tuple[pd.DataFrame, list[str]]:
                     row["difference"] = test.mean_difference
                     row["statistic"] = test.statistic
                     row["p_value"] = test.p_value
+                    if loss == "qlike":
+                        row |= judge(part, model)
                 rows.append(row)
     return pd.DataFrame(rows), messages
+
+
+def judge(part: Evaluation, model: str) -> dict[str, float | str]:
+    """Ask the three tests of the library whether the gap with the reference can be trusted."""
+    try:
+        found = part.compare(model, REFERENCE.name)
+    except ModelError:  # A short period does not hold enough blocks for a long horizon.
+        return {"answer": "not reliable"}
+    return {
+        "cautious_p_value": found.cautious.p_value,
+        "blocks_p_value": found.blocks.p_value,
+        "memory": found.memory,
+        "answer": found.answer,
+    }
 
 
 def markdown(cells: pd.Series, columns: str) -> str:
@@ -428,6 +460,19 @@ def summary(results: pd.DataFrame) -> str:
     return markdown(groups[["difference", "p_value", "confidence"]].apply(cell), "asset")
 
 
+def answers(results: pd.DataFrame) -> str:
+    """Count the answers of the three tests."""
+
+    def cell(rows: pd.DataFrame) -> str:
+        better = rows["difference"] < 0
+        gap, refused = rows["answer"] == "gap", rows["answer"] == "not reliable"
+        return f"+{(gap & better).sum()} -{(gap & ~better).sum()} ?{refused.sum()}"
+
+    others = results[results["difference"].notna()]
+    groups = others.groupby(["model", "asset"], sort=False)
+    return markdown(groups[["difference", "answer"]].apply(cell), "asset")
+
+
 def summaries(results: pd.DataFrame) -> list[str]:
     """Sum up the whole period, for each loss and each way to estimate the models."""
     whole = results[results["period"] == "all"]
@@ -438,6 +483,16 @@ def summaries(results: pd.DataFrame) -> list[str]:
         f"MSE, models estimated on {sample(False)}": whole[~qlike & rolling],
     }
     return [f"{title}:\n\n{summary(rows)}" for title, rows in tables.items() if len(rows)]
+
+
+def reliable(results: pd.DataFrame) -> list[str]:
+    """Sum up the answers of the three tests on the whole period, with QLIKE."""
+    whole = results[(results["period"] == "all") & (results["loss"] == "qlike")]
+    tables = {
+        f"Models estimated on {sample(expanding)}": whole[whole["estimation"] == name]
+        for expanding, name in ((False, "rolling"), (True, "expanding"))
+    }
+    return [f"{title}:\n\n{answers(rows)}" for title, rows in tables.items() if len(rows)]
 
 
 def details(results: pd.DataFrame, columns: str) -> str:
@@ -491,6 +546,7 @@ def report(results: pd.DataFrame, notes: dict[str, list[str]]) -> str:
         each=" per measure" if several else "",
         constant=" The constant applied to the range uses every date." if several else "",
         summaries="\n\n".join(summaries(results)),
+        reliable="\n\n".join(reliable(results)),
         assets="\n\n".join(sections),
     )
 

@@ -67,15 +67,40 @@ another one, the variance can be too high or too low at every date, and more ret
 
 `GARCHModel(distribution="t", match_variance=True)` takes the level from the returns instead. It
 multiplies `omega` and `alpha` by the mean of the squared shocks of the estimation, which should be 1,
-and reports this mean as `parameters["factor"]`. No other factor gives a lower QLIKE on these returns,
-one day ahead. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
-has the same option, which also multiplies `gamma`. EGARCH and APARCH do not have it, because their
+and reports this mean as `parameters["factor"]`. Almost no other factor gives a lower QLIKE on these
+returns, one day ahead: the best one can differ slightly, because the first variance stays the same. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
+has the same option, which also multiplies `gamma`. The factor also changes the persistence, which is
+`alpha + beta` for a GARCH. After one very rare jump, it can reach 1, and the forecasts then grow with the
+horizon. A `ModelWarning` says so. EGARCH and APARCH do not have it, because their
 simulations need the right distribution too.
 
-`experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
-invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
+```python
+import numpy as np
+import pandas as pd
+
+from volatilitylab.volatility import GARCHModel
+
+rng = np.random.default_rng(1)
+invented = pd.Series(
+    rng.laplace(scale=0.01 / 2**0.5, size=3000), pd.date_range("2015-01-01", periods=3000)
+)
+print(f"volatility of the returns: {invented.std():.4f}")
+for model in (GARCHModel(distribution="t"), GARCHModel(distribution="t", match_variance=True)):
+    fit = model.fit(invented)
+    print(f"{fit.parameters.get('factor', 1.0):.2f} {(fit.conditional_variance.mean() ** 0.5):.4f}")
+```
+
+```text
+volatility of the returns: 0.0099
+1.00 0.0105
+0.88 0.0099
+```
+
+`uv run experiments/volatility_forecasting/unexpected_shocks.py` compares, in one or two minutes, the three
+versions of a GARCH(1,1) on invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
 forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
-3,000 returns. Jumps are normal shocks, five times larger on 2% of the days.
+3,000 returns. Jumps are normal shocks, five times larger on 2% of the days. Rare jumps are fifteen
+times larger, on one day in 1,000.
 
 | True shocks          | Returns | Normal          | Student t       | Student t, matched |
 | -------------------- | ------- | --------------- | --------------- | ------------------ |
@@ -89,6 +114,8 @@ forecast one day ahead, and its standard error, over 200 markets. The models are
 | Laplace              | 3,000   | 0.0027 ± 0.0002 | 0.0131 ± 0.0007 | 0.0024 ± 0.0002    |
 | Jumps                | 1,000   | 0.0271 ± 0.0022 | 0.0173 ± 0.0012 | 0.0143 ± 0.0012    |
 | Jumps                | 3,000   | 0.0090 ± 0.0010 | 0.0116 ± 0.0006 | 0.0038 ± 0.0003    |
+| Rare jumps           | 1,000   | 0.0342 ± 0.0030 | 0.0200 ± 0.0011 | 0.0267 ± 0.0022    |
+| Rare jumps           | 3,000   | 0.0228 ± 0.0018 | 0.0150 ± 0.0005 | 0.0162 ± 0.0016    |
 | Larger losses        | 1,000   | 0.0076 ± 0.0008 | 0.0066 ± 0.0006 | 0.0065 ± 0.0006    |
 | Larger losses        | 3,000   | 0.0021 ± 0.0002 | 0.0019 ± 0.0001 | 0.0019 ± 0.0001    |
 
@@ -99,11 +126,21 @@ forecast one day ahead, and its standard error, over 200 markets. The models are
 - **When the tail is the right one, it costs something.** With 5 degrees of freedom the loss hardly
   changes. With 3 it can more than double, because a few extreme days then decide the mean of the
   squared shocks.
+- **Rare jumps also make it cost more than it gives**, for the same reason. After 1,000 returns, the
+  loss goes from 0.0200 to 0.0267 one day ahead, and from 0.050 to 0.071 over 21 days, although the
+  mean of the forecasts comes closer to the truth: 6% too low instead of 14% one day ahead, and 9% instead of
+  23% over 21 days. Read `parameters["factor"]`: far from 1, it may come from one day.
 - **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead or
   over 21 days.
 
 Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
 with [`walk_forward`](comparison.md).
+
+With very extreme returns and normal shocks, the search for the most likely parameters can also stop far
+from the best ones. It happened on 3 of 200 markets with Student t shocks of 3 degrees and 3,000 returns,
+and on none of these when the model had Student t shocks. The estimate can then change with the number of
+processor threads. The table was made with `OPENBLAS_NUM_THREADS=1`. With four threads, only the row with
+3 degrees of freedom and 3,000 returns moves, by less than one standard error.
 
 ## HAR
 
@@ -130,6 +167,17 @@ from volatilitylab.volatility import GARCHModel, HARModel
 data = load_sample()
 models = [GARCHModel(), HARModel(range_variance(data))]
 print(walk_forward(models, data.returns, refit_every=63).evaluate())
+```
+
+```text
+1515 forecasts from 2018-12-21 to 2024-12-30, horizon 1
+Proxy: squared return
+Estimation: every 63 periods, on all past returns, at least 1000
+Volatility errors: annualised with 252 periods
+
+                                                               qlike       mse mae_volatility rmse_volatility
+GARCH(1,1)                                                   -8.3778 1.915e-08         0.0793          0.0967
+HAR(1,5,22) on squared overnight return plus Parkinson range -8.3665 1.931e-08         0.0804          0.0976
 ```
 
 - The lags fit an exchange, open five days a week. For a market that never closes, a week and a month
@@ -220,9 +268,17 @@ Name: factor, dtype: float64
 - **Level.** A measure can miss more of the variance on calm days than on others. So a line, estimated
   on the squared returns, brings the forecasts back to their level after the trees.
 
-A model with the right formula does better. On 12 markets simulated like this one, the trees removed
-23% of the error of the GARCH model after 1,000 days of estimation and 53% after 4,000 days. The
-GJR-GARCH model removed 71% and 95%.
+A model with the right formula does better. `uv run experiments/volatility_forecasting/known_trees.py`
+invents 200 markets like this one in one or two minutes. It gives the QLIKE that each model loses against
+the best possible forecast of the next day, with its standard error, and the share of the loss of the GARCH
+model that the two others remove:
+
+| Returns | GARCH           | GARCH + trees   | GJR-GARCH       | Removed by trees | Removed by GJR-GARCH |
+| ------- | --------------- | --------------- | --------------- | ---------------- | -------------------- |
+| 1,000   | 0.0165 ± 0.0004 | 0.0146 ± 0.0005 | 0.0055 ± 0.0004 | 11% ± 2          | 67% ± 2              |
+| 4,000   | 0.0128 ± 0.0001 | 0.0067 ± 0.0001 | 0.0012 ± 0.0001 | 48% ± 1          | 91% ± 1              |
+
+So the trees need many returns. After 1,000 of them, they learn little.
 
 Real markets have no known formula, and studies disagree.
 [Christensen, Siggaard and Veliyev (2023)](https://arxiv.org/abs/2601.13014) find that machine learning
@@ -263,8 +319,7 @@ answer. An estimate is refused when:
 - the errors of an EGARCH still grow.
 
 The search then starts again from another point. If the second estimate is refused too, `fit` raises
-`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to one
-APARCH fit and to no other.
+`ConvergenceError`. This is rare, and more frequent on short or calm samples.
 
 The likelihood can also have several peaks. The search stops at the first usable one, which is not
 always the highest.
@@ -285,6 +340,9 @@ nothing about the quality of the forecasts. [Comparing models](comparison.md) do
 new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts made at each of the
 last `dates` dates, one per row, and each row only uses the returns up to its date. When the
 forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
+
+The first 74 dates of a GARCH model are an exception. Its variance starts from the mean of the first 75
+squared returns, so these rows depend on a few later returns. `walk_forward` never uses them.
 
 ## Checks
 

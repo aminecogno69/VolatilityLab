@@ -15,4 +15,5 @@ sample, with the assumptions of each step kept visible. It is alpha software.
 - [Bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md),
   outside this site, compares GARCH with models that read 5-minute prices and with machine learning.
 
-The [README](https://github.com/aminecogno69/VolatilityLab#quick-start) has a working example.
+The [README](https://github.com/aminecogno69/VolatilityLab#quick-start) has a first example. The Python
+examples of these pages are complete, need no download, and run on every change of the code.

@@ -15,7 +15,39 @@ Each bar carries four times, in UTC.
 is `observed` for a bar that `revise` takes from a later import, because the first one had another
 value for it, or no value at all. Such a bar becomes usable at the later import.
 
-`data.as_of(moment)` returns the dataset as it was known at `moment`.
+`data.as_of(moment)` returns the dataset as it was known at `moment`. Here, the last close of the first
+import is corrected the next morning:
+
+```python
+import pandas as pd
+
+from volatilitylab import MarketData
+
+dates = ["2026-03-02", "2026-03-03"]
+prices = pd.DataFrame(
+    {"date": dates, "open": 99.5, "high": 102.0, "low": 99.0, "close": [100.0, 101.0]}
+)
+first = MarketData.from_frame(
+    prices,
+    symbol="INVENTED",
+    calendar="XNYS",
+    ingested_at=pd.Timestamp("2026-03-03 23:00", tz="UTC"),
+)
+second = MarketData.from_frame(
+    prices.assign(close=[100.0, 101.5]),
+    symbol="INVENTED",
+    calendar="XNYS",
+    ingested_at=pd.Timestamp("2026-03-04 08:00", tz="UTC"),
+)
+data = first.revise(second)
+print(data.as_of(pd.Timestamp("2026-03-04 07:00", tz="UTC")).bars["close"].iloc[-1])
+print(data.as_of(pd.Timestamp("2026-03-04 09:00", tz="UTC")).bars["close"].iloc[-1])
+```
+
+```text
+101.0
+101.5
+```
 
 An import made today cannot tell when an old value was last corrected by its source. Point-in-time
 accuracy is therefore only complete from your first import onwards.
@@ -29,11 +61,29 @@ A date with a time of day goes to the session in which it falls. For the futures
 at 17:00 in Chicago, a bar dated 17:00 on a Sunday is the session of Monday. Outside trading hours, the
 date is the one of the day in the timezone of the exchange.
 
+```python
+sunday = prices.iloc[:1].assign(date="2026-03-01T17:00:00-06:00")
+futures = MarketData.from_frame(sunday, symbol="INVENTED", calendar="CMES")
+print(futures.bars[["close", "event_time"]])
+```
+
+```text
+            close                event_time
+session
+2026-03-02  100.0 2026-03-02 22:00:00+00:00
+```
+
 A crypto day starts and ends at midnight UTC, so a bar dated by a midnight can be the day before or the
 day after. The import takes the day after, as if each date were the start of its bar, and says so with a
-warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your source dates each bar by its
+warning. A date without a time, such as `2026-03-02`, names its day and gives no warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your source dates each bar by its
 end. A day of error would let a forecast see the return that it predicts, once these prices are used with
 a variance measured from intraday prices.
+
+Some daily bars do not follow the sessions of their calendar. The days of a currency often start at
+17:00 in New York, and those of an exchange in Asia at midnight in Tokyo. On the calendars `24/7` and
+`24/5`, such a bar ends in the session after the one where it starts. The import refuses it, because its
+close would be known too early. Give the time of its end, with `stamped="end"`: the bar then belongs to
+the session in which it ends, and can be used from the end of this session.
 
 ## Splits and dividends
 
@@ -47,15 +97,39 @@ A table that contains already adjusted prices gives wrong results if it also lis
 ## Intraday prices
 
 `IntradayData`, new in version 0.3, reads bars shorter than a day and cuts them into the sessions of a
-calendar:
+calendar. This example invents a file with 400 days of 5-minute prices, whose dates are in seconds:
 
 ```python
+import numpy as np
+
 from volatilitylab import IntradayData
 from volatilitylab.forecasting import realized_variance
 
-data = IntradayData.from_csv("btc.csv", calendar="24/7", stamped="start", timestamp_unit="s")
+rng = np.random.default_rng(1)
+dates = pd.date_range("2025-01-01", periods=400 * 288, freq="5min", tz="UTC")
+volatility = np.exp(np.repeat(rng.normal(-6.7, 0.4, 400), 288))
+close = pd.Series(100 * np.exp(np.cumsum(rng.standard_normal(len(dates)) * volatility)))
+table = pd.DataFrame(
+    {"date": dates.as_unit("s").asi8, "open": close.shift(fill_value=100), "close": close}
+)
+table["high"] = table[["open", "close"]].max(axis=1)
+table["low"] = table[["open", "close"]].min(axis=1)
+table.to_csv("prices.csv", index=False)
+
+data = IntradayData.from_csv("prices.csv", calendar="24/7", stamped="start", timestamp_unit="s")
 variance = realized_variance(data, step="5min")
 daily = data.daily()
+print(data.quality)
+print((variance.head(3) ** 0.5).round(4))
+```
+
+```text
+115200 rows, no issue found
+session
+2025-01-01    0.0248
+2025-01-02    0.0300
+2025-01-03    0.0244
+Name: realized variance (5 min), dtype: float64
 ```
 
 `stamped` says whether each date is the `start` or the `end` of its bar. Look for it in the
@@ -65,6 +139,8 @@ night. It cannot notice it when the source has prices around the clock.
 
 - All bars must have the same length, which is read from the most common gap between two dates. A
   session whose bars last longer is left out, because their prices would be known too early.
+- A bar that spans the open or the close is cut there when the source has nothing else outside the
+  trading hours. When it has prices of the night too, such a bar mixes both and is left out.
 - Only the sessions that the source covers from the open to the close are kept, because half a session
   would look calm. Inside the file, a hole is reported and nothing is left out, because the import
   cannot tell a missing bar from a time without trades.
@@ -83,18 +159,24 @@ returns of a stock.
 ## Realized measures
 
 `RealizedMeasures`, new in version 0.3, reads daily variances that someone else measured from intraday
-prices. The file has one row per day, with a date and one column per measure:
+prices. The file has one row per day, with a date and one column per measure. Here, it holds the
+variances above:
 
 ```python
-from volatilitylab import MarketData, RealizedMeasures
+from volatilitylab import RealizedMeasures
 from volatilitylab.volatility import HARModel
 
-measures = RealizedMeasures.from_csv("measures.csv", symbol="AAPL")
-print(measures.table.head())
+variance.rename("rv5").rename_axis("date").to_csv("measures.csv")
 
-variance = measures.table["rv5"]
-returns = MarketData.from_csv("aapl.csv", calendar="XNYS").returns
-fit = HARModel(variance).fit(returns[variance.reindex(returns.index) > 0])
+measures = RealizedMeasures.from_csv("measures.csv", symbol="INVENTED")
+measured = measures.table["rv5"]
+returns = daily.returns
+fit = HARModel(measured).fit(returns[measured.reindex(returns.index) > 0])
+print(f"{fit.forecast(1).annualized_vol(365):.1%}")
+```
+
+```text
+42.1%
 ```
 
 - **Instrument.** `symbol` picks one when the file holds several, in a column named `symbol`, `ticker` or

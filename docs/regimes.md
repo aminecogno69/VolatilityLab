@@ -55,7 +55,9 @@ right = (known["high"] > 0.5) == (market["regime"].loc[known.index] == "high")
 print(f"{right.mean():.1%} of the days")
 ```
 
-This prints `93.6% of the days`.
+```text
+93.6% of the days
+```
 
 ## Forecasts
 
@@ -75,9 +77,10 @@ print(result.scores())
 print(result.diebold_mariano("HMM(2)", "GARCH(1,1)"))
 ```
 
-The last line is:
-
 ```text
+               qlike           mse  mae_volatility  rmse_volatility
+HMM(2)     -8.211421  1.072825e-07        0.006055         0.008137
+GARCH(1,1) -8.193944  1.137132e-07        0.006269         0.008407
 HMM(2) against GARCH(1,1): QLIKE difference -0.01748, t = -1.00, p = 0.323, 1000 forecasts
 ```
 
@@ -108,8 +111,9 @@ probability that regime[t+1] is j, when regime[t] is i = p[i,j]
 
 ## Test on markets whose regimes are known
 
-`experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. Every
-line of the tables is a mean of 40 markets. These are not results on real prices.
+`uv run experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. It
+takes 20 to 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
+These are not results on real prices.
 
 ### Does it name the right regime?
 
@@ -145,6 +149,20 @@ lasts for each model. The truth is 25 days.
 | HMM(2)   | 4,000   | 84%      | 88%      | 90%             | 80%        | 84%     | 2.2 days | 4 days  |
 | HMM(2)-t | 4,000   | 89%      | 94%      | 90%             | 80%        | 76%     | 5.8 days | 25 days |
 
+```python
+extreme = simulate_regimes(
+    4000, variances=[1e-4, 4e-4], transitions=[[0.99, 0.01], [0.04, 0.96]], nu=5, seed=1
+)
+for model in (RegimeModel(2), RegimeModel(2, distribution="t")):
+    lasts = model.fit(extreme["return"]).regimes["duration"]["high"]
+    print(f"{model.name}: the volatile regime lasts {lasts:.1f} days")
+```
+
+```text
+HMM(2): the volatile regime lasts 5.7 days
+HMM(2)-t: the volatile regime lasts 35.2 days
+```
+
 - **With normal shocks, the model takes each large return for a volatile spell** that ends after 3 or 4
   days. It names the right regime on 4 more days out of 100 than the answer `low`.
 - With Student t shocks, it finds how long the regimes last, and is almost as good as the true
@@ -155,7 +173,8 @@ lasts for each model. The truth is 25 days.
 
 `fit.diagnostics.bic` compares numbers of regimes on the same returns, the lower the better, and
 `constant_bic` is the one of a constant variance. This table gives the number that wins, on 2,000
-returns. `Lower BIC` counts the markets where this kind of shocks has the lower BIC of the two, and
+returns. In the markets with 2 regimes, the volatility of the volatile one is 2.5 times higher. With 3
+regimes, it doubles from each one to the next, and they last 100, 50 and 20 days on average. `Lower BIC` counts the markets where this kind of shocks has the lower BIC of the two, and
 `Shortest` is how long the shortest regime lasts:
 
 | Market                    | Model | 1    | 2    | 3   | 4   | Lower BIC | Shortest  |
@@ -189,8 +208,8 @@ returns. `Lower BIC` counts the markets where this kind of shocks has the lower 
 
 ### Are the forecasts good?
 
-The table gives the QLIKE that each model loses against the best possible forecast, which knows the true
-market. Zero is perfect. The models are estimated on the last 1,000 returns, and `±` is the standard error
+These markets are those of the previous table. The tables give the QLIKE that each model loses against the best
+possible forecast, which knows the true market. Zero is perfect. The models are estimated on the last 1,000 returns, and `±` is the standard error
 of the mean. `Level` is the mean of the forecasts one day ahead, over the mean of the best ones: above 1, the
 model announces too much variance. The last column counts the markets, out of 40, where the model beats
 GARCH(1,1) one day ahead.
