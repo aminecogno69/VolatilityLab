@@ -174,7 +174,10 @@ Before:
   [Comparing models](../../docs/comparison.md#the-tests). In the first two tables, another kernel,
   Bartlett, gives the same answers. It also does with the squared error.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
-- **Software:** the report gives the versions.
+- **Software:** the report gives the versions. These results come from the code just before version 0.3.0.
+  The same command with version 0.3.0 changes no conclusion of the Diebold-Mariano test at 5%, in any
+  table. The gaps between GARCH and HAR move by 0.00002 at most. Those of the boosted trees move more, by
+  up to 0.012 in a single year, because a tree can change with a very small change in its inputs.
 
 ## Data and licence
 
