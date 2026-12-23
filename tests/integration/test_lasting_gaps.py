@@ -29,7 +29,7 @@ def test_the_criteria_are_those_of_the_library(script: ModuleType, horizon: int)
     rng = np.random.default_rng(0)
     chosen = {"halving": "69 days", "markets": 40, "prices": script.PRICES}
     measured, (first, second) = script.simulate(rng, script.LOW, 1200, horizon, **chosen)
-    together, refused = script.judged(
+    together, refused, nothing = script.judged(
         np.log(first / second), 1 / first - 1 / second, measured, horizon
     )
     dates = pd.date_range("2020-01-01", periods=1200 + horizon - 1)
@@ -48,9 +48,18 @@ def test_the_criteria_are_those_of_the_library(script: ModuleType, horizon: int)
         assert (found.memory > script.MOST) == refused[market]
         tests = (found.usual, found.cautious, found.blocks)
         assert all(test.p_value < 0.05 for test in tests) == together[market]
-        answers.append(found.answer == "gap")
-    np.testing.assert_array_equal(answers, together & ~refused)
+        answers.append(found.answer)
+    np.testing.assert_array_equal(np.array(answers) == "gap", together & ~refused)
+    np.testing.assert_array_equal(np.array(answers) == "no gap", nothing & ~refused)
     assert 0 < refused.sum() < 40
+    shares = script.shares(np.stack([together, refused, nothing]))
+    assert shares[2] == np.mean(np.array(answers) == "gap")
+    assert shares[3] == np.mean(np.array(answers) != "not reliable")
+
+
+def test_the_share_among_the_answers_needs_enough_answers(script: ModuleType) -> None:
+    found = script.among(np.array([0.1, 0.01, 0.0]), np.array([0.4, 0.019, 0.0]))
+    np.testing.assert_allclose(found, [0.25, np.nan, np.nan])
 
 
 def test_every_model_is_made_as_bad_as_the_other_one(script: ModuleType) -> None:
@@ -80,10 +89,11 @@ def test_the_page_gives_the_results_of_the_simulation(script: ModuleType) -> Non
     _, _, _, _, before, after, real, *_ = tables(page)
     found = script.lasting("one model too low", "139 days", "Moderate", 1000, 1)
     row = "Moderate, 139 days", "1,000, 1 day"
-    for table, share in ((before, found[0]), (after, found[2])):
+    for table, share in ((before, found[0]), (after, found[2] / found[3])):
         assert float(table.loc[row].strip("%")) / 100 == pytest.approx(share, abs=0.002)
     assert list(real.index) == [
         f"{kind}, {size:,}"
         for kind in (script.ONE, script.TWO, script.CHANGES)
         for size in script.SIZES
+        if size >= script.FEWEST
     ]

@@ -6,8 +6,8 @@ It invents markets where two forecasters are equally good in the long run. The f
 their errors last for a week to a year. The second one compares real kinds of models, on markets
 with one level of volatility, with two speeds, or with a level that changes. It prints how often the
 three tests of VolatilityLab agree on a gap that does not exist, before and after the criteria of
-`Evaluation.compare`. docs/accuracy-tests.md explains the results. It takes a few minutes and
-downloads nothing.
+`Evaluation.compare`, and how often an answer of `compare` is such a gap. docs/accuracy-tests.md
+explains the results. It takes a few minutes and downloads nothing.
 """
 
 from concurrent.futures import ProcessPoolExecutor
@@ -21,11 +21,14 @@ from accuracy_tests import LOW, OURS, PRICES, SAME, TOGETHER, ahead_of, scores, 
 from false_alarms import REMAINS, SURPRISES, ahead, simulate
 
 FloatArray = npt.NDArray[np.float64]
+Shares = tuple[float, ...]
 
 MARKETS, REAL_MARKETS = 2000, 1000
 SIZES, HORIZONS = (500, 1000, 2000, 4000), (1, 21)
 PAIRS = {"one model too low": LOW, "errors of the same size": SAME}
 FEWEST, PART, MOST = 1000, 20, 0.2  # the criteria of Evaluation.compare
+# Share of the markets with an answer, below which we do not say how often an answer is wrong.
+ENOUGH = 0.02
 
 ONE, TWO, CHANGES = "One level", "Two speeds", "A level that changes"
 MEMORY, BEFORE = 1000, 1100  # days that give the long mean, and days before the first forecast
@@ -36,7 +39,7 @@ CLOSE = 0.25  # A model is never scaled by more, because nobody would keep it.
 def judged(
     ratio: FloatArray, inverse: FloatArray, measured: FloatArray, horizon: int
 ) -> FloatArray:
-    """Whether the three tests agree on a gap, and whether the criteria refuse to conclude.
+    """Whether the three tests agree on a gap, the criteria refuse, and no test finds a gap.
 
     ``ratio`` is the logarithm of the ratio between two forecasts, and ``inverse`` the gap between
     their inverses. The gap between the QLIKE of the two is linear in the measured variance.
@@ -45,8 +48,10 @@ def judged(
     days = spread(ratio, horizon)
     days += measured[: size + horizon - 1] * spread(inverse, horizon)
     values = ratio + inverse * ahead(measured, size, horizon)
-    together = scores(values, days, horizon, OURS)[TOGETHER] > 1
-    return np.stack([together, (size < FEWEST) | (remembered(ratio) > MOST)])
+    found = scores(values, days, horizon, OURS)
+    nothing = np.max([found[name] for name in OURS], axis=0) <= 1
+    refused = (size < FEWEST) | (remembered(ratio) > MOST)
+    return np.stack([found[TOGETHER] > 1, refused, nothing])
 
 
 def remembered(ratio: FloatArray) -> FloatArray:
@@ -56,15 +61,19 @@ def remembered(ratio: FloatArray) -> FloatArray:
     return found
 
 
-def shares(found: FloatArray) -> tuple[float, float, float]:
-    """False gaps, refusals to conclude, and false gaps that the criteria let through."""
-    together, refused = found.astype(bool)
-    return float(together.mean()), float(refused.mean()), float((together & ~refused).mean())
+def shares(found: FloatArray) -> Shares:
+    """False gaps, refusals, false gaps that the criteria let through, and answers of `compare`."""
+    together, refused, nothing = found.astype(bool)
+    let_through, answered = together & ~refused, (together | nothing) & ~refused
+    return tuple(float(one.mean()) for one in (together, refused, let_through, answered))
 
 
-def lasting(
-    pair: str, halving: str, shocks: str, size: int, horizon: int
-) -> tuple[float, float, float]:
+def among(wrong: FloatArray, answered: FloatArray) -> FloatArray:
+    """Share of the answers that are wrong, when there are enough answers."""
+    return np.where(answered < ENOUGH, np.nan, wrong / np.maximum(answered, ENOUGH))
+
+
+def lasting(pair: str, halving: str, shocks: str, size: int, horizon: int) -> Shares:
     """Results for two forecasters whose errors last, with a precise measure."""
     case = [list(one).index(name) for one, name in ((PAIRS, pair), (REMAINS, halving))]
     rng = np.random.default_rng([size, horizon, *case, list(SURPRISES).index(shocks), 20])
@@ -137,7 +146,7 @@ def equally_good(
     return found
 
 
-def real_models(kind: str) -> dict[int, list[tuple[float, float, float]]]:
+def real_models(kind: str) -> dict[int, list[Shares]]:
     """Results of usual models against a GARCH(1,1), by number of forecasts."""
     rng = np.random.default_rng([(ONE, TWO, CHANGES).index(kind), 21])
     squares, precise = invent(kind, rng, REAL_MARKETS)
@@ -157,7 +166,7 @@ def real_models(kind: str) -> dict[int, list[tuple[float, float, float]]]:
         ),
     }
     measured = precise[last.start :]
-    found: dict[int, list[tuple[float, float, float]]] = {size: [] for size in SIZES}
+    found: dict[int, list[Shares]] = {size: [] for size in SIZES}
     for horizon, forecasts in product(HORIZONS, models.values()):
         realized = ahead(measured, max(SIZES), horizon)
         reference = usual + (0.98 ** np.arange(horizon)).mean() * (garch - usual)
@@ -190,26 +199,31 @@ def main() -> None:
             (0, "Three tests agree"),
             (1, "The criteria refuse"),
             (2, "Three tests agree, and criteria"),
+            (4, "A false gap, among the answers"),
         ),
         PAIRS,
     ):
         print(f"\n{title}: {pair}\n")
-        rows = {
-            f"{shocks}, {halving}": [found[pair, halving, shocks, *one][place] for one in settings]
-            for shocks in SURPRISES
-            for halving in REMAINS
-        }
+        rows = {}
+        for shocks, halving in product(SURPRISES, REMAINS):
+            shown = np.array([found[pair, halving, shocks, *one] for one in settings]).T
+            values = shown[place] if place < len(shown) else among(shown[2], shown[3])
+            rows[f"{shocks}, {halving}"] = values.tolist()
         print(table(["Surprises, errors halve in", *head], rows))
     print("\nReal kinds of models\n")
     rows = {}
     for kind, by_size in models.items():
         for size, results in by_size.items():
-            before, refused, after = np.array(results).T
+            before, refused, after, answered = np.array(results).T
+            each = among(after, answered)
             rows[f"{kind}, {size:,}"] = [
                 *(before.mean(), before.max(), refused.mean()),
-                *(after.mean(), after.max()),
+                *(after.mean(), after.max(), answered.mean()),
+                float(among(after.mean(), answered.mean())),
+                float(np.nan if np.isnan(each).all() else np.nanmax(each)),
             ]
     names = ["Mean", "Worst", "Refused", "Mean, with criteria", "Worst, with criteria"]
+    names += ["Answered", "Mean, among answers", "Worst, among answers"]
     print(table(["Market, forecasts", *names], rows))
     print(f"\nPairs of models: { {kind: len(one[500]) for kind, one in models.items()} }")
 
