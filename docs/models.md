@@ -67,9 +67,11 @@ another one, the variance can be too high or too low at every date, and more ret
 
 `GARCHModel(distribution="t", match_variance=True)` takes the level from the returns instead. It
 multiplies `omega` and `alpha` by the mean of the squared shocks of the estimation, which should be 1,
-and reports this mean as `parameters["factor"]`. No other factor gives a lower QLIKE on these returns,
-one day ahead. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
-has the same option, which also multiplies `gamma`. EGARCH and APARCH do not have it, because their
+and reports this mean as `parameters["factor"]`. Almost no other factor gives a lower QLIKE on these
+returns, one day ahead: the best one can differ slightly, because the first variance stays the same. With normal shocks, the most likely parameters already have a mean of 1. `GJRGARCHModel`
+has the same option, which also multiplies `gamma`. The factor also changes the persistence, which is
+`alpha + beta` for a GARCH. After one very rare jump, it can reach 1, and the forecasts then grow with the
+horizon. A `ModelWarning` says so. EGARCH and APARCH do not have it, because their
 simulations need the right distribution too.
 
 ```python
@@ -94,8 +96,8 @@ volatility of the returns: 0.0099
 0.88 0.0099
 ```
 
-`experiments/volatility_forecasting/unexpected_shocks.py` compares the three versions of a GARCH(1,1) on
-invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
+`uv run experiments/volatility_forecasting/unexpected_shocks.py` compares, in one or two minutes, the three
+versions of a GARCH(1,1) on invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
 forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
 3,000 returns. Jumps are normal shocks, five times larger on 2% of the days. Rare jumps are fifteen
 times larger, on one day in 1,000.
@@ -126,7 +128,8 @@ times larger, on one day in 1,000.
   squared shocks.
 - **Rare jumps also make it cost more than it gives**, for the same reason. After 1,000 returns, the
   loss goes from 0.0200 to 0.0267 one day ahead, and from 0.050 to 0.071 over 21 days, although the
-  level becomes right on average. Read `parameters["factor"]`: far from 1, it may come from one day.
+  mean of the forecasts comes closer to the truth: 6% too low instead of 14% one day ahead, and 9% instead of
+  23% over 21 days. Read `parameters["factor"]`: far from 1, it may come from one day.
 - **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead or
   over 21 days.
 
@@ -265,9 +268,17 @@ Name: factor, dtype: float64
 - **Level.** A measure can miss more of the variance on calm days than on others. So a line, estimated
   on the squared returns, brings the forecasts back to their level after the trees.
 
-A model with the right formula does better. On 12 markets simulated like this one, the trees removed
-23% of the error of the GARCH model after 1,000 days of estimation and 53% after 4,000 days. The
-GJR-GARCH model removed 71% and 95%.
+A model with the right formula does better. `uv run experiments/volatility_forecasting/known_trees.py`
+invents 200 markets like this one in one or two minutes. It gives the QLIKE that each model loses against
+the best possible forecast of the next day, with its standard error, and the share of the loss of the GARCH
+model that the two others remove:
+
+| Returns | GARCH           | GARCH + trees   | GJR-GARCH       | Removed by trees | Removed by GJR-GARCH |
+| ------- | --------------- | --------------- | --------------- | ---------------- | -------------------- |
+| 1,000   | 0.0165 ± 0.0004 | 0.0146 ± 0.0005 | 0.0055 ± 0.0004 | 11% ± 2          | 67% ± 2              |
+| 4,000   | 0.0128 ± 0.0001 | 0.0067 ± 0.0001 | 0.0012 ± 0.0001 | 48% ± 1          | 91% ± 1              |
+
+So the trees need many returns. After 1,000 of them, they learn little.
 
 Real markets have no known formula, and studies disagree.
 [Christensen, Siggaard and Veliyev (2023)](https://arxiv.org/abs/2601.13014) find that machine learning
@@ -308,8 +319,7 @@ answer. An estimate is refused when:
 - the errors of an EGARCH still grow.
 
 The search then starts again from another point. If the second estimate is refused too, `fit` raises
-`ConvergenceError`. On 400 simulated markets of 1,000 days, most of them calm, this happened to one
-APARCH fit and to no other.
+`ConvergenceError`. This is rare, and more frequent on short or calm samples.
 
 The likelihood can also have several peaks. The search stops at the first usable one, which is not
 always the highest.
