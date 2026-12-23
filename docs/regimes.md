@@ -94,7 +94,7 @@ probability that regime[t+1] is j, when regime[t] is i = p[i,j]
 - The shocks `z` have a variance of 1, and they are normal. `RegimeModel(distribution="t")` gives them a
   Student t distribution instead: extreme shocks are then possible in every regime. The estimate `nu` is
   its number of degrees of freedom, the same in every regime. The lower it is, the more extreme the shocks.
-  `match_variance=True` then takes the level of the variances from the returns: see the
+  `match_variance=True` then takes the variance of each regime from its returns: see the
   [limits](#limits).
 - The mean is the same in every regime, and `RegimeModel(mean="zero")` leaves it out.
 - The transitions `p` never change. A regime lasts `1 / (1 - p[i,i])` days on average, and the chance
@@ -207,8 +207,8 @@ With 2 regimes:
 | HMM(3)                     | 0.0082 ± 0.0008 | 0.0090 ± 0.0008 | 0.0127 ± 0.0012 | 1.00  | 40               |
 | HMM(2)-t                   | 0.0047 ± 0.0005 | 0.0056 ± 0.0007 | 0.0094 ± 0.0012 | 1.00  | 40               |
 | HMM(3)-t                   | 0.0085 ± 0.0008 | 0.0093 ± 0.0009 | 0.0130 ± 0.0013 | 1.00  | 40               |
-| HMM(2)-t, matched variance | 0.0050 ± 0.0006 | 0.0059 ± 0.0007 | 0.0098 ± 0.0013 | 0.99  | 40               |
-| HMM(3)-t, matched variance | 0.0087 ± 0.0009 | 0.0096 ± 0.0009 | 0.0133 ± 0.0014 | 1.00  | 40               |
+| HMM(2)-t, matched variance | 0.0047 ± 0.0005 | 0.0056 ± 0.0007 | 0.0094 ± 0.0012 | 1.00  | 40               |
+| HMM(3)-t, matched variance | 0.0085 ± 0.0008 | 0.0093 ± 0.0009 | 0.0130 ± 0.0013 | 1.00  | 40               |
 
 With 2 regimes and extreme shocks:
 
@@ -222,8 +222,8 @@ With 2 regimes and extreme shocks:
 | HMM(3)                     | 0.0319 ± 0.0035 | 0.0303 ± 0.0038 | 0.0286 ± 0.0041 | 0.99  | 32               |
 | HMM(2)-t                   | 0.0106 ± 0.0015 | 0.0116 ± 0.0017 | 0.0150 ± 0.0023 | 1.00  | 40               |
 | HMM(3)-t                   | 0.0167 ± 0.0019 | 0.0172 ± 0.0021 | 0.0198 ± 0.0026 | 0.99  | 39               |
-| HMM(2)-t, matched variance | 0.0118 ± 0.0018 | 0.0128 ± 0.0020 | 0.0161 ± 0.0025 | 1.00  | 40               |
-| HMM(3)-t, matched variance | 0.0175 ± 0.0021 | 0.0180 ± 0.0023 | 0.0206 ± 0.0028 | 1.00  | 39               |
+| HMM(2)-t, matched variance | 0.0115 ± 0.0014 | 0.0123 ± 0.0016 | 0.0156 ± 0.0020 | 0.99  | 40               |
+| HMM(3)-t, matched variance | 0.0170 ± 0.0018 | 0.0174 ± 0.0020 | 0.0198 ± 0.0024 | 0.99  | 39               |
 
 With 2 regimes and Laplace shocks, which no model expects:
 
@@ -237,8 +237,23 @@ With 2 regimes and Laplace shocks, which no model expects:
 | HMM(3)                     | 0.0540 ± 0.0056 | 0.0494 ± 0.0061 | 0.0405 ± 0.0053 | 0.95  | 15               |
 | HMM(2)-t                   | 0.0342 ± 0.0056 | 0.0345 ± 0.0058 | 0.0318 ± 0.0043 | 1.15  | 27               |
 | HMM(3)-t                   | 0.0221 ± 0.0024 | 0.0212 ± 0.0026 | 0.0201 ± 0.0028 | 0.99  | 35               |
-| HMM(2)-t, matched variance | 0.0259 ± 0.0060 | 0.0256 ± 0.0062 | 0.0223 ± 0.0042 | 0.98  | 37               |
-| HMM(3)-t, matched variance | 0.0231 ± 0.0025 | 0.0221 ± 0.0027 | 0.0209 ± 0.0030 | 0.97  | 34               |
+| HMM(2)-t, matched variance | 0.0253 ± 0.0059 | 0.0253 ± 0.0061 | 0.0221 ± 0.0042 | 0.96  | 37               |
+| HMM(3)-t, matched variance | 0.0221 ± 0.0025 | 0.0212 ± 0.0027 | 0.0201 ± 0.0029 | 0.97  | 35               |
+
+With 2 regimes, when only the shocks of the calm one are extreme:
+
+| Model                      | 1 day           | 5 days          | 21 days         | Level | Beats GARCH(1,1) |
+| -------------------------- | --------------- | --------------- | --------------- | ----- | ---------------- |
+| HistoricalVolatility(1000) | 0.2431 ± 0.0092 | 0.2031 ± 0.0082 | 0.1098 ± 0.0053 | 0.98  | 0                |
+| EWMA(0.94)                 | 0.0993 ± 0.0031 | 0.1050 ± 0.0037 | 0.1450 ± 0.0068 | 1.01  | 0                |
+| GARCH(1,1)                 | 0.0389 ± 0.0020 | 0.0361 ± 0.0020 | 0.0334 ± 0.0024 | 0.99  |                  |
+| GARCH(1,1)-t               | 0.0396 ± 0.0017 | 0.0389 ± 0.0020 | 0.0455 ± 0.0045 | 1.05  | 18               |
+| HMM(2)                     | 0.0335 ± 0.0034 | 0.0346 ± 0.0043 | 0.0378 ± 0.0045 | 1.00  | 26               |
+| HMM(3)                     | 0.0119 ± 0.0015 | 0.0118 ± 0.0019 | 0.0147 ± 0.0022 | 1.00  | 38               |
+| HMM(2)-t                   | 0.0101 ± 0.0010 | 0.0100 ± 0.0010 | 0.0129 ± 0.0016 | 1.08  | 40               |
+| HMM(3)-t                   | 0.0122 ± 0.0015 | 0.0121 ± 0.0015 | 0.0149 ± 0.0018 | 1.05  | 39               |
+| HMM(2)-t, matched variance | 0.0077 ± 0.0008 | 0.0080 ± 0.0007 | 0.0114 ± 0.0011 | 1.01  | 40               |
+| HMM(3)-t, matched variance | 0.0111 ± 0.0012 | 0.0111 ± 0.0012 | 0.0143 ± 0.0015 | 1.02  | 39               |
 
 With 3 regimes:
 
@@ -252,8 +267,8 @@ With 3 regimes:
 | HMM(3)                     | 0.0162 ± 0.0027 | 0.0171 ± 0.0026 | 0.0210 ± 0.0024 | 0.99  | 34               |
 | HMM(2)-t                   | 0.0827 ± 0.0072 | 0.0746 ± 0.0065 | 0.0555 ± 0.0046 | 0.95  | 3                |
 | HMM(3)-t                   | 0.0188 ± 0.0038 | 0.0190 ± 0.0034 | 0.0217 ± 0.0027 | 0.99  | 34               |
-| HMM(2)-t, matched variance | 0.0824 ± 0.0072 | 0.0741 ± 0.0064 | 0.0547 ± 0.0044 | 0.94  | 3                |
-| HMM(3)-t, matched variance | 0.0189 ± 0.0038 | 0.0190 ± 0.0034 | 0.0217 ± 0.0027 | 0.98  | 34               |
+| HMM(2)-t, matched variance | 0.0806 ± 0.0069 | 0.0726 ± 0.0061 | 0.0539 ± 0.0044 | 0.97  | 3                |
+| HMM(3)-t, matched variance | 0.0184 ± 0.0036 | 0.0187 ± 0.0033 | 0.0214 ± 0.0026 | 0.99  | 34               |
 
 With a GARCH(1,1), which has no regime:
 
@@ -267,8 +282,8 @@ With a GARCH(1,1), which has no regime:
 | HMM(3)                     | 0.0414 ± 0.0111 | 0.0405 ± 0.0110 | 0.0382 ± 0.0106 | 0.98  | 0                |
 | HMM(2)-t                   | 0.0500 ± 0.0112 | 0.0482 ± 0.0110 | 0.0431 ± 0.0103 | 0.95  | 0                |
 | HMM(3)-t                   | 0.0428 ± 0.0116 | 0.0419 ± 0.0116 | 0.0394 ± 0.0110 | 0.98  | 0                |
-| HMM(2)-t, matched variance | 0.0504 ± 0.0113 | 0.0486 ± 0.0111 | 0.0435 ± 0.0104 | 0.93  | 0                |
-| HMM(3)-t, matched variance | 0.0427 ± 0.0115 | 0.0419 ± 0.0114 | 0.0395 ± 0.0109 | 0.96  | 0                |
+| HMM(2)-t, matched variance | 0.0500 ± 0.0112 | 0.0482 ± 0.0111 | 0.0431 ± 0.0104 | 0.94  | 0                |
+| HMM(3)-t, matched variance | 0.0428 ± 0.0116 | 0.0420 ± 0.0116 | 0.0395 ± 0.0110 | 0.98  | 0                |
 
 - With the right shocks and the right number of regimes, the model beats GARCH(1,1) in 40, 40 and 34
   markets out of 40.
@@ -278,9 +293,10 @@ With a GARCH(1,1), which has no regime:
   shocks, `HMM(2)-t` loses three times more than with the shocks it expects, and beats GARCH(1,1) in 27
   markets out of 40. Its forecasts are 15% too high on average, and those of a GARCH(1,1) with Student t
   shocks 35%: see the [limits](#limits). Real shocks never follow the distribution of a model exactly.
-- **A matched variance corrects part of it.** With Laplace shocks, `HMM(2)-t` then loses 0.026 instead of
+- **A matched variance corrects part of it.** With Laplace shocks, `HMM(2)-t` then loses 0.025 instead of
   0.034, and beats GARCH(1,1) in 37 markets. It does not help `HMM(3)-t`, whose level was already
-  right. When the shocks are those that the model expects, it costs a little: 0.012 instead of 0.011.
+  right. When only the calm regime has extreme shocks, `HMM(2)-t` loses 0.008 instead of 0.010. When the
+  shocks are those that the model expects, it costs a little: 0.0115 instead of 0.0106.
 - When shocks are normal, Student t shocks cost little: nothing with 2 regimes, and 0.019 instead of 0.016
   with 3.
 - With too few regimes, or on a market without regimes, the model is much worse than GARCH(1,1).
@@ -331,15 +347,17 @@ fourth one 24.
 - **The same shocks in every regime.** With Student t shocks, regimes
   [resist extreme days and last longer](https://econpapers.repec.org/RePEc:taf:quantf:v:11:y:2010:i:3:p:459-475).
   But a market could be more extreme in one regime than in another, and here `nu` is the same in all.
+  `match_variance=True` then corrects the variances, but not the probabilities.
 - **Student t shocks can set the variance at the wrong level.** With normal shocks, the variances of the
   regimes, weighted by their shares, are the variance of the returns. With Student t shocks, they depend on
   the tail that the model assumes, and the estimate is
   [wrong when the true tail is another one](https://econpapers.repec.org/RePEc:taf:jnlbes:v:32:y:2014:i:2:p:178-191).
   For Laplace shocks with a variance of 1, the most likely Student t distribution has a variance of 1.18.
   So better regimes do not always mean better forecasts. `GARCHModel(distribution="t")` has the same limit:
-  with Laplace shocks, it loses twice as much as GARCH(1,1). `match_variance=True` multiplies every
-  variance by the mean of the squared shocks of the estimation, which should be 1, and reports this mean as
-  `parameters["factor"]`. The probabilities of the regimes do not change.
+  with Laplace shocks, it loses twice as much as GARCH(1,1). `match_variance=True` gives each regime
+  the variance of its own returns instead: every return of the estimation counts as much as it is likely to
+  come from this regime. `parameters["factor[low]"]` is what multiplied the variance of the regime `low`.
+  The probabilities of the regimes do not change.
 - **Constant parameters.** On daily returns of the S&P 500, the estimates of such a model
   [change from one period to the next](https://econpapers.repec.org/RePEc:jae:japmet:v:13:y:1998:i:3:p:217-244).
 - **No uncertainty on the parameters.** The probabilities are computed as if the estimates were the true
