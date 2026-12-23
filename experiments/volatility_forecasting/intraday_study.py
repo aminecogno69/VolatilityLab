@@ -14,8 +14,9 @@ describe single days of the data.
 
 import argparse
 import hashlib
+import re
 import warnings
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -33,10 +34,11 @@ from garch_benchmark import software
 from volatilitylab.core import DataError, ModelError, ModelWarning, VolatilityModel
 from volatilitylab.forecasting import RollingForecasts, diebold_mariano, walk_forward
 from volatilitylab.volatility import EWMA, GARCHModel, GJRGARCHModel, HARModel
+from volatilitylab.volatility.har import HARFit
 
 PROTOCOL = Path(__file__).with_name("intraday_protocol.md")
 
-# The settings below are written in the protocol. A test compares both.
+# The settings below are written in the protocol. The script stops if one of them differs.
 HORIZONS = (1, 5, 21)
 TRAIN_SIZE, REFIT_EVERY = 1000, 21
 SMALLEST_SAMPLE = 600  # forecasts of an asset, at the longest horizon
@@ -51,8 +53,27 @@ REFERENCES = (GARCH, DAILY_HAR)
 INTRADAY, OTHER_INPUTS = "HAR(1,5,22) on rv5_ss", ("HAR(1,5,22) on rv5", "HAR(1,5,22) on bv5")
 BY_DAY = "qlike by day"  # the same losses in another order, for the control test
 PRIMARY = {"target": "rv5_ss", "loss": "qlike"}
-MAIN, ALL_DAYS, WHOLE_DAYS = "main", "with the suspect days", "whole days"
-SCENARIOS = {MAIN: True, ALL_DAYS: False, WHOLE_DAYS: True}  # are the suspect days left out?
+MAIN, FILTERED, WHOLE_DAYS = "main", "without the suspect days", "whole days"
+SCENARIOS = {MAIN: False, FILTERED: True, WHOLE_DAYS: False}  # are the suspect days left out?
+ANALYSES = (MAIN, FILTERED)  # shown side by side, each with its own checks
+NEUTRAL = 22  # usable sessions before a suspect day, whose median replaces it in the impact table
+PLACES = ("estimation", "inputs", "scale of the target", "targets", "everywhere")
+QUALITY_SETTINGS = (
+    "FEW_RETURNS",
+    "BALANCE",
+    "RETURNED",
+    "HALF_PRICE",
+    "GRIDS",
+    "RANGE",
+    "KERNEL",
+    "VOLATILE",
+    "PAST",
+    "FEWEST",
+    "NIGHT",
+    "SPLIT_ERROR",
+    "ROUNDING",
+)
+DEPENDS = "fragile, depends on the suspect days"
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -63,6 +84,34 @@ FUTURES = {"ES": "Equity index future"} | dict.fromkeys(
 )
 CLASSES = ("Equities", "Exchange rates", "Commodity futures")
 TINY = 1e-12  # in place of a zero squared return, which HARModel refuses
+
+
+def settings() -> dict[str, str]:
+    """Every number that the protocol fixes, as the protocol writes it."""
+    own = {
+        "TRAIN_SIZE": TRAIN_SIZE,
+        "REFIT_EVERY": REFIT_EVERY,
+        "HORIZONS": HORIZONS,
+        "SMALLEST_SAMPLE": SMALLEST_SAMPLE,
+        "LEVEL": LEVEL,
+        "SLOWEST": SLOWEST,
+        "BLOCK": BLOCK,
+        "NEUTRAL": NEUTRAL,
+    }
+    values = own | {name: getattr(quality, name) for name in QUALITY_SETTINGS}
+    return {
+        name: ", ".join(map(str, value)) if isinstance(value, tuple) else str(value)
+        for name, value in values.items()
+    }
+
+
+def check_settings(protocol: str) -> None:
+    """Refuse to run with a setting that is not the one of the protocol."""
+    written = dict(re.findall(r"^\| `([A-Z_]+)` \| ([^|]+?) \|", protocol, re.MULTILINE))
+    used = settings()
+    wrong = [name for name in sorted({*written, *used}) if written.get(name) != used.get(name)]
+    if wrong:
+        raise DataError(f"the code and the protocol differ on {', '.join(wrong)}")
 
 
 def asset_class(kind: str, symbol: str) -> str:
@@ -121,27 +170,38 @@ def forecast(table: pd.DataFrame, problems: list[str] | None = None) -> RollingF
     return replace(done[0], variance=pd.concat([one.variance for one in done], axis=1))
 
 
-def scored(days: pd.Index, origins: pd.Index, horizon: int) -> FloatArray:
-    """1 for each origin whose window has no long hole, else 0."""
+def unscored(
+    days: pd.Index, origins: pd.Index, horizon: int, disproved: Collection[pd.Timestamp] = ()
+) -> pd.Series:
+    """Why each origin has no score, or an empty text when it has one."""
     first = days.get_indexer(origins)
     length = (days[first + horizon] - days[first]).days
-    return np.asarray(length <= np.ceil(7 * horizon / 5) + 6, dtype=float)
+    reasons = np.where(length > np.ceil(7 * horizon / 5) + 6, "covers a long hole in the data", "")
+    before = np.concatenate([[0], np.cumsum(days.isin(list(disproved)))])
+    touched = before[first + 1 + horizon] > before[first + 1]
+    return pd.Series(np.where(touched, "covers a day proved wrong", reasons), origins)
 
 
 def losses(
-    forecasts: RollingForecasts, table: pd.DataFrame, target: str, horizon: int, loss: str
+    forecasts: RollingForecasts,
+    table: pd.DataFrame,
+    target: str,
+    horizon: int,
+    loss: str,
+    disproved: Collection[pd.Timestamp] = (),
 ) -> pd.DataFrame:
     """Losses of every model on the same dates, comparable between assets.
 
     A realized measure takes the level of the squared returns with the factor known at each date.
     Squared errors are divided by the squared mean variance of the first estimation window.
+    A forecast that covers a ``disproved`` day has no loss.
     """
     proxy = None if target == SQUARED else table[target]
     result = forecasts.evaluate(proxy, horizon=horizon, rescale=proxy is not None)
     found = result.losses(loss)
     if loss == "mse":
         found = found / float((forecasts.returns.iloc[:TRAIN_SIZE] ** 2).mean()) ** 2
-    return found[scored(forecasts.returns.index, found.index, horizon) > 0]
+    return found[unscored(forecasts.returns.index, found.index, horizon, disproved) == ""]
 
 
 def by_day(logs: FloatArray, inverses: FloatArray, measure: FloatArray, horizon: int) -> FloatArray:
@@ -166,7 +226,11 @@ def by_day(logs: FloatArray, inverses: FloatArray, measure: FloatArray, horizon:
 
 
 def losses_by_day(
-    forecasts: RollingForecasts, table: pd.DataFrame, target: str, horizon: int
+    forecasts: RollingForecasts,
+    table: pd.DataFrame,
+    target: str,
+    horizon: int,
+    disproved: Collection[pd.Timestamp] = (),
 ) -> pd.DataFrame:
     """The QLIKE of :func:`losses`, by target day instead of by origin."""
     returns = forecasts.returns
@@ -176,7 +240,8 @@ def losses_by_day(
     raw = np.lib.stride_tricks.sliding_window_view(measure, horizon).mean(axis=1)
     known = result.forecasts.to_numpy()
     level = (result.realized.to_numpy() / np.where(raw > 0, raw, 1.0))[:, None]
-    kept = scored(returns.index, result.forecasts.index, horizon)[:, None]
+    reasons = unscored(returns.index, result.forecasts.index, horizon, disproved)
+    kept = (reasons == "").to_numpy(dtype=float)[:, None]
     values = by_day(kept * np.log(known), kept * level / known, measure[:, None], horizon)
     covered = np.convolve(kept[:, 0], np.ones(horizon)) > 0.5
     return pd.DataFrame(values, returns.index[TRAIN_SIZE:], result.forecasts.columns)[covered]
@@ -187,7 +252,7 @@ def whole_days(table: pd.DataFrame, splits: Mapping[pd.Timestamp, float]) -> pd.
 
     Every probable split needs a confirmed ratio, 1 when it was not a split.
     """
-    flags = quality.check(table, INTERVALS["stocks"])
+    flags = quality.check(table, INTERVALS["stocks"], quotes=False)
     unknown = set(flags.loc[flags["verdict"] == "split", "session"]) - set(splits)
     if unknown:
         raise DataError(f"confirm {len(unknown)} probable splits, the first on {min(unknown):%F}")
@@ -214,26 +279,176 @@ class Asset:
     kind: str
     table: pd.DataFrame
     flags: pd.DataFrame
-    reviewed: Mapping[pd.Timestamp, str] = field(default_factory=dict)
+    reviewed: quality.Reviews = field(default_factory=dict)
     splits: Mapping[pd.Timestamp, float] = field(default_factory=dict)
 
     def left_out(self, scenario: str) -> set[pd.Timestamp]:
-        """Sessions that a scenario does not use."""
-        return quality.unusable(self.flags, self.reviewed, suspects=SCENARIOS[scenario])
+        """Sessions that a scenario does not use. This was known on the evening of each one."""
+        proved = {
+            day
+            for day, review in self.reviewed.items()
+            if review.verdict == "error" and review.at_once
+        }
+        out = quality.impossible(self.flags) | proved
+        if SCENARIOS[scenario]:
+            out |= quality.suspects(self.flags)
+        return out & set(self.table.index)
+
+    @property
+    def disproved(self) -> set[pd.Timestamp]:
+        """Sessions proved wrong too late for the forecasts. Only the scores leave them out."""
+        late = {day for day, review in self.reviewed.items() if review.verdict == "error"}
+        return (late & set(self.table.index)) - self.left_out(MAIN)
 
 
 Key = tuple[str, str, int, str]  # scenario, target, horizon, loss
 
 
-def analyse(asset: Asset) -> tuple[dict[Key, pd.DataFrame], list[str]]:
-    """Losses of every scenario of an asset, and what went wrong."""
+# --- where the suspect days act ------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TwoSeriesHAR:
+    """HAR estimated on one series and fed with another one, to tell both effects apart."""
+
+    estimated: pd.Series
+    read: pd.Series
+
+    @property
+    def name(self) -> str:
+        """Name of the model that reads the second series."""
+        return HARModel(self.read).name
+
+    def fit(self, returns: pd.Series) -> HARFit:
+        """Estimate on the first series, then run over the second one."""
+        fitted = HARModel(self.estimated).fit(returns)
+        return replace(fitted, _model=HARModel(self.read)).apply(returns)
+
+
+def neutral(measure: pd.Series, days: Collection[pd.Timestamp]) -> pd.Series:
+    """The measure with a usual value on some days: the median of the usable sessions before."""
+    found = measure.copy()
+    usable = ~measure.index.isin(list(days))
+    for place in np.flatnonzero(~usable):
+        before = measure.iloc[:place][usable[:place]].iloc[-NEUTRAL:]
+        if len(before):
+            found.iloc[place] = before.median()
+    return found
+
+
+def exposed(suspect: npt.NDArray[np.bool_], horizon: int) -> dict[str, npt.NDArray[np.bool_]]:
+    """Does each origin read a suspect day, by place?"""
+    origins = np.arange(TRAIN_SIZE - 1, len(suspect) - horizon)
+    estimated = origins - (origins - (TRAIN_SIZE - 1)) % REFIT_EVERY
+    before = np.concatenate([[0], np.cumsum(suspect)])
+
+    def among(first: npt.NDArray[np.int_], last: npt.NDArray[np.int_]) -> npt.NDArray[np.bool_]:
+        found: npt.NDArray[np.bool_] = before[last + 1] > before[first]
+        return found
+
+    found = {
+        "estimation": among(estimated - TRAIN_SIZE + 1, estimated),
+        "inputs": among(origins - 21, origins),
+        "scale of the target": among(origins - TRAIN_SIZE + 1, origins),
+        "targets": among(origins + 1, origins + horizon),
+    }
+    return found | {"everywhere": np.logical_or.reduce(list(found.values()))}
+
+
+def impact(asset: Asset, table: pd.DataFrame, forecasts: RollingForecasts) -> pd.DataFrame:
+    """Main gap of an asset when the suspect days take a usual value in one place at a time.
+
+    Only ``rv5_ss`` changes, so the references keep their forecasts. This describes where the
+    suspect days act. It decides nothing.
+    """
+    days = (quality.suspects(asset.flags) | asset.disproved) & set(table.index)
+    if not days:
+        return pd.DataFrame()
+    returns, raw = forecasts.returns, table["rv5_ss"]
+    calm = neutral(raw, days)
+    known = {(False, False): forecasts.variance}
+    for estimated, read in ((True, False), (False, True), (True, True)):
+        model = TwoSeriesHAR(calm if estimated else raw, calm if read else raw)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", ModelWarning)  # the main forecasts report theirs
+            known[estimated, read] = walk_forward(
+                [model],
+                returns,
+                horizon=max(HORIZONS),
+                train_size=TRAIN_SIZE,
+                expanding=False,
+                refit_every=REFIT_EVERY,
+            ).variance
+    squares = (returns**2).rolling(TRAIN_SIZE).mean()
+    rows = []
+    for horizon in HORIZONS:
+        count = len(returns) - TRAIN_SIZE + 1 - horizon
+        origins = forecasts.variance.index[:count]
+        kept = (unscored(returns.index, origins, horizon, asset.disproved) == "").to_numpy()
+        touched = exposed(returns.index.isin(list(days)), horizon)
+
+        def gap(
+            reference: str,
+            estimated: bool = False,
+            read: bool = False,
+            scale: bool = False,
+            target: bool = False,
+            horizon: int = horizon,
+            count: int = count,
+            kept: npt.NDArray[np.bool_] = kept,
+        ) -> float:
+            measure = (calm if target else raw).to_numpy()
+            ahead = np.lib.stride_tricks.sliding_window_view(measure, horizon)[TRAIN_SIZE:]
+            level = squares / (calm if scale else raw).rolling(TRAIN_SIZE).mean()
+            realized = ahead.mean(axis=1) * level.to_numpy()[TRAIN_SIZE - 1 :][:count]
+            first, second = (
+                variance[[name]].iloc[:count, :horizon].mean(axis=1).to_numpy()
+                for variance, name in (
+                    (known[estimated, read], INTRADAY),
+                    (forecasts.variance, reference),
+                )
+            )
+            each = np.log(first / second) + realized * (1 / first - 1 / second)
+            return float(each[kept].mean())
+
+        for reference in REFERENCES:
+            usual = gap(reference)
+            for number, place in enumerate(PLACES):
+                where = [number == n or place == "everywhere" for n in range(4)]
+                rows.append(
+                    {
+                        "symbol": asset.symbol,
+                        "horizon": horizon,
+                        "reference": reference,
+                        "place": place,
+                        "suspect_days": len(days),
+                        "forecasts": float(touched[place][kept].mean()),
+                        "gap": usual,
+                        "neutral_gap": gap(reference, *where),
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What a worker sends back: losses by scenario, impact of the suspect days, problems."""
+
+    losses: dict[Key, pd.DataFrame]
+    impact: pd.DataFrame
+    problems: list[str]
+
+
+def analyse(asset: Asset) -> Answer:
+    """Losses of every scenario of an asset, effect of its suspect days, and what went wrong."""
     found: dict[Key, pd.DataFrame] = {}
+    effect = pd.DataFrame()
     problems: list[str] = []
     for scenario in SCENARIOS:
         if scenario == WHOLE_DAYS and asset.kind != "stocks":
             continue  # the night of a future can hold a change of contract
         messages: list[str] = []
-        if scenario == ALL_DAYS and asset.left_out(scenario) == asset.left_out(MAIN):
+        if scenario == FILTERED and asset.left_out(scenario) == asset.left_out(MAIN):
             found |= {(scenario, *key[1:]): value for key, value in found.items()}
             continue
         try:
@@ -249,16 +464,18 @@ def analyse(asset: Asset) -> tuple[dict[Key, pd.DataFrame], list[str]]:
             forecasts = forecast(table, messages)
             for target, horizon, loss in product(TARGETS, HORIZONS, ("qlike", "mse")):
                 found[scenario, target, horizon, loss] = losses(
-                    forecasts, table, target, horizon, loss
+                    forecasts, table, target, horizon, loss, asset.disproved
                 )
             for target, horizon in product(TARGETS, HORIZONS):
                 found[scenario, target, horizon, BY_DAY] = losses_by_day(
-                    forecasts, table, target, horizon
+                    forecasts, table, target, horizon, asset.disproved
                 )
+            if scenario == MAIN:
+                effect = impact(asset, table, forecasts)
         except (DataError, ModelError) as error:
             messages.append(f"left out of this scenario, {error}")
         problems += [f"{asset.symbol}, {scenario}: {message}" for message in messages]
-    return found, problems
+    return Answer(found, effect, problems)
 
 
 # --- one class -----------------------------------------------------------------------------------
@@ -349,6 +566,7 @@ def joint(one: Comparison, two: Comparison) -> tuple[int, float]:
 
 
 Losses = dict[str, dict[Key, pd.DataFrame]]  # by asset
+Cell = tuple[str, int]  # class, horizon
 
 
 def gaps(
@@ -398,8 +616,10 @@ def results(name: str, found: Losses) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def robustness(name: str, found: Losses, common: pd.Timestamp | None) -> pd.DataFrame:
-    """Sign of the main comparison when one choice changes, at each horizon.
+def robustness(
+    name: str, found: Losses, common: pd.Timestamp | None, analysis: str = MAIN
+) -> pd.DataFrame:
+    """Sign of the main comparison of an analysis when one choice changes, at each horizon.
 
     ``first`` and ``second`` are the mean gaps with the two references of the main question.
     """
@@ -415,6 +635,7 @@ def robustness(name: str, found: Losses, common: pd.Timestamp | None) -> pd.Data
             rows.append(
                 {
                     "class": name,
+                    "scenario": analysis,
                     "horizon": at,
                     "check": check,
                     "first": sizes[0],
@@ -424,7 +645,7 @@ def robustness(name: str, found: Losses, common: pd.Timestamp | None) -> pd.Data
             )
 
         def pair(
-            scenario: str = MAIN,
+            scenario: str = analysis,
             target: str = "rv5_ss",
             loss: str = "qlike",
             model: str = INTRADAY,
@@ -442,9 +663,8 @@ def robustness(name: str, found: Losses, common: pd.Timestamp | None) -> pd.Data
         for model in OTHER_INPUTS:
             if all(pair(model=model)):
                 add(f"model {model}", means(pair(model=model)))
-        for scenario in (ALL_DAYS, WHOLE_DAYS):
-            if all(pair(scenario)):
-                add(scenario, means(pair(scenario)))
+        if analysis == MAIN and all(pair(WHOLE_DAYS)):
+            add(WHOLE_DAYS, means(pair(WHOLE_DAYS)))
         add("squared error", means(pair(loss="mse")))
         main = pair()
         middle = [len(gap) // 2 for gap in means(main)]
@@ -461,10 +681,10 @@ def robustness(name: str, found: Losses, common: pd.Timestamp | None) -> pd.Data
     return pd.DataFrame(rows)
 
 
-def verdicts(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
-    """Answer of each class at each horizon, as section 7 of the protocol says."""
+def answers(table: pd.DataFrame, checks: pd.DataFrame, analysis: str) -> dict[Cell, dict]:
+    """Answer of one analysis for each class and horizon, as section 7 of the protocol says."""
     main = table[
-        (table["scenario"] == MAIN)
+        (table["scenario"] == analysis)
         & (table["target"] == PRIMARY["target"])
         & (table["loss"] == PRIMARY["loss"])
         & (table["model"] == INTRADAY)
@@ -477,39 +697,87 @@ def verdicts(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
                 Comparison(**rows.loc[other, list(Comparison.__annotations__)].to_dict())
                 for other in REFERENCES
             ]
-    answers = {cell: joint(*tests) for cell, tests in cells.items()}
+    directions = {cell: joint(*tests) for cell, tests in cells.items()}
     # A class without data still counts in the family, so that the correction does not get weaker.
-    p_values = {
-        f"{name}|{horizon}": answers.get((name, horizon), (0, 1.0))[1]
-        for name, horizon in product(CLASSES, HORIZONS)
-    }
-    adjusted = holm(p_values)
-    rows = []
-    for (name, horizon), (sign, _) in answers.items():
+    adjusted = holm(
+        {
+            f"{name}|{horizon}": directions.get((name, horizon), (0, 1.0))[1]
+            for name, horizon in product(CLASSES, HORIZONS)
+        }
+    )
+    found = {}
+    for (name, horizon), (sign, _) in directions.items():
         p_value = adjusted[f"{name}|{horizon}"]
-        near = checks[(checks["class"] == name) & (checks["horizon"] == horizon)]
+        near = checks[
+            (checks["class"] == name)
+            & (checks["horizon"] == horizon)
+            & (checks["scenario"] == analysis)
+        ]
         ranked = near[near["check"] != "squared error"]
         same = (ranked[["first", "second"]] < 0).all(axis=1)
         control = all(test.second == sign for test in cells[name, horizon])
+        worse = bool(near["clearly_worse"].any())
         if p_value >= LEVEL:
             answer = "not established"
         elif sign > 0:
             answer = "worse"
-        elif same.all() and control and not near["clearly_worse"].any():
+        elif same.all() and control and not worse:
             answer = "improves, robust"
         else:
             answer = "improves, fragile"
-        rows.append(
-            {
-                "class": name,
-                "horizon": horizon,
-                "answer": answer,
-                "adjusted_p": p_value,
-                "control_agrees": control,
-                "checks": len(ranked),
-                "checks_opposed": ", ".join(ranked.loc[~same, "check"]),
-            }
+        found[name, horizon] = {
+            "answer": answer,
+            "tests": cells[name, horizon],
+            "adjusted_p": p_value,
+            "control_agrees": control,
+            "checks_opposed": ", ".join(
+                [*ranked.loc[~same, "check"], *(["squared error"] if worse else [])]
+            ),
+        }
+    return found
+
+
+def conclusion(main: Mapping, filtered: Mapping) -> str:
+    """Answer of the study from both analyses. A gain that only one of them finds is fragile.
+
+    So is an answer whose gap, in one analysis, is outside the 95% interval of the other one.
+    """
+    one, two = main["answer"], filtered["answer"]
+    if one == two == "not established":
+        return "not established"
+    moved = any(
+        not low <= other.difference <= high
+        for first, second in zip(main["tests"], filtered["tests"], strict=True)
+        for low, high, other in (
+            (first.low, first.high, second),
+            (second.low, second.high, first),
         )
+    )
+    if one.split(",")[0] != two.split(",")[0] or moved:
+        return DEPENDS
+    return one if one == two else "improves, fragile"
+
+
+def verdicts(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
+    """Both analyses side by side, and the conclusion of each class at each horizon."""
+    main, filtered = (answers(table, checks, analysis) for analysis in ANALYSES)
+    rows = []
+    for (name, horizon), one in main.items():
+        row = {"class": name, "horizon": horizon}
+        two = filtered.get((name, horizon))
+        for label, side in (("with", one), ("without", two)):
+            if side is None:
+                row |= {f"{label}_answer": "no data"}
+                continue
+            row |= {
+                f"{label}_gap_garch": side["tests"][0].difference,
+                f"{label}_gap_daily_har": side["tests"][1].difference,
+                f"{label}_adjusted_p": side["adjusted_p"],
+                f"{label}_control_agrees": side["control_agrees"],
+                f"{label}_checks_opposed": side["checks_opposed"],
+                f"{label}_answer": side["answer"],
+            }
+        rows.append(row | {"conclusion": DEPENDS if two is None else conclusion(one, two)})
     return pd.DataFrame(rows)
 
 
@@ -541,7 +809,8 @@ def load(folder: Path, checksums: Path) -> tuple[dict[str, list[Asset]], dict[st
             raise DataError(f"expected one archive realized_variance_{kind}, found {len(names)}")
         for symbol, measures in archives.read(folder / names[0], expected[names[0]]).items():
             table = measures.table
-            asset = Asset(symbol, kind, table, quality.check(table, INTERVALS[kind]))
+            flags = quality.check(table, INTERVALS[kind], quotes=kind != "stocks")
+            asset = Asset(symbol, kind, table, flags)
             found.setdefault(asset_class(kind, symbol), []).append(asset)
     return found, expected
 
@@ -571,10 +840,74 @@ def confirmed(assets: dict[str, list[Asset]], reviews: Path | None, splits: Path
         ]
 
 
+def exclusions(asset: Asset) -> list[dict[str, object]]:
+    """Every session that an analysis leaves out, where, why, and who decided."""
+    natures = quality.natures(asset.flags, asset.reviewed)
+    rows: list[dict[str, object]] = []
+    for scenario in ANALYSES:
+        out = asset.left_out(scenario)
+        for day in sorted(out | asset.disproved):
+            flags = asset.flags[
+                (asset.flags["session"] == day) & asset.flags["verdict"].isin(["error", "suspect"])
+            ]
+            # A rule comes first: it did not need a person.
+            person = day in asset.reviewed and not (
+                day in quality.impossible(asset.flags)
+                or (SCENARIOS[scenario] and day in quality.suspects(asset.flags))
+            )
+            reasons = [
+                f"{flag.code} = {flag.value:.4g} ({quality.RULES[flag.code]})"
+                for flag in flags.itertuples()
+            ]
+            rows.append(
+                {
+                    "scenario": scenario,
+                    "symbol": asset.symbol,
+                    "session": day,
+                    "leaves": "inputs, estimations, targets" if day in out else "scores only",
+                    "nature": natures[day],
+                    "decided_by": "person" if person else "rule",
+                    "reason": asset.reviewed[day].source if person else "; ".join(reasons),
+                }
+            )
+    return rows
+
+
+def without_score(asset: Asset) -> list[dict[str, object]]:
+    """Every forecast that no comparison reads, and why."""
+    rows: list[dict[str, object]] = []
+    for scenario, horizon in product(ANALYSES, HORIZONS):
+        days = asset.table.index.drop(list(asset.left_out(scenario)))
+        origins = days[TRAIN_SIZE - 1 : len(days) - horizon]
+        reasons = unscored(days, origins, horizon, asset.disproved)
+        rows += [
+            {
+                "scenario": scenario,
+                "symbol": asset.symbol,
+                "horizon": horizon,
+                "origin": origin,
+                "reason": reason,
+            }
+            for origin, reason in reasons[reasons != ""].items()
+        ]
+    return rows
+
+
 def write_quality(assets: dict[str, list[Asset]], output: Path) -> None:
-    """Write every flag, every missing session and every session that a scenario leaves out."""
+    """Write every flag, every missing session and everything that an analysis leaves out."""
     everyone = [asset for group in assets.values() for asset in group]
-    flags = pd.concat([asset.flags.assign(symbol=asset.symbol) for asset in everyone])
+    natures = {asset.symbol: quality.natures(asset.flags, asset.reviewed) for asset in everyone}
+    flags = pd.concat(
+        [
+            asset.flags.assign(
+                symbol=asset.symbol,
+                nature=asset.flags["session"]
+                .map(natures[asset.symbol])
+                .where(asset.flags["verdict"] != "split", "split"),
+            )
+            for asset in everyone
+        ]
+    )
     flags.to_csv(output / "flags.csv", index=False)
     missing = []
     for kind, calendar in CALENDARS.items():
@@ -583,16 +916,14 @@ def write_quality(assets: dict[str, list[Asset]], output: Path) -> None:
             missing += [{"symbol": symbol, "session": day} for day in days]
     holes = pd.DataFrame(missing, columns=["symbol", "session"])
     holes.to_csv(output / "missing.csv", index=False)
-    out = [
-        {"scenario": scenario, "symbol": asset.symbol, "session": day}
-        for scenario, asset in product((MAIN, ALL_DAYS), everyone)
-        for day in sorted(asset.left_out(scenario))
-    ]
-    pd.DataFrame(out, columns=["scenario", "symbol", "session"]).to_csv(
-        output / "left_out.csv", index=False
+    columns = ["scenario", "symbol", "session", "leaves", "nature", "decided_by", "reason"]
+    pd.DataFrame([row for asset in everyone for row in exclusions(asset)], columns=columns).to_csv(
+        output / "exclusions.csv", index=False
     )
-    counts = pd.crosstab(flags["symbol"], flags["verdict"])
-    counts = counts.reindex(columns=["error", "suspect", "split", "event"], fill_value=0)
+    columns = ["scenario", "symbol", "horizon", "origin", "reason"]
+    pd.DataFrame(
+        [row for asset in everyone for row in without_score(asset)], columns=columns
+    ).to_csv(output / "unscored.csv", index=False)
     rows = [
         {
             "Class": name,
@@ -602,22 +933,46 @@ def write_quality(assets: dict[str, list[Asset]], output: Path) -> None:
             "Last": f"{asset.table.index[-1]:%F}",
             "Missing": int((holes["symbol"] == asset.symbol).sum()),
             **{
-                column.capitalize(): int(counts[column].get(asset.symbol, 0))
-                for column in counts.columns
+                nature.capitalize(): int((natures[asset.symbol] == nature).sum())
+                for nature in quality.NATURES
             },
+            "Split": int((asset.flags["verdict"] == "split").sum()),
         }
         for name, group in assets.items()
         for asset in group
     ]
     text = (
-        "# Quality of the archives\n\nPrivate. Flags per asset: one day can have several. Nothing "
-        f"was changed.\n\n{markdown(pd.DataFrame(rows))}\n"
+        "# Quality of the archives\n\nPrivate. Days of each nature, by asset. Nothing was "
+        f"changed.\n\n{markdown(pd.DataFrame(rows))}\n"
     )
     (output / "quality.md").write_text(text, encoding="utf-8")
 
 
+def effects(effect: pd.DataFrame, sizes: Mapping[str, int]) -> pd.DataFrame:
+    """Mean effect of the suspect days on the gap of a class, by place.
+
+    An asset without a suspect day counts as zero.
+    """
+    keys = ["class", "horizon", "place"]
+    change = effect.assign(change=effect["gap"] - effect["neutral_gap"])
+    wide = change.pivot_table(
+        index=keys, columns="reference", values="change", aggfunc="sum", observed=True
+    )
+    # The share of forecasts is the same for both references.
+    wide["forecasts"] = effect.groupby(keys, observed=True)["forecasts"].sum() / len(REFERENCES)
+    found = wide.div(wide.index.get_level_values("class").map(sizes), axis=0).reset_index()
+    order = found["place"].map({place: n for n, place in enumerate(PLACES)})
+    return found.assign(order=order).sort_values(["class", "horizon", "order"])[
+        [*keys, "forecasts", *REFERENCES]
+    ]
+
+
 def report(
-    table: pd.DataFrame, checks: pd.DataFrame, answers: pd.DataFrame, origin: Mapping[str, str]
+    table: pd.DataFrame,
+    checks: pd.DataFrame,
+    found: pd.DataFrame,
+    effect: pd.DataFrame,
+    origin: Mapping[str, str],
 ) -> str:
     """Write the report. It only holds numbers that cover a whole class or a whole asset."""
 
@@ -629,16 +984,48 @@ def report(
         "Written by intraday_study.py. A negative gap favours the model that reads intraday "
         "prices. The answers follow section 7 of the protocol.",
         "\n".join(f"- {name}: {value}" for name, value in origin.items()),
-        "## Answers",
-        markdown(answers.assign(adjusted_p=answers["adjusted_p"].map("{:.3f}".format))),
+        "## Suspect days, kept and left out",
+        "The main analysis keeps the suspect days, the second one leaves them out. A conclusion "
+        "that depends on them is fragile.",
     ]
-    main = table[(table["scenario"] == MAIN) & (table["target"] == PRIMARY["target"])]
+    if not found.empty:
+        shown = found[["class", "horizon"]].rename(columns=str.capitalize)
+        for label, title in (("with", "Kept"), ("without", "Left out")):
+            for column, reference in (("gap_garch", GARCH), ("gap_daily_har", "daily HAR")):
+                shown[f"{title}: gap with {reference}"] = found[f"{label}_{column}"].map(number)
+            shown[f"{title}: p"] = found[f"{label}_adjusted_p"].map("{:.3f}".format)
+            shown[f"{title}: answer"] = found[f"{label}_answer"]
+        parts.append(markdown(shown.assign(Conclusion=found["conclusion"])))
+        opposed = [
+            f"- {row['class']}, {row['horizon']}, {title}: {row[f'{label}_checks_opposed']}"
+            for _, row in found.iterrows()
+            for label, title in zip(("with", "without"), ANALYSES, strict=True)
+            if row[f"{label}_answer"].startswith("improves") and row[f"{label}_checks_opposed"]
+        ]
+        if opposed:
+            parts += ["Checks that disagree with a gain:", "\n".join(opposed)]
+    parts += [
+        "## Where the suspect days act",
+        "Mean change of the gap that the suspect days cause in each place, and share of the "
+        "forecasts that read one there. It is measured by giving them a usual value, known at "
+        "that time. A positive change hides a gain. This describes, it decides nothing.",
+        "No suspect day."
+        if effect.empty
+        else markdown(
+            effect.assign(
+                forecasts=effect["forecasts"].map("{:.1%}".format),
+                **{name: effect[name].map(number) for name in REFERENCES},
+            ).rename(columns={name: f"change with {name}" for name in REFERENCES})
+        ),
+    ]
+    main = table[table["scenario"].isin(ANALYSES) & (table["target"] == PRIMARY["target"])]
     for name in [*CLASSES, *sorted(set(table["class"]) - set(CLASSES))]:
         rows = main[(main["class"] == name) & (main["model"] == INTRADAY)]
         if rows.empty:
             continue
         shown = pd.DataFrame(
             {
+                "Analysis": rows["scenario"],
                 "Horizon": rows["horizon"],
                 "Loss": rows["loss"].str.upper(),
                 "Reference": rows["reference"],
@@ -672,14 +1059,17 @@ def run(assets: dict[str, list[Asset]], output: Path, origin: dict[str, str], jo
     everyone = [(name, asset) for name, group in assets.items() for asset in group]
     work = [asset for _, asset in everyone]
     if jobs == 1:
-        answers = [analyse(asset) for asset in work]
+        done = [analyse(asset) for asset in work]
     else:
         with ProcessPoolExecutor(jobs) as pool:
-            answers = list(pool.map(analyse, work))
-    for (name, asset), (tables, messages) in zip(everyone, answers, strict=True):
-        problems += messages
-        if any(key[0] == MAIN for key in tables):
-            found.setdefault(name, {})[asset.symbol] = tables
+            done = list(pool.map(analyse, work))
+    effects_by_asset = []
+    for (name, asset), answer in zip(everyone, done, strict=True):
+        problems += answer.problems
+        if any(key[0] == MAIN for key in answer.losses):
+            found.setdefault(name, {})[asset.symbol] = answer.losses
+        if not answer.impact.empty:
+            effects_by_asset.append(answer.impact.assign(**{"class": name}))
     if not found:
         raise DataError("no asset has enough sessions")
     key = (MAIN, PRIMARY["target"], max(HORIZONS), PRIMARY["loss"])
@@ -691,21 +1081,36 @@ def run(assets: dict[str, list[Asset]], output: Path, origin: dict[str, str], jo
     common = max(starts) if len(starts) > 1 else None
     table = pd.concat([results(name, one) for name, one in found.items()], ignore_index=True)
     checks = pd.concat(
-        [robustness(name, one, common) for name, one in found.items()], ignore_index=True
+        [
+            robustness(name, one, common, analysis)
+            for name, one in found.items()
+            for analysis in ANALYSES
+        ],
+        ignore_index=True,
     )
-    answer = verdicts(table, checks)
+    conclusions = verdicts(table, checks)
+    impacts = pd.concat(effects_by_asset, ignore_index=True) if effects_by_asset else pd.DataFrame()
     table.to_csv(output / "results.csv", index=False)
     checks.to_csv(output / "robustness.csv", index=False)
-    answer.to_csv(output / "verdicts.csv", index=False)
+    conclusions.to_csv(output / "verdicts.csv", index=False)
+    impacts.to_csv(output / "impact.csv", index=False)
     (output / "problems.txt").write_text("\n".join([*problems, ""]), encoding="utf-8")
     out = sum(len(asset.left_out(MAIN)) for asset in work)
-    kept = sum(len(asset.left_out(ALL_DAYS)) for asset in work)
+    more = sum(len(asset.left_out(FILTERED)) for asset in work) - out
+    late = sum(len(asset.disproved) for asset in work)
     total = sum(len(asset.table) for asset in work)
-    origin["Days left out"] = (
-        f"{kept} errors and {out - kept} suspect days, of {total:,}, listed in left_out.csv"
+    origin["Days"] = (
+        f"{total:,}. Both analyses leave out {out} impossible or proved errors, and the scores of "
+        f"{late} days proved wrong later. The second one also leaves out {more} suspect days. "
+        "Each one has its reason in exclusions.csv"
     )
     origin["Problems"] = f"{len(problems)}, listed in problems.txt"
-    (output / "report.md").write_text(report(table, checks, answer, origin), encoding="utf-8")
+    summary = impacts
+    if not impacts.empty:
+        summary = effects(impacts, {name: len(one) for name, one in found.items()})
+    (output / "report.md").write_text(
+        report(table, checks, conclusions, summary, origin), encoding="utf-8"
+    )
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
@@ -734,6 +1139,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
             return
         archives.outside_git(options.output)
         protocol = hashlib.sha256(PROTOCOL.read_bytes()).hexdigest()
+        check_settings(PROTOCOL.read_text(encoding="utf-8"))
+        if (options.output / "results.csv").exists():
+            raise DataError(f"{options.output} already holds results, choose another folder")
         if options.command == "run" and options.protocol != protocol:
             raise DataError(f"the protocol has the SHA-256 {protocol}, not the one you gave")
         checksums = options.checksums or options.folder / "SHA256SUMS"
@@ -752,6 +1160,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
                     for path in decisions
                 )
                 or "none",
+                "Scripts": ", ".join(
+                    f"{path.name} ({hashlib.sha256(path.read_bytes()).hexdigest()[:12]})"
+                    for path in sorted(Path(__file__).parent.glob("intraday_*.py"))
+                ),
                 "Software": software(),
             }
             run(assets, options.output, origin, options.jobs)

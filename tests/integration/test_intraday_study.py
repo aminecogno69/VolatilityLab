@@ -17,13 +17,17 @@ PROTOCOL = FOLDER / "intraday_protocol.md"
 
 
 @pytest.fixture
-def study(monkeypatch: pytest.MonkeyPatch):
+def study(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     monkeypatch.syspath_prepend(FOLDER)
     import intraday_study
 
-    monkeypatch.setattr(intraday_study, "TRAIN_SIZE", 250)
-    monkeypatch.setattr(intraday_study, "SMALLEST_SAMPLE", 150)
-    monkeypatch.setattr(intraday_study, "SLOWEST", 10)
+    text = PROTOCOL.read_text()
+    for name, value in {"TRAIN_SIZE": 250, "SMALLEST_SAMPLE": 150, "SLOWEST": 10}.items():
+        monkeypatch.setattr(intraday_study, name, value)
+        text = re.sub(rf"^(\| `{name}` \|) \S+ \|", rf"\1 {value} |", text, flags=re.MULTILINE)
+    # The same protocol, with the settings of the small samples.
+    monkeypatch.setattr(intraday_study, "PROTOCOL", tmp_path / "protocol.md")
+    (tmp_path / "protocol.md").write_text(text)
     return intraday_study
 
 
@@ -45,25 +49,21 @@ def test_the_protocol_gives_the_settings_of_the_code(monkeypatch) -> None:
     import intraday_quality as quality
     import intraday_study as study
 
-    written = dict(
-        re.findall(r"^\| `([A-Z_]+)` \| ([^|]+?) \|", PROTOCOL.read_text(), re.MULTILINE)
-    )
-    expected = {
-        "TRAIN_SIZE": study.TRAIN_SIZE,
-        "REFIT_EVERY": study.REFIT_EVERY,
-        "HORIZONS": ", ".join(map(str, study.HORIZONS)),
-        "SMALLEST_SAMPLE": study.SMALLEST_SAMPLE,
-        "LEVEL": study.LEVEL,
-        "SLOWEST": study.SLOWEST,
-        "BLOCK": study.BLOCK,
-        **{
-            name: getattr(quality, name)
-            for name in ("FEW_RETURNS", "RETURNED", "GRIDS", "RANGE", "KERNEL", "VOLATILE")
-        },
-        "NIGHT": quality.NIGHT,
-        "SPLIT_ERROR": quality.SPLIT_ERROR,
-    }
-    assert written == {name: str(value) for name, value in expected.items()}
+    study.check_settings(PROTOCOL.read_text())
+    for module, name in ((study, "LEVEL"), (quality, "GRIDS"), (quality, "HALF_PRICE")):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, 0.5)
+            with pytest.raises(DataError, match=name):
+                study.check_settings(PROTOCOL.read_text())
+
+
+def test_every_threshold_of_the_quality_checks_is_locked(monkeypatch) -> None:
+    monkeypatch.syspath_prepend(FOLDER)
+    import intraday_quality as quality
+    import intraday_study as study
+
+    numbers = {n for n, v in vars(quality).items() if n.isupper() and isinstance(v, int | float)}
+    assert numbers <= set(study.settings())
 
 
 def test_futures_are_not_one_class(study) -> None:
@@ -264,28 +264,164 @@ def private(study, tmp_path: Path, monkeypatch) -> Path:
     return tmp_path
 
 
-def test_a_wrong_price_only_enters_the_check_that_keeps_it(study, make) -> None:
+@pytest.fixture
+def asset(study, make):
+    """An asset with a wrong minute, whose place is given."""
     import intraday_quality as quality
 
-    def found(table: pd.DataFrame) -> dict:
-        return study.analyse(study.Asset("AA", "forex", table, quality.check(table, 79)))[0]
+    def build(table: pd.DataFrame | None = None, reviewed=None, **faults):
+        table = make(**faults) if table is None else table
+        return study.Asset("AA", "forex", table, quality.check(table, 79), reviewed or {})
 
-    clean, touched = make(), make(sampled_ticks=[350])
+    return build
+
+
+def test_a_suspect_day_stays_in_the_main_analysis_and_leaves_the_second(study, make, asset) -> None:
+    clean = make()
     day, key = clean.index[350], ("rv5_ss", 1, "qlike")
-    known = found(clean.drop(index=day))[study.MAIN, *key]
-    tables = found(touched)
-    pd.testing.assert_frame_equal(tables[study.MAIN, *key], known)
-    assert tables[study.ALL_DAYS, *key].abs().max().max() > 10 * known.abs().max().max()
+    known = study.analyse(asset(clean.drop(index=day))).losses[study.MAIN, *key]
+    touched = study.analyse(asset(sampled_ticks=[350])).losses
+    pd.testing.assert_frame_equal(touched[study.FILTERED, *key], known)
+    assert touched[study.MAIN, *key].abs().max().max() > 10 * known.abs().max().max()
 
 
-def digest() -> str:
-    return hashlib.sha256(PROTOCOL.read_bytes()).hexdigest()
+def test_an_impossible_day_leaves_both_analyses(study, make, asset) -> None:
+    table = make()
+    day = table.index[350]
+    table.loc[day, "rv5_ss"] = 0.0
+    one = asset(table)
+    assert one.left_out(study.MAIN) == one.left_out(study.FILTERED) == {day}
+
+
+@pytest.mark.parametrize("at_once", [True, False])
+def test_an_error_proved_later_never_reaches_the_forecasts(study, make, asset, at_once) -> None:
+    import intraday_quality as quality
+
+    table = make(sampled_ticks=[350])
+    day = table.index[350]
+    one = asset(table, {day: quality.Review("error", "exchange notice", at_once)})
+    found = study.analyse(one).losses
+    if at_once:
+        assert one.left_out(study.MAIN) == {day}
+        return
+    assert one.left_out(study.MAIN) == set()
+    without = study.analyse(asset(table)).losses
+    for horizon in (1, 5):
+        key = (study.MAIN, "rv5_ss", horizon, "qlike")
+        # The forecasts that cover the day lose their score. No other score moves.
+        covering = table.index[350 - horizon : 350]
+        assert set(without[key].index) - set(found[key].index) == set(covering)
+        pd.testing.assert_frame_equal(found[key], without[key].loc[found[key].index])
+        by_day = (study.MAIN, "rv5_ss", horizon, study.BY_DAY)
+        np.testing.assert_allclose(found[by_day].sum(), found[key].sum())
+
+
+def test_an_event_confirmed_later_changes_no_analysis(study, make, asset) -> None:
+    import intraday_quality as quality
+
+    table = make(sampled_ticks=[350])
+    day = table.index[350]
+    one = asset(table, {day: quality.Review("event", "newspaper", False)})
+    assert one.left_out(study.FILTERED) == {day}
+    assert one.left_out(study.MAIN) == set()
+
+
+def test_a_neutral_value_only_reads_the_past(study, make) -> None:
+    table = make()
+    days = set(table.index[[300, 302]])
+    measure = table["rv5_ss"]
+    found = study.neutral(measure, days)
+    usual = [n for n in range(278, 302) if n != 300]
+    assert found.iloc[300] == measure.iloc[278:300].median()
+    assert found.iloc[302] == measure.iloc[usual[-22:]].median()
+    pd.testing.assert_series_equal(
+        found.drop(list(days)), measure.drop(list(days)), check_exact=True
+    )
+    later = measure.copy()
+    later.iloc[303:] *= 9
+    pd.testing.assert_series_equal(study.neutral(later, days).iloc[:303], found.iloc[:303])
+
+
+def test_the_impact_of_a_wrong_price_is_split_by_place(study, make, asset) -> None:
+    table = make(sampled_ticks=[350])
+    one = asset(table)
+    answer = study.analyse(one)
+    found = answer.impact.set_index(["horizon", "reference", "place"])
+    assert set(found.index.unique("place")) == set(study.PLACES)
+    # Read from the losses, not from the code of the impact.
+    losses = answer.losses[study.MAIN, "rv5_ss", 5, "qlike"]
+    gap = (losses[study.INTRADAY] - losses[study.GARCH]).mean()
+    row = found.loc[(5, study.GARCH)]
+    np.testing.assert_allclose(row["gap"], gap)
+    # With every place neutral, it is the study of a table that holds the neutral values.
+    calm = table.assign(rv5_ss=study.neutral(table["rv5_ss"], {table.index[350]}))
+    forecasts = study.forecast(calm)
+    losses = study.losses(forecasts, calm, "rv5_ss", 5, "qlike")
+    expected = (losses[study.INTRADAY] - losses[study.GARCH]).mean()
+    assert row.loc["everywhere", "neutral_gap"] == pytest.approx(expected)
+    # 250 first sessions, 500 in all, so 246 origins at 5 sessions. Position 350 is the target of 5.
+    # It is an input of 22 origins, and stays in the scale of the 145 origins from 350 to 494.
+    assert row.loc["targets", "forecasts"] == pytest.approx(5 / 246)
+    assert row.loc["inputs", "forecasts"] == pytest.approx(22 / 246)
+    assert row.loc["scale of the target", "forecasts"] == pytest.approx(145 / 246)
+    # Estimations are at 249, 270, ..., 354: the first that reads position 350 is at 354.
+    assert row.loc["estimation", "forecasts"] == pytest.approx(141 / 246)
+
+
+def test_a_clean_asset_has_no_impact(study, asset) -> None:
+    assert study.analyse(asset()).impact.empty
+
+
+def test_only_the_estimation_changes_with_a_model_that_reads_two_series(study, make) -> None:
+    table = make()
+    returns, raw = study.session_returns(table), table["rv5_ss"]
+    other = raw * np.linspace(1, 3, len(raw))
+    fitted = study.TwoSeriesHAR(other, raw).fit(returns)
+    known = study.HARModel(other).fit(returns)
+    assert dict(fitted.parameters) == dict(known.parameters)
+    expected = known.parameters["const"] + known.parameters["scale"] * sum(
+        known.parameters[f"beta[{lag}]"] * raw.iloc[-lag:].mean() for lag in (1, 5, 22)
+    )
+    assert fitted.forecast(1).variance.iloc[0] == pytest.approx(expected)
+
+
+def side(study, answer: str, first=(-0.1, -0.2, 0.0), second=(-0.1, -0.2, 0.0)) -> dict:
+    """An answer of one analysis, with its two gaps and their intervals."""
+    test = [study.Comparison(*gap, 0.01, -1, 500) for gap in (first, second)]
+    return {"answer": answer, "tests": test}
+
+
+@pytest.mark.parametrize(
+    ("main", "filtered", "expected"),
+    [
+        ("improves, robust", "improves, robust", "improves, robust"),
+        ("improves, robust", "improves, fragile", "improves, fragile"),
+        ("improves, robust", "not established", "fragile, depends on the suspect days"),
+        ("not established", "improves, robust", "fragile, depends on the suspect days"),
+        ("improves, fragile", "worse", "fragile, depends on the suspect days"),
+        ("worse", "worse", "worse"),
+        ("not established", "not established", "not established"),
+    ],
+)
+def test_the_conclusion_needs_both_analyses(study, main, filtered, expected) -> None:
+    assert study.conclusion(side(study, main), side(study, filtered)) == expected
+
+
+def test_a_gap_that_moves_a_lot_is_fragile_even_with_the_same_answer(study) -> None:
+    usual = side(study, "improves, robust")
+    moved = side(study, "improves, robust", second=(-0.3, -0.35, -0.25))
+    for pair in ((usual, moved), (moved, usual)):
+        assert study.conclusion(*pair) == "fragile, depends on the suspect days"
+
+
+def digest(study) -> str:
+    return hashlib.sha256(study.PROTOCOL.read_bytes()).hexdigest()
 
 
 def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) -> None:
     folder, output = private / "archives", private / "output"
-    arguments = ["run", str(folder), "--output", str(output), "--protocol", digest(), "--jobs", "1"]
-    study.main(arguments)
+    arguments = ["run", str(folder), "--output", str(output), "--protocol", digest(study)]
+    study.main([*arguments, "--jobs", "1"])
     results = pd.read_csv(output / "results.csv")
     assert set(results["class"]) == {
         "Equities",
@@ -299,11 +435,49 @@ def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) ->
     verdicts = pd.read_csv(output / "verdicts.csv")
     assert len(verdicts) == 9  # three classes, three horizons: the single future is not a class
     report = (output / "report.md").read_text()
-    assert digest() in report
+    assert digest(study) in report
     assert "Equity index future" in report
-    left_out = pd.read_csv(output / "left_out.csv")
-    assert set(left_out["symbol"]) == {"S0"}
-    assert set(left_out["scenario"]) == {study.MAIN}
+    assert "## Suspect days, kept and left out" in report
+    assert "## Where the suspect days act" in report
+    checks = pd.read_csv(output / "robustness.csv")
+    assert set(checks["scenario"]) == {study.MAIN, study.FILTERED}
+    assert set(pd.read_csv(output / "impact.csv")["symbol"]) == {"S0"}
+    # Results that exist are never replaced.
+    before = (output / "results.csv").read_bytes()
+    with pytest.raises(SystemExit, match="already"):
+        study.main([*arguments, "--jobs", "1"])
+    assert (output / "results.csv").read_bytes() == before
+
+
+def test_every_exclusion_is_written_with_its_reason(study, private: Path) -> None:
+    folder, output = private / "archives", private / "output"
+    tables = study.load(folder, folder / "SHA256SUMS")[0]
+    one, other = (tables["Exchange rates"][n].table.index[[300, 320]] for n in (0, 1))
+    reviews = private / "reviews.csv"
+    reviews.write_text(
+        "symbol,session,verdict,source,known_on\n"
+        f"F0,{one[0]:%F},error,exchange notice,{one[0]:%F}\n"
+        f"F1,{other[1]:%F},error,later notice,2026-01-05\n"
+    )
+    study.main(["check", str(folder), "--output", str(output), "--reviews", str(reviews)])
+    found = pd.read_csv(output / "exclusions.csv").set_index(["scenario", "symbol"])
+    assert not found.isna().any().any()
+    assert (study.MAIN, "S0") not in found.index
+    suspect = found.loc[(study.FILTERED, "S0")]
+    assert suspect["nature"] == "uncertain"  # a trade has no empty side
+    assert suspect["decided_by"] == "rule"
+    assert "reversed_spike = " in suspect["reason"]
+    assert "a few returns that cancel out" in suspect["reason"]
+    proved = found.loc[(study.MAIN, "F0")]
+    assert (proved["decided_by"], proved["reason"]) == ("person", "exchange notice")
+    assert proved["leaves"] == "inputs, estimations, targets"
+    assert found.loc[(study.MAIN, "F1"), "leaves"] == "scores only"
+    unscored = pd.read_csv(output / "unscored.csv")
+    unscored = unscored[(unscored["symbol"] == "F1") & (unscored["scenario"] == study.MAIN)]
+    assert set(unscored["reason"]) == {"covers a day proved wrong"}
+    assert (unscored["horizon"] == 5).sum() == 5
+    flags = pd.read_csv(output / "flags.csv")
+    assert set(flags.loc[flags["verdict"] == "suspect", "nature"]) == {"uncertain"}
 
 
 def test_the_models_wait_for_the_frozen_protocol(study, private: Path) -> None:
@@ -311,6 +485,18 @@ def test_the_models_wait_for_the_frozen_protocol(study, private: Path) -> None:
     with pytest.raises(SystemExit, match="protocol"):
         study.main([*arguments, "--protocol", "0" * 64])
     assert not (private / "output/results.csv").exists()
+
+
+def test_a_threshold_changed_after_the_protocol_stops_everything(
+    study, private: Path, monkeypatch
+) -> None:
+    import intraday_quality as quality
+
+    monkeypatch.setattr(quality, "GRIDS", 4.0)
+    for command in (["check"], ["run", "--protocol", digest(study)]):
+        with pytest.raises(SystemExit, match="GRIDS"):
+            study.main([*command, str(private / "archives"), "--output", str(private / "output")])
+    assert not (private / "output").exists()
 
 
 def test_the_checks_run_without_any_model(study, private: Path, monkeypatch) -> None:

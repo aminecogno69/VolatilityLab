@@ -1,5 +1,6 @@
 """The quality checks find faults whose place is known, and keep real moves apart."""
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -54,6 +55,7 @@ def test_a_clean_market_has_no_error_and_no_suspect(scripts, make) -> None:
         ("sampled_ticks", "reversed_spike"),
         ("sampled_ticks", "grid_disagreement"),
         ("off_grid_ticks", "grid_disagreement"),
+        ("off_grid_ticks", "half_price"),
         ("brief_ticks", "hidden_spike"),
     ],
 )
@@ -160,34 +162,65 @@ def test_missing_sessions_come_from_the_other_assets_and_from_the_calendar(scrip
     assert quality.missing_sessions(late)["BB"] == []  # an asset can start later
 
 
-def test_a_person_decides_with_a_source(scripts, make, tmp_path: Path) -> None:
+HEADER = "symbol,session,verdict,source,known_on\n"
+
+
+def test_each_flagged_day_has_a_nature(scripts, make, tmp_path: Path) -> None:
     quality, _ = scripts
-    table = make(sampled_ticks=[200, 210])
+    table = make(sampled_ticks=[200, 210], crises=[300])
+    copied, broken = table.index[[230, 240]]
+    table.loc[copied] = table.iloc[229]
+    table.loc[broken, "rv5_ss"] = 0.0
     flags = quality.check(table, 79)
-    one, two = table.index[[200, 210]]
+    one, two, crisis = table.index[[200, 210, 300]]
+    assert quality.impossible(flags) == {broken}
+    assert quality.suspects(flags) == {one, two, copied}
+    found = quality.natures(flags)
+    assert found[[one, copied, broken, crisis]].tolist() == [
+        "probable quote anomaly",
+        "uncertain",
+        "impossible",
+        "market event",
+    ]
     path = tmp_path / "reviews.csv"
     path.write_text(
-        "symbol,session,verdict,source\n"
-        f"AA,{one.date()},error,exchange notice\nAA,{two.date()},event,newspaper\n"
+        f"{HEADER}AA,{one.date()},error,exchange notice,{one.date()}\n"
+        f"AA,{two.date()},event,newspaper,2026-01-05\n"
     )
-    reviews = quality.reviews(path)
-    assert quality.unusable(flags) == set()
-    assert quality.unusable(flags, suspects=True) == {one, two}
-    assert quality.unusable(flags, reviews["AA"]) == {one}
-    assert quality.unusable(flags, reviews["AA"], suspects=True) == {one}
+    reviews = quality.reviews(path)["AA"]
+    assert (reviews[one].at_once, reviews[two].at_once) == (True, False)
+    found = quality.natures(flags, reviews)
+    assert found[[one, two]].tolist() == ["proved error", "confirmed event"]
+
+
+def test_half_a_price_only_points_to_quotes(scripts, make) -> None:
+    quality, _ = scripts
+    table = make(sampled_ticks=[200])
+    flags = quality.check(table, 79, quotes=False)
+    assert codes(flags, table.index[200]) == {"reversed_spike", "grid_disagreement"}
+    assert quality.natures(flags).tolist() == ["uncertain"]
+
+
+def test_every_reason_to_leave_a_day_out_is_explained(scripts) -> None:
+    source = (FOLDER / "intraday_quality.py").read_text()
+    codes = re.findall(r'add\("(\w+)", "error"', source)
+    codes += re.findall(r'^        "(\w+)": \(', source, re.MULTILINE)
+    assert {*codes, "kernel_spike"} == set(scripts[0].RULES)
 
 
 @pytest.mark.parametrize(
     ("row", "message"),
     [
-        ("AA,2018-01-02,error,", "source"),
-        ("AA,2018-01-02,maybe,x", "verdict"),
-        ("AA,2018-01-02,error,x\nAA,2018-01-02,event,y", "twice"),
+        ("AA,2018-01-02,error,,2018-01-02", "source"),
+        ("AA,2018-01-02,maybe,x,2018-01-02", "verdict"),
+        ("AA,2018-01-02,error,x,", "known_on"),
+        ("AA,2018-01-02,error,x,2018-01-01", "known_on"),
+        ("AA,2018-01-02,error,x,2018-01-02\nAA,2018-01-02,event,y,2018-01-02", "twice"),
     ],
 )
 def test_a_review_without_a_clear_answer_is_refused(scripts, tmp_path, row, message) -> None:
     path = tmp_path / "reviews.csv"
-    path.write_text(f"symbol,session,verdict,source\n{row}\n")
+    path.write_text(f"{HEADER}{row}\n")
     with pytest.raises(DataError, match=message):
         scripts[0].reviews(path)
 
@@ -198,4 +231,4 @@ def test_a_doubt_on_an_unread_measure_leaves_the_day_in(scripts, make) -> None:
     table.loc[day, "rk"] *= 50
     flags = scripts[0].check(table, 79)
     assert codes(flags, day) == {"kernel_spike"}
-    assert scripts[0].unusable(flags, suspects=True) == set()
+    assert scripts[0].suspects(flags) == set()

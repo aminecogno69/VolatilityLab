@@ -2,16 +2,19 @@
 
 Nothing is changed or deleted here. Each flag has a verdict:
 
-- ``error``: the row contradicts itself, so it cannot be used.
-- ``suspect``: it looks like a wrong price, but a flash crash can look the same.
-- ``event``: a large move that every measure confirms. The day is kept.
+- ``error``: the row contradicts itself, so it is impossible.
+- ``suspect``: it looks like a wrong price, but nothing proves it.
+- ``event``: a large move that every measure confirms.
 - ``split``: the night looks like a split. The measures of the session are not affected.
 
-The size of a move alone never makes it an error or a suspect. A flag only reads the sessions up to
-its own, so it could have been raised that evening. The thresholds were set on invented prices.
+:func:`natures` then says whether a suspect day looks like an anomaly of the quotes or stays
+uncertain. The size of a move alone never makes it an error or a suspect. A flag only reads the
+sessions up to its own, so it could have been raised that evening. The thresholds were set on
+invented prices.
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +25,24 @@ from volatilitylab.core import DataError, TradingCalendar
 PRICES = ["open_price", "high_price", "low_price", "close_price"]
 TARGETS = ["rv5_ss", "rv5", "bv5"]
 VERDICTS = ("error", "event")
+IMPOSSIBLE, QUOTES, UNCERTAIN = "impossible", "probable quote anomaly", "uncertain"
+PROVED, REAL = "proved error", "confirmed event"
+MARKET = "market event"
+NATURES = (IMPOSSIBLE, PROVED, QUOTES, UNCERTAIN, MARKET, REAL)
+RULES = {
+    "missing_value": "a value that the study needs is missing",
+    "nonpositive_price": "a price is zero or negative",
+    "nonpositive_variance": "a variance is zero or negative",
+    "inconsistent_prices": "the open or the close is outside the low and the high",
+    "inconsistent_measures": "rsp5 + rsn5 is not rv5, or pr does not fit the high and the low",
+    "half_price": "the low is half the price, and the price came back",
+    "reversed_spike": "a few returns that cancel out make rv5",
+    "grid_disagreement": "rv5 / rv5_ss is too far from 1",
+    "hidden_spike": "pr / rv5: the range saw a price that no grid saw",
+    "copied_prices": "the four prices are those of the session before",
+    "kernel_spike": "rk / rv5: only the kernel saw a price",
+}
+HALF_PRICE = 0.1  # logarithm. A mid-quote with an empty side is half the price
 UNREAD = ("kernel_spike",)  # it only concerns rk, which no model of the study reads
 
 FEW_RETURNS = 3.0  # a wrong price makes two huge returns, a jump makes one
@@ -38,12 +59,13 @@ SPLIT_ERROR = 0.05
 ROUNDING = 1e-4  # of a price in the file. Only a contradiction beyond it is an error
 
 
-def check(table: pd.DataFrame, intervals: int) -> pd.DataFrame:
+def check(table: pd.DataFrame, intervals: int, *, quotes: bool = True) -> pd.DataFrame:
     """Flags of one asset, with the columns ``session``, ``code``, ``verdict`` and ``value``.
 
     Args:
         table: Measures indexed by session, with their VOLARE names.
         intervals: Number of 5-minute returns in a full session.
+        quotes: True for mid-quotes, which halve when a side is empty, false for trades.
     """
     found: list[pd.DataFrame] = []
 
@@ -87,9 +109,14 @@ def check(table: pd.DataFrame, intervals: int) -> pd.DataFrame:
     share = table["rsp5"] / rv
     session = np.log(prices["close_price"] / prices["open_price"])
     back = share.between(*BALANCE) & (session**2 <= RETURNED * rv)
+    drop = np.log(prices[["open_price", "close_price"]].min(axis=1) / prices["low_price"])
     few = returns <= FEW_RETURNS
     ratio = rv / ss
     suspects = {
+        "half_price": (
+            quotes & ((drop - np.log(2)).abs() <= HALF_PRICE) & (session.abs() < NIGHT),
+            np.exp(-drop),
+        ),
         "reversed_spike": (few & back, returns),
         "grid_disagreement": ((ratio > GRIDS) | (ratio < 1 / GRIDS), ratio),
         "hidden_spike": (table["pr"] > RANGE * largest, table["pr"] / largest),
@@ -143,39 +170,81 @@ def missing_sessions(
     }
 
 
-def reviews(path: Path) -> dict[str, dict[pd.Timestamp, str]]:
+@dataclass(frozen=True)
+class Review:
+    """Decision of a person on a day, with its evidence.
+
+    ``at_once`` is true when the evidence was public before the next session. Otherwise a forecast
+    of that time could not use the decision.
+    """
+
+    verdict: str
+    source: str
+    at_once: bool
+
+
+Reviews = Mapping[pd.Timestamp, Review]
+
+
+def reviews(path: Path) -> dict[str, dict[pd.Timestamp, Review]]:
     """Decisions of a person on doubtful days, by asset and session.
 
-    The CSV has the columns ``symbol``, ``session``, ``verdict`` (``error`` or ``event``) and
-    ``source``, which names the independent evidence.
+    The CSV has the columns ``symbol``, ``session``, ``verdict`` (``error`` or ``event``),
+    ``source``, which names the independent evidence, and ``known_on``, the day when this evidence
+    became public.
     """
     table = pd.read_csv(path, dtype="string", keep_default_na=False)
-    if list(table.columns) != ["symbol", "session", "verdict", "source"]:
-        raise DataError(f"{path.name} needs the columns symbol, session, verdict and source")
-    found: dict[str, dict[pd.Timestamp, str]] = {}
-    for symbol, session, verdict, source in table.itertuples(index=False):
+    if list(table.columns) != ["symbol", "session", "verdict", "source", "known_on"]:
+        raise DataError(
+            f"{path.name} needs the columns symbol, session, verdict, source and known_on"
+        )
+    found: dict[str, dict[pd.Timestamp, Review]] = {}
+    for symbol, session, verdict, source, known_on in table.itertuples(index=False):
         if verdict not in VERDICTS:
             raise DataError(f"{symbol} {session}: the verdict must be one of {VERDICTS}")
         if not source.strip():
             raise DataError(f"{symbol} {session}: name the source of the decision")
+        try:
+            day, known = pd.Timestamp(session), pd.Timestamp(known_on)
+        except ValueError as error:
+            raise DataError(f"{symbol} {session}: a date is not readable") from error
+        if pd.isna(day) or pd.isna(known) or known < day:
+            raise DataError(f"{symbol} {session}: known_on must be a date, not before the session")
         days = found.setdefault(symbol, {})
-        if pd.Timestamp(session) in days:
+        if day in days:
             raise DataError(f"{symbol} {session} is listed twice")
-        days[pd.Timestamp(session)] = verdict
+        days[day] = Review(verdict, source.strip(), known == day)
     return found
 
 
-def unusable(
-    flags: pd.DataFrame,
-    reviewed: Mapping[pd.Timestamp, str] | None = None,
-    *,
-    suspects: bool = False,
-) -> set[pd.Timestamp]:
-    """Sessions to leave out: errors, and also the suspects if asked. Reviews have the last word."""
+def impossible(flags: pd.DataFrame) -> set[pd.Timestamp]:
+    """Sessions whose row contradicts itself."""
+    return set(flags.loc[flags["verdict"] == "error", "session"])
+
+
+def suspects(flags: pd.DataFrame) -> set[pd.Timestamp]:
+    """Sessions that look wrong in a measure that a model reads. No later knowledge is used."""
+    read = (flags["verdict"] == "suspect") & ~flags["code"].isin(UNREAD)
+    return set(flags.loc[read, "session"]) - impossible(flags)
+
+
+def natures(flags: pd.DataFrame, reviewed: Reviews | None = None) -> pd.Series:
+    """What each flagged session is, from the strongest evidence to the weakest.
+
+    Only the low at half the price points to the quotes, because a mid-quote does that when one of
+    its sides is empty. The other suspect days stay uncertain until a person proves something.
+    """
     reviewed = reviewed or {}
-    found = set(flags.loc[flags["verdict"] == "error", "session"])
-    if suspects:
-        read = (flags["verdict"] == "suspect") & ~flags["code"].isin(UNREAD)
-        doubtful = set(flags.loc[read, "session"])
-        found |= doubtful - {day for day, verdict in reviewed.items() if verdict == "event"}
-    return found | {day for day, verdict in reviewed.items() if verdict == "error"}
+    found: dict[pd.Timestamp, str] = {}
+    for day, rows in flags[flags["verdict"] != "split"].groupby("session"):
+        verdicts = set(rows["verdict"])
+        if "error" in verdicts:
+            found[day] = IMPOSSIBLE
+        elif "suspect" in verdicts:
+            found[day] = QUOTES if "half_price" in set(rows["code"]) else UNCERTAIN
+        else:
+            found[day] = MARKET
+    for day, review in reviewed.items():
+        if found.get(day) != IMPOSSIBLE:
+            found[day] = PROVED if review.verdict == "error" else REAL
+    return pd.Series(found, dtype="object").sort_index()
