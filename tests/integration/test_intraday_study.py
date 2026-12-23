@@ -55,6 +55,7 @@ def test_the_protocol_gives_the_settings_of_the_code(monkeypatch) -> None:
         "SMALLEST_SAMPLE": study.SMALLEST_SAMPLE,
         "LEVEL": study.LEVEL,
         "SLOWEST": study.SLOWEST,
+        "BLOCK": study.BLOCK,
         **{
             name: getattr(quality, name)
             for name in ("FEW_RETURNS", "RETURNED", "GRIDS", "RANGE", "KERNEL", "VOLATILE")
@@ -138,12 +139,61 @@ def test_a_class_is_the_mean_of_its_assets_on_each_date(study) -> None:
 def test_the_test_of_a_class_is_the_one_of_the_library(study, monkeypatch) -> None:
     monkeypatch.setattr(study, "SLOWEST", 63)
     gap = pd.Series(np.random.default_rng(0).standard_normal(1000) - 0.2)
-    found = study.compare(gap, 5)
+    found = study.compare(gap, 5, gap)
     expected = diebold_mariano(gap, np.zeros(1000), horizon=63)
     assert (found.difference, found.p_value) == (expected.mean_difference, expected.p_value)
     assert found.low < found.difference < found.high
     assert (found.high < 0) == (found.p_value < 0.05 and found.difference < 0)
     assert found.second == -1
+    assert study.compare(gap, 5).second is None
+
+
+def test_losses_by_target_day_have_the_same_sum(study, make) -> None:
+    table = make(500, missing=list(range(400, 410)))
+    forecasts = study.forecast(table)
+    for target, horizon in (("rv5_ss", 5), ("squared return", 21), ("bv5", 1)):
+        origins = study.losses(forecasts, table, target, horizon, "qlike")
+        days = study.losses_by_day(forecasts, table, target, horizon)
+        np.testing.assert_allclose(days.sum(), origins.sum())
+        assert days.index[0] == table.index[250]
+        assert len(days) > len(origins) - 1
+    # One session ahead, both are the same losses, one session apart.
+    np.testing.assert_allclose(days, origins)
+
+
+def test_overlap_disappears_by_target_day(study) -> None:
+    rng = np.random.default_rng(0)
+    first, second = np.exp(rng.normal(0, 0.1, (2, 3000)))
+    measure = rng.chisquare(1, 3020)
+    one, two = (study.by_day(np.log(f), 1 / f, measure, 21) for f in (first, second))
+    gap = one - two
+    slow = np.array(
+        [
+            sum(
+                np.log(first[t] / second[t]) + measure[s] * (1 / first[t] - 1 / second[t])
+                for t in range(max(0, s - 20), min(s, 2999) + 1)
+            )
+            / 21
+            for s in range(3020)
+        ]
+    )
+    np.testing.assert_allclose(gap, slow, atol=1e-12)
+    windows = np.lib.stride_tricks.sliding_window_view(measure, 21).mean(axis=1)
+    origins = np.log(first / second) + windows * (1 / first - 1 / second)
+    assert origins.sum() == pytest.approx(gap.sum())
+
+
+def test_subsampling_compares_the_sample_with_its_blocks(study) -> None:
+    gap = np.random.default_rng(1).standard_t(3, 900) - 0.1
+    ratio = gap.sum() / np.sqrt((gap**2).sum())
+    size = 90  # 3 times the root of 900
+    blocks = [gap[i : i + size] for i in range(900 - size + 1)]
+    ratios = sorted(block.sum() / np.sqrt((block**2).sum()) for block in blocks)
+    low, high = np.quantile(ratios, [0.025, 0.975])
+    assert study.subsampling(gap) == int(ratio > high) - int(ratio < low)
+    assert study.subsampling(gap - 1) == -1
+    assert study.subsampling(gap + 1) == 1
+    assert study.subsampling(np.zeros(900)) == 0
 
 
 def test_holm_controls_the_whole_family(study) -> None:

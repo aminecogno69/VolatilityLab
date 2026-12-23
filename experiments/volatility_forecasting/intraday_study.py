@@ -25,9 +25,9 @@ import intraday_archives as archives
 import intraday_quality as quality
 import intraday_synthetic as synthetic
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 import scipy.stats
-from false_alarms import bartlett
 from garch_benchmark import software
 
 from volatilitylab.core import DataError, ModelError, ModelWarning, VolatilityModel
@@ -42,15 +42,19 @@ TRAIN_SIZE, REFIT_EVERY = 1000, 21
 SMALLEST_SAMPLE = 600  # forecasts of an asset, at the longest horizon
 LEVEL = 0.05
 SLOWEST = 63  # the test only reads waves of at least four times this number of sessions
+BLOCK = 3.0  # a block of the control test, divided by the root of the number of days
 
 SQUARED = "squared return"
 TARGETS = ("rv5_ss", "rv5", "bv5", SQUARED)
 GARCH, DAILY_HAR = "GARCH(1,1)", f"HAR(1,5,22) on {SQUARED}"
 REFERENCES = (GARCH, DAILY_HAR)
 INTRADAY, OTHER_INPUTS = "HAR(1,5,22) on rv5_ss", ("HAR(1,5,22) on rv5", "HAR(1,5,22) on bv5")
+BY_DAY = "qlike by day"  # the same losses in another order, for the control test
 PRIMARY = {"target": "rv5_ss", "loss": "qlike"}
 MAIN, ALL_DAYS, WHOLE_DAYS = "main", "with the suspect days", "whole days"
 SCENARIOS = {MAIN: True, ALL_DAYS: False, WHOLE_DAYS: True}  # are the suspect days left out?
+
+FloatArray = npt.NDArray[np.float64]
 
 INTERVALS = {"stocks": 79, "forex": 288, "futures": 276}  # 5-minute returns in a full session
 CALENDARS = {"stocks": "XNYS", "forex": None, "futures": None}
@@ -117,6 +121,13 @@ def forecast(table: pd.DataFrame, problems: list[str] | None = None) -> RollingF
     return replace(done[0], variance=pd.concat([one.variance for one in done], axis=1))
 
 
+def scored(days: pd.Index, origins: pd.Index, horizon: int) -> FloatArray:
+    """1 for each origin whose window has no long hole, else 0."""
+    first = days.get_indexer(origins)
+    length = (days[first + horizon] - days[first]).days
+    return np.asarray(length <= np.ceil(7 * horizon / 5) + 6, dtype=float)
+
+
 def losses(
     forecasts: RollingForecasts, table: pd.DataFrame, target: str, horizon: int, loss: str
 ) -> pd.DataFrame:
@@ -130,10 +141,45 @@ def losses(
     found = result.losses(loss)
     if loss == "mse":
         found = found / float((forecasts.returns.iloc[:TRAIN_SIZE] ** 2).mean()) ** 2
-    days = forecasts.returns.index
-    origins = days.get_indexer(found.index)
-    length = (days[origins + horizon] - days[origins]).days
-    return found[length <= np.ceil(7 * horizon / 5) + 6]
+    return found[scored(forecasts.returns.index, found.index, horizon) > 0]
+
+
+def by_day(logs: FloatArray, inverses: FloatArray, measure: FloatArray, horizon: int) -> FloatArray:
+    """QLIKE by target day: the sum over the forecasts that cover it, divided by ``horizon``.
+
+    QLIKE is linear in the measured variance, so both orders have the same sum. By day, two
+    losses no longer share a measure, as in Hodrick (1992). The first axis of ``logs`` and
+    ``inverses`` is the origin, and ``measure`` has ``horizon - 1`` more days.
+    """
+
+    def covering(values: FloatArray) -> FloatArray:
+        zero = np.zeros((1, *values.shape[1:]))
+        total = np.concatenate([zero, values.cumsum(axis=0)])
+        day = np.arange(len(values) + horizon - 1)
+        found: FloatArray = (
+            total[np.minimum(day + 1, len(values))] - total[np.maximum(day + 1 - horizon, 0)]
+        )
+        return found
+
+    result: FloatArray = (covering(logs) + measure * covering(inverses)) / horizon
+    return result
+
+
+def losses_by_day(
+    forecasts: RollingForecasts, table: pd.DataFrame, target: str, horizon: int
+) -> pd.DataFrame:
+    """The QLIKE of :func:`losses`, by target day instead of by origin."""
+    returns = forecasts.returns
+    proxy = returns**2 if target == SQUARED else table[target]
+    measure = proxy.reindex(returns.index).to_numpy()[TRAIN_SIZE:]
+    result = forecasts.evaluate(proxy.rename(target), horizon=horizon, rescale=target != SQUARED)
+    raw = np.lib.stride_tricks.sliding_window_view(measure, horizon).mean(axis=1)
+    known = result.forecasts.to_numpy()
+    level = (result.realized.to_numpy() / np.where(raw > 0, raw, 1.0))[:, None]
+    kept = scored(returns.index, result.forecasts.index, horizon)[:, None]
+    values = by_day(kept * np.log(known), kept * level / known, measure[:, None], horizon)
+    covered = np.convolve(kept[:, 0], np.ones(horizon)) > 0.5
+    return pd.DataFrame(values, returns.index[TRAIN_SIZE:], result.forecasts.columns)[covered]
 
 
 def whole_days(table: pd.DataFrame, splits: Mapping[pd.Timestamp, float]) -> pd.DataFrame:
@@ -205,6 +251,10 @@ def analyse(asset: Asset) -> tuple[dict[Key, pd.DataFrame], list[str]]:
                 found[scenario, target, horizon, loss] = losses(
                     forecasts, table, target, horizon, loss
                 )
+            for target, horizon in product(TARGETS, HORIZONS):
+                found[scenario, target, horizon, BY_DAY] = losses_by_day(
+                    forecasts, table, target, horizon
+                )
         except (DataError, ModelError) as error:
             messages.append(f"left out of this scenario, {error}")
         problems += [f"{asset.symbol}, {scenario}: {message}" for message in messages]
@@ -219,14 +269,14 @@ class Comparison:
     """Mean gap between two models in a class, its 95% interval and its tests.
 
     A negative ``difference`` favours the first model. ``second`` is the answer of the control
-    test, the Bartlett kernel: -1, 0 or 1.
+    test, :func:`subsampling`: -1, 0 or 1, or None without it.
     """
 
     difference: float
     low: float
     high: float
     p_value: float
-    second: int
+    second: int | None
     dates: int
 
 
@@ -241,11 +291,31 @@ def class_mean(gaps: Mapping[str, pd.Series]) -> pd.Series:
     return mean
 
 
-def compare(gap: pd.Series, horizon: int) -> Comparison:
+def subsampling(gap: FloatArray) -> int:
+    """Sign of the mean of the gaps if it is clear at 5%, else 0, even with an infinite variance.
+
+    The sum divided by the root of the sum of squares is compared with the same ratio on every block
+    of ``BLOCK * sqrt(n)`` days (Frederiksen, Matsui and Pedersen, 2026).
+    """
+
+    def ratio(values: FloatArray) -> FloatArray:
+        size = np.sqrt((values**2).sum(axis=-1))
+        found: FloatArray = values.sum(axis=-1) / np.where(size > 0, size, 1.0)
+        return found
+
+    length = int(BLOCK * len(gap) ** 0.5)
+    blocks = ratio(np.lib.stride_tricks.sliding_window_view(gap, length))
+    low, high = np.quantile(blocks, [0.025, 0.975])
+    found = float(ratio(gap))
+    return int(found > high) - int(found < low)
+
+
+def compare(gap: pd.Series, horizon: int, days: pd.Series | None = None) -> Comparison:
     """Test whether the mean gap of a class is zero, with two methods.
 
     The mean over many assets hides their own noise, so what is left lasts longer. The test treats
     every horizon as at least ``SLOWEST`` sessions, which leaves it fewer and slower waves.
+    The control test reads the same gaps by target ``days``.
     """
     values = gap.to_numpy(dtype=float)
     test = diebold_mariano(values, np.zeros(len(values)), horizon=max(horizon, SLOWEST))
@@ -256,7 +326,7 @@ def compare(gap: pd.Series, horizon: int) -> Comparison:
         low=test.mean_difference - margin,
         high=test.mean_difference + margin,
         p_value=test.p_value,
-        second=int(bartlett(values[:, None]).item()) if values.any() else 0,
+        second=None if days is None else subsampling(days.to_numpy(dtype=float)),
         dates=len(values),
     )
 
@@ -294,7 +364,7 @@ def gaps(
 
 def results(name: str, found: Losses) -> pd.DataFrame:
     """Every comparison of a class, one per row."""
-    keys = {key for tables in found.values() for key in tables}
+    keys = {key for tables in found.values() for key in tables if key[3] != BY_DAY}
     rows = []
     for key in sorted(keys):
         scenario, target, horizon, loss = key
@@ -307,7 +377,10 @@ def results(name: str, found: Losses) -> pd.DataFrame:
         pairs += list(product([model for model in OTHER_INPUTS if model in others], REFERENCES))
         for first, second in pairs:
             each = gaps(found, key, first, second)
-            test = compare(class_mean(each), horizon)
+            days = None
+            if loss == "qlike":
+                days = class_mean(gaps(found, (scenario, target, horizon, BY_DAY), first, second))
+            test = compare(class_mean(each), horizon, days)
             rows.append(
                 {
                     "class": name,
@@ -572,7 +645,9 @@ def report(
                 "Gap": rows["difference"].map(number),
                 "95% interval": rows["low"].map(number) + " to " + rows["high"].map(number),
                 "p": rows["p_value"].map("{:.3f}".format),
-                "Control": rows["second"].map({-1: "better", 0: "unclear", 1: "worse"}),
+                "Control": rows["second"]
+                .map({-1: "better", 0: "unclear", 1: "worse"})
+                .fillna("not used"),
                 "Assets better": rows["assets_better"].astype(str)
                 + " of "
                 + rows["assets"].astype(str),

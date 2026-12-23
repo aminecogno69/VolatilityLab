@@ -129,6 +129,7 @@ squared return of zero is replaced by 1e-12.
 | `SMALLEST_SAMPLE` | 600 | Forecasts that an asset needs |
 | `LEVEL` | 0.05 | Level of the tests |
 | `SLOWEST` | 63 | Shortest horizon that the test assumes, see section 7 |
+| `BLOCK` | 3.0 | Blocks of the control test, see section 7 |
 | `FEW_RETURNS` | 3.0 | Quality, section 3 |
 | `RETURNED` | 0.1 | Quality, section 3 |
 | `GRIDS` | 2.5 | Quality, section 3 |
@@ -185,7 +186,13 @@ discuss such tests on panels. The number of assets with a gain is described, not
 with one change: every horizon counts as at least `SLOWEST` sessions. With `n` dates, the test then
 reads the `n / 126` slowest waves. The simulations below explain why.
 
-**Control test.** The Bartlett kernel with fixed-b critical values.
+**Control test.** Subsampling, for QLIKE only
+([Frederiksen, Matsui and Pedersen, 2026](https://arxiv.org/abs/2605.16866)). The sum of the gaps,
+divided by the root of the sum of their squares, is compared with the same ratio on every block of
+`BLOCK * sqrt(n)` days. It accepts losses without a finite variance. The gaps are first put in the order
+of the target days: the gap of a day is the mean over the forecasts that cover it. The sum does not
+change, but two gaps no longer share a day. The test finds almost nothing with the squared error, so
+the reports say "not used" there.
 
 **Claim.** For a class and a horizon, the p-value is the larger one of both references, and 1 if they
 disagree on the sign. The family has nine p-values, three classes by three horizons, corrected
@@ -204,19 +211,21 @@ the 5% level should find a gap in 5% of cases. Range over the nine cells:
 
 | Forecasters equally good | Main test | Same test, usual waves | Control test | At least one claimed gain |
 | --- | --- | --- | --- | --- |
-| Errors halve in 7 days | 4.0% to 6.9% | 4.3% to 7.4% | 5.0% to 7.5% | 0.3% |
-| Errors halve in 69 days | 7.2% to 9.1% | 15.9% to 31.8% | 12.5% to 22.4% | 0.0% |
-| Extreme shocks, references 27% too low | 5.7% to 19.5% | 9.0% to 22.8% | 8.1% to 23.4% | 0.3% |
+| Errors halve in 7 days | 4.0% to 6.9% | 4.3% to 7.4% | 4.5% to 8.7% | 0.3% |
+| Errors halve in 69 days | 7.2% to 9.1% | 15.9% to 31.8% | 12.0% to 31.4% | 0.0% |
+| Extreme shocks, references 27% too low | 5.7% to 19.5% | 9.0% to 22.8% | 2.8% to 15.8% | 0.3% |
 
 The average over many assets removes their own noise. The slow errors that remain fool the usual test
-in up to a third of cases, more than with one asset. The slower waves bring this below 10%. With
-extreme shocks at 21 sessions, single tests still find a gap in 16% to 20% of cases, so a single
-p-value there is weak evidence. The two references and the correction keep false claims rare in
-these simulations.
+in up to a third of cases, more than with one asset. The slower waves bring this below 10%.
+
+The two tests have different weak points. The main one resists errors that last, and the control one
+does not. With extreme shocks at 21 sessions, the main test finds a gap in 16% to 20% of cases, and the
+control one in 9% to 14%. So none is enough alone, and a robust answer needs both. The two references
+and the correction keep false claims rare in these simulations.
 
 The price is power. A real gain of 0.010 in QLIKE, against both references, is claimed in 7% to 27% of
 cases in a given cell, and in 56% somewhere in the family. A gain of 0.025 is claimed in at least 98%
-of cases in every cell. So "not established" is a likely answer to a gain near 0.010.
+of cases in every cell. The control test agrees with nearly all these claims. So "not established" is a likely answer to a gain near 0.010.
 
 ## 8. Checks
 
@@ -252,3 +261,4 @@ gain. The squared error is noisier: it only fails when it is clearly worse (p be
 | Date | Change | Results already seen |
 | --- | --- | --- |
 | 2026-12-23 | First version. Two choices come from invented data: `SLOWEST` (section 7), and leaving the suspect days out of the main analysis (section 3) | None on VOLARE |
+| 2026-12-23 | The control test is subsampling by target day instead of the Bartlett kernel, which shared the weak points of the main test. Chosen on invented data | None on VOLARE |

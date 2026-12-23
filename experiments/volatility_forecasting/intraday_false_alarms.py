@@ -15,7 +15,7 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 from false_alarms import ARCH, FREEDOM, GARCH
-from intraday_study import CLASSES, HORIZONS, LEVEL, compare, holm, joint
+from intraday_study import CLASSES, HORIZONS, LEVEL, by_day, compare, holm, joint
 
 from volatilitylab.forecasting import diebold_mariano, qlike
 
@@ -27,7 +27,7 @@ SIZES = dict(zip(CLASSES, ((40, 1970), (5, 3430), (4, 3400)), strict=True))
 SHARED = 0.5  # correlation between assets, for the shocks and for the errors
 NOISE = 0.15  # of a daily realized variance, as a standard deviation of its logarithm
 USUAL, EQUAL = (0.045, 0.3), ((0.045, 0.3),) * 3
-KINDS = ("one test", "usual", "control", "claim")
+KINDS = ("one test", "usual", "control", "claim", "confirmed")
 # Mean and standard deviation of the errors: the intraday model, then both references. The first
 # three cases are ties, because mean + exp(deviation**2 / 2 - mean) is the same.
 CASES = {
@@ -49,8 +49,8 @@ def draws(rng: np.random.Generator, shape: tuple[int, ...]) -> FloatArray:
     return np.sqrt(SHARED) * common + np.sqrt(1 - SHARED) * rng.standard_normal(shape)
 
 
-def class_gaps(name: str, case: str, seed: int) -> dict[int, FloatArray]:
-    """Gap of the class with each reference, by horizon: references, markets, dates."""
+def class_gaps(name: str, case: str, seed: int) -> dict[int, tuple[FloatArray, FloatArray]]:
+    """Gaps of the class by origin, then by target day: references, markets, dates."""
     assets, dates = SIZES[name]
     errors, remains, shocks = CASES[case]
     rng = np.random.default_rng([seed, CLASSES.index(name), list(CASES).index(case)])
@@ -79,10 +79,15 @@ def class_gaps(name: str, case: str, seed: int) -> dict[int, FloatArray]:
         target = (total[horizon : horizon + dates] - total[:dates]) / horizon
         fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
         best = 1 + fall * (now - 1)
-        loss = qlike(target[:, None], best[:, None] * np.exp(factor))
+        forecast = best[:, None] * np.exp(factor)
+        measure = np.array(realized[WARM_UP : WARM_UP + dates + horizon - 1])[:, None]
         # Dates, forecasters, markets, once the assets are averaged.
-        table = loss.mean(axis=-1)
-        found[horizon] = (table[:, :1] - table[:, 1:]).transpose(1, 2, 0)
+        tables = (
+            qlike(target[:, None], forecast).mean(axis=-1),
+            by_day(np.log(forecast), 1 / forecast, measure, horizon).mean(axis=-1),
+        )
+        one, two = ((t[:, :1] - t[:, 1:]).transpose(1, 2, 0) for t in tables)
+        found[horizon] = one, two
     return found
 
 
@@ -97,17 +102,22 @@ def batch(case: str, seed: int) -> list[dict[str, float]]:
     rows = []
     for market in range(BATCH):
         row: dict[str, float] = {}
-        p_values, signs = {}, {}
+        p_values, signs, agreed = {}, {}, {}
         for name, horizon in product(CLASSES, HORIZONS):
             cell = f"{name}, {horizon}"
-            tests = [compare(pd.Series(gap[market]), horizon) for gap in cells[name][horizon]]
+            tests = [
+                compare(pd.Series(gap[market]), horizon, pd.Series(days[market]))
+                for gap, days in zip(*cells[name][horizon], strict=True)
+            ]
             signs[cell], p_values[cell] = joint(*tests)
+            agreed[cell] = all(test.second == signs[cell] for test in tests)
             row[f"one test|{cell}"] = tests[0].p_value < LEVEL
-            row[f"usual|{cell}"] = usual(cells[name][horizon][0][market], horizon)
+            row[f"usual|{cell}"] = usual(cells[name][horizon][0][0][market], horizon)
             row[f"control|{cell}"] = tests[0].second != 0
         adjusted = holm(p_values)
         for cell, value in adjusted.items():
             row[f"claim|{cell}"] = value < LEVEL and signs[cell] < 0
+            row[f"confirmed|{cell}"] = row[f"claim|{cell}"] and agreed[cell]
         row["any"] = any(value < LEVEL and signs[cell] < 0 for cell, value in adjusted.items())
         rows.append(row)
     return rows
@@ -128,8 +138,10 @@ def main() -> None:
         ]
         shares = pd.DataFrame(rows).astype(float).mean()
         print(f"\n{case}: at least one claimed gain in {shares['any']:.1%}\n")
-        print("| Class, horizon | One test | Usual waves | Control test | Claimed gain |")
-        print("| --- | --- | --- | --- | --- |")
+        print(
+            "| Class, horizon | One test | Usual waves | Control test | Claimed gain | Confirmed |"
+        )
+        print("| --- | --- | --- | --- | --- | --- |")
         for name, horizon in product(CLASSES, HORIZONS):
             cell = f"{name}, {horizon}"
             values = [shares[f"{kind}|{cell}"] for kind in KINDS]
