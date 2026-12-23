@@ -311,6 +311,33 @@ def test_identical_models_have_no_gap() -> None:
     assert chosen.p_values == {"A": 1, "B": 1}
 
 
+def test_a_gap_that_never_changes_is_not_luck() -> None:
+    losses = np.random.default_rng(9).gamma(2, size=(400, 2))
+    test = diebold_mariano(losses[:, 0], losses[:, 0] + 1)
+    assert (test.mean_difference, test.p_value) == (pytest.approx(-1), 0)
+    assert test.statistic < -1e9
+    table = pd.DataFrame({"A": losses[:, 0], "B": losses[:, 0] + 0.1, "C": losses[:, 1]})
+    chosen = model_confidence_set(table)
+    pair = model_confidence_set(table[["A", "C"]])
+    assert chosen.p_values["B"] == 0
+    assert chosen.models == pair.models == ("A", "C")
+    assert chosen.p_values["C"] == pytest.approx(pair.p_values["C"], abs=0.02)
+
+
+def test_almost_identical_models_are_compared_like_the_others() -> None:
+    """The size of a gap does not matter, only its size next to its own noise."""
+    noise = np.random.default_rng(4).standard_normal((1000, 3))
+    found = []
+    for size in (1e-3, 1e-12):
+        near = noise[:, 0] + size * (noise[:, 1] + 0.05)
+        losses = pd.DataFrame({"A": noise[:, 0], "B": near, "C": noise[:, 2]})
+        chosen = model_confidence_set(losses, simulations=50_000)
+        pair = diebold_mariano(near, losses["A"])
+        found.append([pair.p_value, *(chosen.p_values[name] for name in "ABC")])
+    assert 0.1 < min(found[0]) < 0.9
+    assert found[1] == pytest.approx(found[0], abs=0.01)
+
+
 def test_identical_models_stay_or_leave_the_confidence_set_together() -> None:
     noise = np.random.default_rng(8).standard_normal((400, 3))
     losses = pd.DataFrame(noise + np.array([0, 0.1, 0.5]), columns=list("ABC"))
