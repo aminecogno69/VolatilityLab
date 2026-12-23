@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from tests.helpers import tables
 
 ROOT = Path(__file__).parents[2]
 RESULTS = ROOT / "experiments/volatility_forecasting/published/results.csv"
@@ -42,20 +43,8 @@ def gaps(**conditions: object) -> pd.DataFrame:
     )
 
 
-def tables() -> list[pd.DataFrame]:
-    """Tables of the page, as text."""
-    parsed = []
-    for block in PAGE.split("\n\n"):
-        if block.startswith("| "):
-            lines = [
-                [cell.strip() for cell in line.split("|")[1:-1]] for line in block.splitlines()
-            ]
-            parsed.append(pd.DataFrame(lines[2:], columns=lines[0]).set_index(lines[0][0]))
-    return parsed
-
-
 def test_table_of_the_gaps_one_session_ahead() -> None:
-    shown = tables()[0]
+    shown = tables(PAGE)[0]
     assert [*shown.index, *shown.columns] == [*ASSETS, *MODELS]
     for asset, model in product(ASSETS, MODELS):
         cell = shown.loc[asset, model]
@@ -68,7 +57,7 @@ def test_table_of_the_gaps_one_session_ahead() -> None:
 
 @pytest.mark.parametrize(("place", "assets"), [(1, STOCKS), (2, OTHERS)])
 def test_tables_of_the_counts_by_horizon(place: int, assets: dict[str, str]) -> None:
-    shown = tables()[place]
+    shown = tables(PAGE)[place]
     assert list(shown.index) == list(MODELS)
     assert f"each cell covers {2 * len(assets)} comparisons" in TEXT
     for model, column in product(MODELS, shown):
@@ -81,7 +70,7 @@ def test_tables_of_the_counts_by_horizon(place: int, assets: dict[str, str]) -> 
 
 
 def test_table_of_the_dates() -> None:
-    shown = tables()[3]
+    shown = tables(PAGE)[3]
     assert list(shown.index) == list(ASSETS)
     for asset, line in shown.iterrows():
         rows = gaps(asset=ASSETS[asset], horizon=1)[["first", "last", "forecasts"]]

@@ -10,5 +10,7 @@ sample, with the assumptions of each step kept visible. It is alpha software.
 - [GARCH benchmark](garch-benchmark.md) compares six models on stocks and currencies.
 - [Architecture](architecture.md) describes the layers and the plan.
 - [API](api.md) lists every public class.
+- [Bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md),
+  outside this site, compares GARCH with models that read 5-minute prices and with machine learning.
 
 The [README](https://github.com/aminecogno69/VolatilityLab#quick-start) has a working example.
