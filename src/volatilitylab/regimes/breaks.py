@@ -60,10 +60,13 @@ class BreakDiagnostics:
 class BreakFit:
     """Periods between the breaks, and the GARCH that they share.
 
-    ``periods`` gives the first and last date of each period, its number of returns and its
-    long-run variance. ``breaks`` gives the first ``date`` of each new level, the ``earliest`` and
-    ``latest`` dates that explain the returns almost as well, and the ``gain``: how much the BIC
-    would rise without this break. All of them use the whole estimation, later returns included.
+    ``periods`` gives the first and last date of each period, its number of returns, their
+    ``variance``, and the ``level``: the long-run variance of the GARCH. When the persistence is
+    close to 1, the returns say little about the level, which can be far from their variance.
+
+    ``breaks`` gives the first ``date`` of each new level, the ``earliest`` and ``latest`` dates
+    that explain the returns almost as well, and the ``gain``: how much the BIC would rise without
+    this break. Periods and breaks use the whole estimation, later returns included.
     """
 
     model: str
@@ -113,22 +116,23 @@ class BreakFit:
             periods_per_year=annualisation(returns),
             _returns=values,
         )
-        fitted._levels()
+        fitted._each("level")
         return fitted
 
-    def _levels(self) -> FloatArray:
-        """Long-run variance on each date."""
+    def _each(self, name: str) -> FloatArray:
+        """Parameter of the period of each date."""
         try:
             period = pd.Index(self.breaks["date"]).searchsorted(self._returns.index, side="right")
         except TypeError as error:
             raise ModelError("the returns must have the same kind of labels") from error
-        levels: FloatArray = self.periods["variance"].to_numpy()[period]
-        return levels
+        values = np.array([self.parameters[f"{name}[{i}]"] for i in self.periods.index])
+        each: FloatArray = values[period]
+        return each
 
     def _read(self) -> tuple[FloatArray, FloatArray, FloatArray]:
         """Level of each date, square of its shock and its variance, both relative to the level."""
-        level, given = self._levels(), self.parameters
-        shocks = (self._returns.to_numpy() - given["mu"]) ** 2 * given["factor"] / level
+        level, given = self._each("level"), self.parameters
+        shocks = (self._returns.to_numpy() - given["mu"]) ** 2 * self._each("factor") / level
         return level, shocks, _filter(shocks, given["alpha"], given["beta"])
 
 
@@ -181,9 +185,9 @@ class BreakModel:
         share, persistence, nu = _dynamics(best.point)
         alpha, beta = share * persistence, (1 - share) * persistence
         shocks = squares / unit * np.exp(-best.levels)[given.period]
-        # Student t shocks can put the variances at a wrong level: take it from the returns.
-        factor = float((shocks / _filter(shocks, alpha, beta)).mean())
-        variances = np.exp(best.levels) * unit * factor
+        # Student t shocks can put a level too high or too low: take each one from its returns.
+        factors = given.means(shocks / _filter(shocks, alpha, beta))
+        levels = np.exp(best.levels) * unit * factors
         dates = [search.dates(best, place) for place in range(len(best.breaks))]
         scale = size * log(unit) + (self.mean == "constant") * log(size)
         return BreakFit(
@@ -195,8 +199,8 @@ class BreakModel:
                     "alpha": alpha,
                     "beta": beta,
                     "nu": nu,
-                    **{f"variance[{i}]": float(x) for i, x in enumerate(variances, start=1)},
-                    "factor": factor,
+                    **{f"level[{i}]": float(x) for i, x in enumerate(levels, start=1)},
+                    **{f"factor[{i}]": float(x) for i, x in enumerate(factors, start=1)},
                 }
             ),
             periods=pd.DataFrame(
@@ -204,9 +208,10 @@ class BreakModel:
                     "start": values.index[given.starts],
                     "end": values.index[[*given.starts[1:] - 1, size - 1]],
                     "returns": given.lengths,
-                    "variance": variances,
+                    "variance": given.means(squares),
+                    "level": levels,
                 },
-                index=pd.RangeIndex(1, len(variances) + 1, name="period"),
+                index=pd.RangeIndex(1, len(levels) + 1, name="period"),
             ),
             breaks=pd.DataFrame(
                 {
@@ -242,6 +247,11 @@ class _Periods(NamedTuple):
         starts = np.array([0, *breaks], dtype=np.int64)
         lengths = np.diff(starts, append=size)
         return cls(starts, lengths, np.repeat(np.arange(len(starts)), lengths))
+
+    def means(self, values: FloatArray) -> FloatArray:
+        """Mean of the values of each period."""
+        means: FloatArray = np.add.reduceat(values, self.starts) / self.lengths
+        return means
 
 
 class _Peak(NamedTuple):

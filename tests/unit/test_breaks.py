@@ -35,7 +35,8 @@ def test_the_breaks_are_found(market, fit) -> None:
     assert (fit.breaks["earliest"] <= market.index[[1400, 2300]]).all()
     assert (fit.breaks["latest"] >= market.index[[1400, 2300]]).all()
     assert (fit.breaks["gain"] > 0).all()
-    assert fit.periods["variance"].to_numpy() == pytest.approx([1e-4, 9e-4, 1e-4], rel=0.35)
+    for column in ("variance", "level"):
+        assert fit.periods[column].to_numpy() == pytest.approx([1e-4, 9e-4, 1e-4], rel=0.35)
     assert fit.periods["returns"].sum() == 3000
     assert list(fit.periods["start"][1:]) == list(fit.breaks["date"])
 
@@ -65,7 +66,7 @@ def test_without_a_break_it_is_a_garch(calm) -> None:
 
 def test_the_likelihood_is_the_one_of_a_plain_loop(market, fit) -> None:
     given = fit.parameters
-    levels = fit.periods["variance"].to_numpy() / given["factor"]
+    levels = [given[f"level[{i}]"] / given[f"factor[{i}]"] for i in fit.periods.index]
     limits = [*fit.breaks["date"], pd.Timestamp.max]
     total, period, ahead = 0.0, 0, 1.0
     scale = (1 - 2 / given["nu"]) ** 0.5
@@ -148,9 +149,24 @@ def test_the_dates_explain_the_returns_almost_as_well(market) -> None:
     assert min(map(lost, outside)) > breaks.DATE_LIMIT - 0.05
 
 
-def test_the_level_is_the_one_of_the_returns(market, fit) -> None:
-    shocks = (market["return"] - fit.parameters["mu"]) ** 2 / fit.conditional_variance
-    assert shocks.mean() == pytest.approx(1)
+def test_each_level_is_the_one_of_its_returns() -> None:
+    """Extreme shocks in the calm period only, which one factor for both would not see."""
+    generator = np.random.default_rng(1)
+    calm, wild = generator.standard_t(3, 1000) / 3**0.5, 2 * generator.standard_normal(1000)
+    returns = pd.Series(np.concatenate([calm, wild]) / 100)
+    fit = BreakModel().fit(returns)
+    shocks = (returns - fit.parameters["mu"]) ** 2 / fit.conditional_variance
+    period = np.repeat(fit.periods.index, fit.periods["returns"])
+    assert len(fit.periods) == 2
+    assert shocks.groupby(period).mean().to_numpy() == pytest.approx(1)
+
+
+def test_a_period_reports_the_variance_of_its_returns(market, fit) -> None:
+    squares = (market["return"] - fit.parameters["mu"]) ** 2
+    period = np.repeat(fit.periods.index, fit.periods["returns"])
+    expected = squares.groupby(period).mean().to_numpy()
+    assert fit.periods["variance"].to_numpy() == pytest.approx(expected)
+    assert list(fit.periods["level"]) == [fit.parameters[f"level[{i}]"] for i in (1, 2, 3)]
 
 
 def test_the_unit_of_the_returns_does_not_matter(market, fit) -> None:
@@ -162,11 +178,11 @@ def test_the_unit_of_the_returns_does_not_matter(market, fit) -> None:
 
 
 def test_the_forecast_goes_back_to_the_last_level(market, fit) -> None:
-    given, level = fit.parameters, fit.periods["variance"].iloc[-1]
+    given, level = fit.parameters, fit.parameters["level[3]"]
     last = (market["return"].iloc[-1] - given["mu"]) ** 2
     first = (
         (1 - given["alpha"] - given["beta"]) * level
-        + given["alpha"] * last * given["factor"]
+        + given["alpha"] * last * given["factor[3]"]
         + given["beta"] * fit.conditional_variance.iloc[-1]
     )
     forecast = fit.forecast(2000)
@@ -192,7 +208,7 @@ def test_apply_reads_other_returns(market) -> None:
         longer.conditional_variance.iloc[:2200], fit.conditional_variance
     )
     assert longer.forecast(3000).variance.iloc[-1] == pytest.approx(
-        fit.periods["variance"].iloc[-1], rel=1e-3
+        fit.parameters["level[2]"], rel=1e-3
     )
     with pytest.raises(ModelError, match="labels"):
         fit.apply(returns.reset_index(drop=True))
