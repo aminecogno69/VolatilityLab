@@ -232,7 +232,8 @@ def test_simulated_variances_agree_with_arch(model, asymmetric) -> None:
         return generator.standard_t(degrees, size) * scale
 
     options = {"method": "simulation", "simulations": 100_000, "rng": shocks}
-    theirs = fit._result.forecast(horizon=4, start=1997, **options).variance / 100**2
+    theirs = fit._result.forecast(horizon=4, start=1997, **options).variance
+    theirs /= fit._specification.scale**2
     np.testing.assert_allclose(ours, theirs, rtol=0.01)
     np.testing.assert_allclose(ours[1], theirs.iloc[:, 0], rtol=1e-9)
 
@@ -416,6 +417,33 @@ def test_two_unusable_estimates_are_an_error(
     assert starts[0] is None
 
 
+UNITS = [GARCHModel(), GARCHModel(distribution="t"), GJRGARCHModel(), EGARCHModel(), APARCHModel()]
+
+
+@pytest.mark.parametrize("unit", [0.001, 100.0])
+@pytest.mark.parametrize("model", UNITS, ids=lambda model: model.name)
+def test_the_unit_of_the_returns_does_not_matter(model, unit: float, simulated) -> None:
+    """Returns of 0.001% a day, such as those of a short bond, or in percent."""
+    if model.distribution == "t":
+        simulated = simulated / np.random.default_rng(0).chisquare(5, len(simulated)) ** 0.5
+    first, second = model.fit(simulated), model.fit(simulated * unit)
+    np.testing.assert_allclose(
+        second.forecast(5).variance / unit**2, first.forecast(5).variance, rtol=1e-4
+    )
+    for name in set(first.parameters) - {"mu", "omega"}:
+        assert second.parameters[name] == pytest.approx(first.parameters[name], abs=1e-3)
+    likelihoods = [fit.diagnostics.log_likelihood for fit in (first, second)]
+    gap = len(simulated) * math.log(unit)
+    assert likelihoods[0] == pytest.approx(likelihoods[1] + gap, abs=0.01)
+
+
+def test_the_likelihood_is_the_one_of_the_decimal_returns(garch, simulated) -> None:
+    variance = garch.conditional_variance
+    squares = (simulated - garch.parameters["mu"]) ** 2 / variance
+    expected = -(np.log(2 * math.pi * variance) + squares).sum() / 2
+    assert garch.diagnostics.log_likelihood == pytest.approx(expected, rel=1e-9)
+
+
 @pytest.mark.parametrize("mean", ["constant", "zero"])
 @pytest.mark.parametrize("distribution", ["normal", "t"])
 @pytest.mark.parametrize(
@@ -423,8 +451,8 @@ def test_two_unusable_estimates_are_an_error(
     [("garch", (1, 0, 0)), ("garch", (2, 1, 2)), ("egarch", (2, 1, 2)), ("aparch", (2, 1, 2))],
 )
 def test_arch_accepts_the_second_start(kind, lags, distribution, mean, simulated) -> None:
-    specification = _Specification("model", kind, lags, mean, distribution)
-    start = _second_start(specification, 0.0, 1.0)
+    specification = _Specification("model", kind, lags, mean, distribution, scale=100.0)
+    start = _second_start(specification, 0.0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         warnings.simplefilter("error", StartingValueWarning)

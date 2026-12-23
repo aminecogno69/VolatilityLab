@@ -23,6 +23,10 @@ The API can change between minor versions until 1.0.
   they learned. It needs the new extra `volatilitylab[ml]`.
 - EGARCH and APARCH with several lags no longer use the mean of later returns when `rolling_forecast`
   looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
+- The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
+  market that moves by 0.02% a day or less.
+- `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
+  the one of the returns in percent.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get

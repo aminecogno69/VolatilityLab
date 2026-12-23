@@ -1,6 +1,6 @@
 """Models of the GARCH family, estimated with the ``arch`` library.
 
-``arch`` works best on returns in percent. The conversion stays inside this module:
+``arch`` works best on returns with a variance of 1. The conversion stays inside this module:
 every public value is in decimal returns.
 """
 
@@ -23,7 +23,6 @@ from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 
-SCALE = 100.0
 MINIMUM_RETURNS = 100
 # SciPy stops after 100 by default, which is too early when volatility hardly varies.
 MAXIMUM_ITERATIONS = 1000
@@ -35,7 +34,10 @@ Kind = Literal["garch", "egarch", "aparch"]
 
 @dataclass(frozen=True, slots=True)
 class FitDiagnostics:
-    """Quality of an estimation. A persistence of 1 or more has no long-run variance."""
+    """Quality of an estimation. A persistence of 1 or more has no long-run variance.
+
+    ``log_likelihood`` is the one of the decimal returns.
+    """
 
     persistence: float
     log_likelihood: float
@@ -63,18 +65,19 @@ class _StableEGARCH(EGARCH):
 
 @dataclass(frozen=True, slots=True)
 class _Specification:
-    """Settings of one ``arch`` model."""
+    """Settings of one ``arch`` model, which reads the returns times ``scale``."""
 
     name: str
     kind: Kind
     lags: tuple[int, int, int]
     mean: Mean
     distribution: Distribution
+    scale: float = 1.0
 
     def on(self, returns: pd.Series) -> Any:
         p, o, q = self.lags
         model = arch_model(
-            returns * SCALE,
+            returns * self.scale,
             mean=self.mean,
             vol=self.kind,
             p=p,
@@ -108,7 +111,8 @@ class GARCHFit:
     @property
     def conditional_variance(self) -> pd.Series:
         """In-sample variance of each period."""
-        variance: pd.Series = (self._result.conditional_volatility / SCALE) ** 2
+        volatility = self._result.conditional_volatility / self._specification.scale
+        variance: pd.Series = volatility**2
         return variance.rename("variance")
 
     def forecast(
@@ -139,12 +143,12 @@ class GARCHFit:
         The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``.
         """
         columns = steps(positive_integer("horizon", horizon))
-        known = len(self._result.conditional_volatility)
+        known, unit = len(self._result.conditional_volatility), self._specification.scale**2
         if positive_integer("dates", dates) > known:
             raise ModelError(f"only {known} dates have a forecast")
         if not self._simulated(horizon):
             raw: pd.DataFrame = self._result.forecast(horizon=horizon, start=known - dates).variance
-            return (raw / SCALE**2).set_axis(columns, axis=1)
+            return (raw / unit).set_axis(columns, axis=1)
         draws = _shocks(
             seed,
             self.parameters.get("nu"),
@@ -156,7 +160,7 @@ class GARCHFit:
         # The conditional volatility of ``arch`` starts from a mean that includes the later returns.
         # Its forecasts of step 1 do not, and they are the variances of the next periods.
         first = self._result.forecast(horizon=1, start=known - dates - past).variance
-        table = self._simulate(first.to_numpy(), past, draws) / SCALE**2
+        table = self._simulate(first.to_numpy(), past, draws) / unit
         return pd.DataFrame(table, index=first.index[past:], columns=columns)
 
     def _simulate(self, first: np.ndarray, past: int, draws: np.ndarray) -> np.ndarray:
@@ -166,7 +170,7 @@ class GARCHFit:
         lags read these variances too. Every date uses the same shocks, so two dates only differ
         by what was known.
         """
-        raw = {str(key): float(value) for key, value in self._result.params.items()}
+        raw = _raw(self._result)
         alphas, gammas, betas = (_values(raw, name) for name in ("alpha", "gamma", "beta"))
         logarithmic, delta = self.kind == "egarch", raw.get("delta", 0.0)
 
@@ -361,12 +365,12 @@ def _shocks(seed: int, degrees: float | None, size: tuple[int, int]) -> np.ndarr
 def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     values = checked(returns, MINIMUM_RETURNS)
     name, kind = specification.name, specification.kind
+    mean = float(values.mean()) if specification.mean == "constant" else 0.0
+    scale = 1 / sqrt(float(((values - mean) ** 2).mean()))
+    specification = replace(specification, scale=scale)
     model = specification.on(values)
-    percent = values * SCALE
-    mean = float(percent.mean()) if specification.mean == "constant" else 0.0
-    variance = float(((percent - mean) ** 2).mean())
-    constant = -len(values) / 2 * (log(2 * pi * variance) + 1)
-    for start in (None, _second_start(specification, mean, variance)):
+    constant = -len(values) / 2 * (log(2 * pi) + 1)
+    for start in (None, _second_start(specification, mean * scale)):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             result = model.fit(
@@ -375,7 +379,7 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
                 starting_values=start,
                 options={"maxiter": MAXIMUM_ITERATIONS},
             )
-        raw = {str(key): float(value) for key, value in result.params.items()}
+        raw = _raw(result)
         flaw = _flaw(result, raw, kind, constant)
         if flaw is None:
             break
@@ -389,27 +393,31 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
             ModelWarning,
             stacklevel=3,
         )
+    likelihood = float(result.loglikelihood) + len(values) * log(scale)
     return GARCHFit(
         model=name,
         kind=kind,
         origin=values.index[-1],
-        parameters=MappingProxyType(_decimal(raw, kind)),
-        diagnostics=FitDiagnostics(persistence, float(result.loglikelihood), len(values)),
+        parameters=MappingProxyType(_decimal(raw, kind, scale)),
+        diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
         periods_per_year=annualisation(returns),
         _specification=specification,
         _result=result,
     )
 
 
-def _second_start(specification: _Specification, mean: float, variance: float) -> list[float]:
-    """Parameters to start again from, where a shock fades within days."""
+def _raw(result: Any) -> dict[str, float]:
+    """Parameters of the scaled returns."""
+    return {str(key): float(value) for key, value in result.params.items()}
+
+
+def _second_start(specification: _Specification, mean: float) -> list[float]:
+    """Parameters of returns with a variance of 1, where a shock fades within days."""
     p, o, q = specification.lags
     alpha, beta = 0.10, 0.50 if q else 0.0
-    egarch = specification.kind == "egarch"
-    omega = (1 - beta) * log(variance) if egarch else (1 - alpha - beta) * variance
     return [
         *([mean] if specification.mean == "constant" else []),
-        omega,
+        0.0 if specification.kind == "egarch" else 1 - alpha - beta,
         *[alpha / p] * p,
         *[0.0] * o,
         *[beta / q for _ in range(q)],
@@ -488,13 +496,13 @@ def _absolute_moment(power: float, degrees: float | None) -> float:
     return exp(power / 2 * log(degrees - 2) + ratio) / sqrt(pi)
 
 
-def _decimal(raw: dict[str, float], kind: Kind) -> dict[str, float]:
-    """Convert parameters estimated on percent returns to decimal returns."""
+def _decimal(raw: dict[str, float], kind: Kind, scale: float) -> dict[str, float]:
+    """Convert parameters estimated on returns times ``scale`` to decimal returns."""
     converted = dict(raw)
     if "mu" in converted:
-        converted["mu"] /= SCALE
+        converted["mu"] /= scale
     if kind == "egarch":
-        converted["omega"] -= (1 - sum(_values(raw, "beta"))) * log(SCALE**2)
+        converted["omega"] -= (1 - sum(_values(raw, "beta"))) * log(scale**2)
     else:
-        converted["omega"] /= SCALE ** raw.get("delta", 2.0)
+        converted["omega"] /= scale ** raw.get("delta", 2.0)
     return converted
