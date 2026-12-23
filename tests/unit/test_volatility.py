@@ -30,10 +30,10 @@ MODELS = [
     HistoricalVolatility(),
     EWMA(),
     GARCHModel(),
+    GARCHModel(distribution="t", match_variance=True),
     GJRGARCHModel(),
     EGARCHModel(),
     APARCHModel(),
-    GARCHModel(distribution="t", match_variance=True),
 ]
 
 
