@@ -16,6 +16,7 @@ from volatilitylab.regimes import RegimeModel, simulate_regimes
 from volatilitylab.volatility import EWMA, GARCHModel, HistoricalVolatility
 
 HORIZONS = (1, 5, 21)
+REFIT_EVERY = 250
 MODELS: list[VolatilityModel] = [GARCHModel(), HistoricalVolatility(), EWMA(), RegimeModel()]
 
 
@@ -54,7 +55,7 @@ def main() -> None:
     }
     tables = []
     for name, values in markets.items():
-        made = walk_forward(MODELS, values, horizon=max(HORIZONS), refit_every=250)
+        made = walk_forward(MODELS, values, horizon=max(HORIZONS), refit_every=REFIT_EVERY)
         table = score_table(made, horizons=HORIZONS)
         table.insert(0, "market", name)
         tables.append(table)
@@ -70,7 +71,7 @@ def main() -> None:
             "Each invented market is drawn once. Another seed gives other scores.",
         ],
         forecasts=walk_forward(
-            MODELS, two_regimes(3000, seed=1), horizon=max(HORIZONS), refit_every=63
+            MODELS, two_regimes(3000, seed=1), horizon=max(HORIZONS), refit_every=REFIT_EVERY
         ),
         horizons=HORIZONS,
         regimes=RegimeModel(),

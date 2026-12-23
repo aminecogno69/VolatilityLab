@@ -218,7 +218,7 @@ class TimeChart {
       const path = [];
       let pen = "M";
       for (let k = first; k <= last; k += 1) {
-        if (layer.values[k] === null || layer.values[k] === undefined) pen = "M";
+        if (layer.values[k] === null) pen = "M";
         else {
           const spot = `${this.x(dates[k]).toFixed(1)},${y(layer.values[k]).toFixed(1)}`;
           if (layer.kind === "stems") path.push(`M${this.x(dates[k]).toFixed(1)},${y(0)}L${spot}`);
@@ -269,7 +269,7 @@ class TimeChart {
     this.cross.setAttribute("x2", x);
     if (!active) return;
     const rows = this.layers
-      .filter((layer) => layer.name && (layer.shown ?? layer.values)[found] != null)
+      .filter((layer) => layer.name && (layer.shown ?? layer.values)[found] !== null)
       .map((layer) =>
         el(
           "div",
@@ -636,7 +636,7 @@ function gaps() {
       const lines = visible()
         .filter((name) => name !== study.reference)
         .map((name) => ({ kind: "line", name, colour: colour(name), values: all[name], digits: share ? 1 : 4 }));
-      const shown = lines.flatMap(({ values }) => values.filter((value, k) => value !== undefined && dates[k] >= state.range[0] && dates[k] <= state.range[1]));
+      const shown = lines.flatMap(({ values }) => values.filter((value, k) => value !== null && dates[k] >= state.range[0] && dates[k] <= state.range[1]));
       const low = shown.reduce((a, b) => Math.min(a, b), 0);
       const high = shown.reduce((a, b) => Math.max(a, b), 0);
       const room = 0.06 * (high - low) || 1;

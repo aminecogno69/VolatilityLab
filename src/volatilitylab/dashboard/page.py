@@ -164,13 +164,14 @@ def _study(
         raise ModelError(f"a page compares at most {MODELS} models, got {len(models)}")
     reference = _reference(forecasts, reference)
     periods = annualisation(forecasts.returns)
+    dates = forecasts.variance.index
     found = list(_evaluations(forecasts, horizons, measures))
     return {
-        "dates": _dates(forecasts.variance.index),
+        "dates": _dates(dates),
         "models": models,
         "reference": reference,
         "periods": periods,
-        "series": [_series(one, reference, periods or 1) for one in found],
+        "series": [_series(one, dates, reference, periods or 1) for one in found],
         "scores": _table(pd.DataFrame([row for one in found for row in _scores(one, reference)])),
     }
 
@@ -210,8 +211,8 @@ def _assumptions(forecasts: RollingForecasts | None, *, benchmark: bool) -> list
     ]
 
 
-def _series(found: Evaluation, reference: str, scale: int) -> Json:
-    """Volatilities in percent, and how the gap with the reference builds up."""
+def _series(found: Evaluation, dates: pd.Index, reference: str, scale: int) -> Json:
+    """Volatilities in percent, and how the gap with the reference builds up, on every date."""
     gaps = {}
     for loss in get_args(Loss):
         losses = found.losses(loss)
@@ -219,15 +220,17 @@ def _series(found: Evaluation, reference: str, scale: int) -> Json:
         if loss == "mse":
             gap *= 100 / losses[reference].mean()
         gaps[loss] = {
-            str(name): _numbers(values) for name, values in gap.items() if name != reference
+            str(name): _numbers(values)
+            for name, values in gap.reindex(dates).items()
+            if name != reference
         }
     return {
         "horizon": found.horizon,
         "measure": found.proxy,
-        "measured": _numbers(100 * (found.realized * scale) ** 0.5),
+        "measured": _numbers(100 * (found.realized.reindex(dates) * scale) ** 0.5),
         "forecasts": {
             str(name): _numbers(100 * (values * scale) ** 0.5)
-            for name, values in found.forecasts.items()
+            for name, values in found.forecasts.reindex(dates).items()
         },
         "gaps": gaps,
     }
