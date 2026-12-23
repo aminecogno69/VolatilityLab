@@ -45,7 +45,7 @@ FORECASTERS = {
 }
 # Share of the errors that remains after a day, by the time that they need to halve.
 REMAINS = {"7 days": 0.9, "23 days": 0.97, "69 days": 0.99, "139 days": 0.995, "231 days": 0.997}
-TABLE = ("7 days", "23 days", "69 days")
+LASTING = ("7 days", "23 days", "69 days")
 
 
 def simulate(
@@ -220,7 +220,7 @@ def main() -> None:
     """Simulate every setting, and print the tables."""
     cases, settings = list(product(SHOCKS, FORECASTERS)), list(product(SIZES, HORIZONS))
     jobs = [(*setting, *case) for case in cases for setting in settings]
-    usual, *longer = TABLE
+    usual, *longer = LASTING
     slow = [(*setting, *cases[0], halving) for halving in longer for setting in settings]
     with ProcessPoolExecutor() as pool:
         gaps = dict(zip(jobs, pool.map(alarms, *zip(*jobs, strict=True)), strict=True))

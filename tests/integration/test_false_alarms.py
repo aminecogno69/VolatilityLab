@@ -107,7 +107,7 @@ def test_the_docs_give_the_results_of_the_simulations(script: ModuleType) -> Non
         assert found["Cosines, as here"] == pytest.approx(float(text.strip("%")) / 100, abs=0.01)
     # The level that Holm's correction asks for the smallest of 30 p-values.
     assert 0.02 < found["Cosines, as here, at the level of 5% / 30"] < 0.1
-    assert list(lasting.index) == list(script.REMAINS)
+    assert list(lasting.index) == list(script.LASTING)
     assert list(lasting.iloc[0]) == list(alarms.iloc[0])
     found = script.alarms(365, 1, *cases[0].split(", "), "69 days")
     text = lasting.loc["69 days", "365, 1 day"]
