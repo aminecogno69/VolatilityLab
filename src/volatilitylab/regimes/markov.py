@@ -5,19 +5,26 @@ from __future__ import annotations
 import warnings
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
-from math import exp, log, pi
+from math import exp, log
 from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import Bounds, minimize
-from scipy.special import softmax
+from scipy.special import digamma, softmax
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
-from volatilitylab.regimes.chain import Filtered, Parameters, Smoothed, run_filter, smooth
+from volatilitylab.regimes.chain import (
+    Filtered,
+    Parameters,
+    Smoothed,
+    run_filter,
+    smooth,
+    weight,
+)
 
 NAMES = {
     2: ("low", "high"),
@@ -28,14 +35,18 @@ MINIMUM_RETURNS = 100  # for each regime
 # The search starts from regimes whose variances differ by these ratios, and that last more or less.
 SPREADS = (3.0, 10.0, 40.0)
 STAYS = (0.6, 0.9, 0.98)
+START_NU = 6.0
 FIRST_STEPS = 10
 FINALISTS = 5
 # The likelihood of returns that repeat one value is infinite in a regime that never moves.
 SMALLEST_VARIANCE = 1e-6
 LARGEST_LOGIT = 20.0
 STEEP = 0.1
+# The limits of the arch package. A Student t has no variance below 2, and is almost normal at 500.
+SMALLEST_NU, LARGEST_NU = 2.05, 500.0
 
 Mean = Literal["constant", "zero"]
+Distribution = Literal["normal", "t"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,8 +54,9 @@ class RegimeDiagnostics:
     """Quality of an estimation.
 
     ``bic`` compares numbers of regimes on the same returns, the lower the better, and
-    ``constant_bic`` is the one of a constant variance. ``persistence`` is the share of the gap
-    with the long-run variance that remains one period later.
+    ``constant_bic`` is the one of a constant variance with the same kind of shocks.
+    ``persistence`` is the share of the gap with the long-run variance that remains one period
+    later.
     """
 
     persistence: float
@@ -141,6 +153,7 @@ class RegimeFit:
             np.array([self.parameters["mu"]]),
             self.regimes["variance"].to_numpy()[None],
             self.transitions.to_numpy()[None],
+            np.array([self.parameters["nu"]]) if "nu" in self.parameters else None,
         )
         return replace(
             self,
@@ -160,23 +173,28 @@ class RegimeFit:
 class RegimeModel:
     """Hidden Markov model of Hamilton (1989), whose regimes only differ by their variance.
 
-    Every return has the same mean and normal shocks. The probability to change regime only
+    Every return has the same mean. The shocks are normal, or follow a Student t distribution with
+    the same degrees of freedom ``nu`` in every regime. The probability to change regime only
     depends on the regime of the day. ``regimes`` is 2, 3 or 4.
     """
 
     regimes: int = 2
     mean: Mean = "constant"
+    distribution: Distribution = "normal"
 
     def __post_init__(self) -> None:
         if self.regimes not in NAMES:
             raise ModelError(f"regimes must be 2, 3 or 4, got {self.regimes!r}")
         if self.mean not in ("constant", "zero"):
             raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
+        if self.distribution not in ("normal", "t"):
+            raise ModelError(f"distribution must be 'normal' or 't', got {self.distribution!r}")
 
     @property
     def name(self) -> str:
         """Name of this configuration."""
-        return f"HMM({self.regimes})" + (", zero mean" if self.mean == "zero" else "")
+        shocks = "-t" if self.distribution == "t" else ""
+        return f"HMM({self.regimes}){shocks}" + (", zero mean" if self.mean == "zero" else "")
 
     def fit(self, returns: pd.Series) -> RegimeFit:
         """Search the most likely regimes from several points."""
@@ -184,16 +202,18 @@ class RegimeModel:
         middle = float(values.mean()) if self.mean == "constant" else 0.0
         level = float(((values - middle) ** 2).mean())
         size, relative = len(values), ((values - middle) / level**0.5).to_numpy()
-        best = _search(relative, self.regimes, free=self.mean == "constant")
+        nu = START_NU if self.distribution == "t" else None
+        best = _search(relative, self.regimes, free=self.mean == "constant", nu=nu)
         if isinstance(best, str):
             raise ConvergenceError(f"{self.name} has no usable estimate: {best}")
 
         found = run_filter(relative, best)
         past = smooth(found, best.moves)
         likelihood = float(found.log_likelihood[0]) - size / 2 * log(level)
-        free = int(self.mean == "constant")
-        constant = size * (log(2 * pi * level) + 1) + (1 + free) * log(size)
-        bic = -2 * likelihood + (self.regimes**2 + free) * log(size)
+        alone = _climb(relative, _alone(nu), free=self.mean == "constant").log_likelihood
+        others = (self.mean == "constant") + (self.distribution == "t")
+        constant = -2 * alone + size * log(level) + (1 + others) * log(size)
+        bic = -2 * likelihood + (self.regimes**2 + others) * log(size)
         if bic >= constant:
             warnings.warn(
                 f"{self.name}: a constant variance explains these returns as well",
@@ -216,6 +236,7 @@ class RegimeModel:
                         for i, start in enumerate(names)
                         for j, end in enumerate(names)
                     },
+                    **({} if best.nu is None else {"nu": float(best.nu[0])}),
                 }
             ),
             regimes=table,
@@ -291,29 +312,31 @@ class _Peak(NamedTuple):
     """What one more standard error of a parameter would add to the log-likelihood."""
 
 
-def _search(values: np.ndarray, regimes: int, *, free: bool) -> Parameters | str:
+def _search(
+    values: np.ndarray, regimes: int, *, free: bool, nu: float | None = None
+) -> Parameters | str:
     """Return the most likely parameters, or what is wrong with every estimate.
 
     The likelihood has several peaks. A few steps from each start show which ones are promising.
     """
-    given = _starts(regimes)
+    given = _starts(regimes, nu=nu)
     for _ in range(FIRST_STEPS):
         given = _better(values, given, free=free)
     promising = np.argsort(-run_filter(values, given).log_likelihood)[:FINALISTS]
-    peaks = [
-        _climb(values, Parameters(*(part[[start]] for part in given)), free=free)
-        for start in promising
-    ]
+    peaks = [_climb(values, given.take([start]), free=free) for start in promising]
     flaws = [_flaw(peak) for peak in peaks]
     usable = [peak for peak, flaw in zip(peaks, flaws, strict=True) if flaw is None]
     if not usable:
         return next(flaw for flaw in flaws if flaw)
     best = max(usable, key=lambda peak: peak.log_likelihood).given
+    if best.nu is not None and best.nu[0] < 1.001 * SMALLEST_NU:
+        return "the shocks are so extreme that they have no variance"
     order = np.argsort(best.variances[0])
-    return Parameters(best.mean, best.variances[:, order], best.moves[:, order][:, :, order])
+    moves = best.moves[:, order][:, :, order]
+    return best._replace(variances=best.variances[:, order], moves=moves)
 
 
-def _starts(regimes: int) -> Parameters:
+def _starts(regimes: int, *, nu: float | None = None) -> Parameters:
     """Parameters to start from, for values with a mean of 0 and a variance of 1."""
     variances, moves = [], []
     for spread in SPREADS:
@@ -322,22 +345,34 @@ def _starts(regimes: int) -> Parameters:
             variances.append(row / row.mean())
             leave = np.full((regimes, regimes), (1 - stay) / (regimes - 1))
             moves.append(leave + np.eye(regimes) * (stay - leave[0, 0]))
-    return Parameters(np.zeros(len(moves)), np.array(variances), np.array(moves))
+    every = None if nu is None else np.full(len(moves), nu)
+    return Parameters(np.zeros(len(moves)), np.array(variances), np.array(moves), every)
+
+
+def _alone(nu: float | None) -> Parameters:
+    """One regime: a constant variance."""
+    every = None if nu is None else np.array([nu])
+    return Parameters(np.zeros(1), np.ones((1, 1)), np.ones((1, 1, 1)), every)
 
 
 def _better(values: np.ndarray, given: Parameters, *, free: bool) -> Parameters:
-    """One step of the algorithm of Baum and Welch, which never lowers the likelihood."""
+    """One step of the algorithm of Baum and Welch, which never lowers the likelihood.
+
+    The degrees of freedom of the shocks stay the same.
+    """
     past = smooth(run_filter(values, given), given.moves)
-    weights = past.probabilities / given.variances
+    squares = (values[:, None, None] - given.mean[:, None]) ** 2 / given.variances
+    weights = past.probabilities * weight(squares, given.nu)
     mean = given.mean
     if free:
-        mean = np.einsum("tsk,t->s", weights, values) / weights.sum((0, 2))
-    squares = (values[:, None] - mean) ** 2
-    variances = np.einsum("tsk,ts->sk", past.probabilities, squares) / past.probabilities.sum(0)
-    return Parameters(
-        mean,
-        np.maximum(variances, SMALLEST_VARIANCE),
-        past.moves / past.moves.sum(-1, keepdims=True),
+        pulls = weights / given.variances
+        mean = np.einsum("tsk,t->s", pulls, values) / pulls.sum((0, 2))
+    gaps = (values[:, None] - mean) ** 2
+    variances = np.einsum("tsk,ts->sk", weights, gaps) / past.probabilities.sum(0)
+    return given._replace(
+        mean=mean,
+        variances=np.maximum(variances, SMALLEST_VARIANCE),
+        moves=past.moves / past.moves.sum(-1, keepdims=True),
     )
 
 
@@ -346,9 +381,11 @@ def _climb(values: np.ndarray, given: Parameters, *, free: bool) -> _Peak:
 
     Each parameter moves in units of its rough standard error, which makes the search faster.
     """
-    regimes, size = given.variances.size, len(values)
+    regimes, size, student = given.variances.size, len(values), given.nu is not None
     logits = np.log(np.maximum(given.moves, exp(-LARGEST_LOGIT)))
-    first = np.concatenate([given.mean, np.log(given.variances[0]), logits.ravel()])
+    room = [] if given.nu is None else [log(given.nu[0] - 2)]
+    first = np.concatenate([given.mean, np.log(given.variances[0]), logits.ravel(), room])
+    last = 1 + regimes + regimes**2
     past = smooth(run_filter(values, given), given.moves)
     periods, left = past.probabilities[:, 0].sum(0), past.moves[0].sum(1, keepdims=True)
     information = np.concatenate(
@@ -356,32 +393,40 @@ def _climb(values: np.ndarray, given: Parameters, *, free: bool) -> _Peak:
             [(periods / given.variances[0]).sum()],
             periods / 2,
             (left * given.moves[0] * (1 - given.moves[0])).ravel(),
+            [size / 40] * student,
         ]
     )
     unit = 1 / np.sqrt(np.maximum(information, 1))
 
     def at(steps: np.ndarray) -> Parameters:
         point = first + steps * unit
-        moves = softmax(point[1 + regimes :].reshape(1, regimes, regimes), axis=-1)
-        return Parameters(point[:1], np.exp(point[None, 1 : 1 + regimes]), moves)
+        moves = softmax(point[1 + regimes : last].reshape(1, regimes, regimes), axis=-1)
+        nu = 2 + np.exp(point[last:]) if student else None
+        return Parameters(point[:1], np.exp(point[None, 1 : 1 + regimes]), moves, nu)
 
     def objective(steps: np.ndarray) -> tuple[float, np.ndarray]:
         here = at(steps)
         found = run_filter(values, here)
         past = smooth(found, here.moves)
-        weights, gaps = past.probabilities[:, 0], values[:, None] - here.mean
-        slope = np.concatenate(
-            [
-                [(weights * gaps / here.variances).sum()],
-                (weights * (gaps**2 / here.variances - 1)).sum(0) / 2,
-                (past.moves - here.moves * past.moves.sum(-1, keepdims=True)).ravel(),
-            ]
-        )
-        return -float(found.log_likelihood[0]) / size, -slope * unit / size
+        chances, gaps = past.probabilities[:, 0], values[:, None] - here.mean
+        squares = gaps**2 / here.variances
+        weights = chances * weight(squares, here.nu)
+        slope = [
+            [(weights * gaps / here.variances).sum()],
+            (weights * squares - chances).sum(0) / 2,
+            (past.moves - here.moves * past.moves.sum(-1, keepdims=True)).ravel(),
+        ]
+        if here.nu is not None:
+            nu, room = here.nu, here.nu - 2
+            level = size * (room * (digamma((nu + 1) / 2) - digamma(nu / 2)) - 1)
+            tails = (weights * squares - room * chances * np.log1p(squares / room)).sum()
+            slope.append((level + tails) / 2)
+        return -float(found.log_likelihood[0]) / size, -np.concatenate(slope) * unit / size
 
     low, high = np.full((2, len(first)), [[-np.inf], [np.inf]])
     low[1 : 1 + regimes], high[1 : 1 + regimes] = log(SMALLEST_VARIANCE), 2 * log(np.ptp(values))
-    low[1 + regimes :], high[1 + regimes :] = -LARGEST_LOGIT, LARGEST_LOGIT
+    low[1 + regimes : last], high[1 + regimes : last] = -LARGEST_LOGIT, LARGEST_LOGIT
+    low[last:], high[last:] = log(SMALLEST_NU - 2), log(LARGEST_NU - 2)
     if not free:
         low[0] = high[0] = 0
     result = minimize(
@@ -392,8 +437,12 @@ def _climb(values: np.ndarray, given: Parameters, *, free: bool) -> _Peak:
         bounds=Bounds((low - first) / unit, (high - first) / unit),
         options={"maxiter": 1000, "ftol": 1e-11, "gtol": 1e-6},
     )
-    slopes = np.abs(result.jac if free else result.jac[1:])
-    return _Peak(at(result.x), -float(result.fun) * size, float(slopes.max()) * size)
+    peak, slopes = at(result.x), np.abs(result.jac)
+    if not free:
+        slopes[0] = 0
+    if peak.nu is not None and not 1.001 * SMALLEST_NU < peak.nu[0] < 0.999 * LARGEST_NU:
+        slopes[last] = 0
+    return _Peak(peak, -float(result.fun) * size, float(slopes.max()) * size)
 
 
 def _flaw(peak: _Peak) -> str | None:
