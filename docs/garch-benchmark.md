@@ -115,7 +115,9 @@ No market data is distributed here, only statistics about it.
 
 Until version 0.2.0, this page also had bitcoin, where no model beat GARCH(1,1) with QLIKE. It was
 removed because its source, Coin Metrics, excludes commercial use, while the licence of VolatilityLab
-allows it.
+allows it. Bitcoin now has
+[its own benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md),
+on other prices.
 
 ## Limits
 

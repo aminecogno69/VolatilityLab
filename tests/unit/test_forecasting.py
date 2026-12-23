@@ -76,6 +76,44 @@ def test_the_same_forecasts_serve_shorter_horizons_and_other_proxies(asymmetric)
         longest.evaluate(horizon=4)
 
 
+@pytest.mark.parametrize("expanding", [True, False])
+@pytest.mark.parametrize("horizon", [1, 3])
+def test_a_proxy_gets_the_level_of_the_returns_that_each_forecast_could_use(
+    horizon: int, expanding: bool
+) -> None:
+    returns = series()
+    proxy = ((returns**2 + 1e-4) * np.linspace(1, 3, len(returns))).rename("biased")
+    forecasts = walk_forward([EWMA()], returns, horizon=3, train_size=30, expanding=expanding)
+    result = forecasts.evaluate(proxy, horizon=horizon, rescale=True)
+    assert result.proxy == "biased, rescaled before each forecast"
+    plain = forecasts.evaluate(proxy, horizon=horizon)
+    pd.testing.assert_frame_equal(result.forecasts, plain.forecasts)
+    assert result.realized.index.equals(plain.realized.index)
+
+    squares, values = (returns**2).to_list(), proxy.to_list()
+    for known, value in enumerate(result.realized, start=30):
+        used = slice(0 if expanding else known - 30, known)
+        factor = math.fsum(squares[used]) / math.fsum(values[used])
+        happened = math.fsum(values[known : known + horizon]) / horizon
+        assert value == pytest.approx(factor * happened, rel=1e-12)
+
+
+@pytest.mark.parametrize("expanding", [True, False])
+def test_later_prices_never_change_a_rescaled_comparison(expanding: bool) -> None:
+    returns = series()
+    proxy = (returns**2 + 1e-4).rename("biased")
+    later = returns.index >= "2024-02-15"  # the 46th date
+    runs = []
+    for factor in (1, 5):
+        changed, measure = returns.mask(later, returns * factor), proxy.mask(later, proxy * factor)
+        forecasts = walk_forward([EWMA()], changed, horizon=3, train_size=30, expanding=expanding)
+        runs.append(forecasts.evaluate(measure, rescale=True))
+    first, second = (run.between(end="2024-02-11") for run in runs)
+    assert len(first.realized) == 13
+    pd.testing.assert_frame_equal(first.losses(), second.losses(), check_exact=True)
+    assert runs[0].realized["2024-02-12"] != runs[1].realized["2024-02-12"]
+
+
 def test_a_period_keeps_the_forecasts_made_in_it() -> None:
     result = walk_forward([EWMA(), HistoricalVolatility(5)], series(), train_size=30).evaluate()
     part = result.between("2024-02-05", "2024-02-10")
@@ -263,14 +301,35 @@ def test_a_tiny_probability_is_not_shown_as_zero(gap: float, text: str) -> None:
     assert text in str(diebold_mariano(first + gap, second))
 
 
-def test_diebold_mariano_needs_enough_different_losses() -> None:
+def test_diebold_mariano_needs_enough_finite_losses() -> None:
     losses = np.arange(100.0)
     with pytest.raises(ModelError, match="too few"):
         diebold_mariano(losses, losses + 1, horizon=21)
-    with pytest.raises(ModelError, match="same losses"):
-        diebold_mariano(losses, losses)
     with pytest.raises(ModelError, match="finite"):
         diebold_mariano(losses, np.where(losses == 3, np.nan, losses))
+
+
+def test_identical_models_have_no_gap() -> None:
+    """Boosted trees that find nothing give the forecasts of their base model."""
+    losses = np.random.default_rng(9).gamma(2, size=400)
+    test = diebold_mariano(losses, losses, horizon=5)
+    assert (test.mean_difference, test.statistic, test.p_value) == (0, 0, 1)
+    chosen = model_confidence_set(pd.DataFrame({"A": losses, "B": losses}), horizon=5)
+    assert chosen.p_values == {"A": 1, "B": 1}
+
+
+def test_identical_models_stay_or_leave_the_confidence_set_together() -> None:
+    noise = np.random.default_rng(8).standard_normal((400, 3))
+    losses = pd.DataFrame(noise + np.array([0, 0.1, 0.5]), columns=list("ABC"))
+    alone = model_confidence_set(losses, simulations=50_000)
+    more = losses.assign(D=losses["A"], E=losses["B"], F=losses["C"])
+    chosen = model_confidence_set(more, simulations=50_000)
+    assert 0.1 < alone.p_values["B"] < 0.3
+    assert alone.models == ("A", "B")
+    assert set(chosen.models) == set("ABDE")
+    for name, twin in zip("ABC", "DEF", strict=True):
+        assert chosen.p_values[name] == chosen.p_values[twin]
+        assert chosen.p_values[name] == pytest.approx(alone.p_values[name], abs=0.01)
 
 
 def test_the_confidence_set_of_two_models_is_the_diebold_mariano_test() -> None:
@@ -323,12 +382,10 @@ def test_the_confidence_set_starts_with_the_best_model() -> None:
     assert model_confidence_set(losses[["D"]]).models == ("D",)
 
 
-def test_the_confidence_set_needs_different_losses() -> None:
+def test_the_confidence_set_needs_enough_finite_losses() -> None:
     losses = pd.DataFrame(np.random.default_rng(8).standard_normal((100, 3)), columns=list("ABC"))
     with pytest.raises(ModelError, match="too few"):
         model_confidence_set(losses, horizon=21)
-    with pytest.raises(ModelError, match="same losses"):
-        model_confidence_set(losses.assign(D=losses["A"]))
     with pytest.raises(ModelError, match="finite"):
         model_confidence_set(losses.mask(losses > 2))
     with pytest.raises(ModelError, match="level"):

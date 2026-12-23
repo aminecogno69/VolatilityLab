@@ -4,12 +4,19 @@ The API can change between minor versions until 1.0.
 
 ## 0.3.0 (unreleased)
 
+- A benchmark of GARCH, HAR and boosted trees on the 5-minute prices of bitcoin. The results are in
+  `benchmarks/bitcoin`, under their own licence, CC BY-SA 4.0.
 - `IntradayData` reads intraday prices from CSV, Parquet or pandas, cuts them into the sessions of a
   calendar, and reports the sessions that are incomplete or doubtful.
 - `realized_variance` measures the variance of each session from these prices.
 - `RealizedMeasures` reads daily variances that were measured elsewhere, from your own files.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
+- `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the
+  returns known before each forecast. `rescaled` uses one factor for every date.
+- The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
+  boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
+  the small sample correction of the test, and how often it finds a gap that does not exist.
 - `BoostedModel` corrects the forecasts of another model with decision trees, and `effect` shows what
   they learned. It needs the new extra `volatilitylab[ml]`.
 - EGARCH and APARCH with several lags no longer use the mean of later returns when `rolling_forecast`
