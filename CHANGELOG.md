@@ -14,6 +14,8 @@ The API can change between minor versions until 1.0.
   range.
 - `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the
   returns known before each forecast. `rescaled` uses one factor for every date.
+- The accuracy tests give an answer when two models are almost the same. A gap that never changes is
+  clear, and a tiny one no longer makes the confidence set drop the better model.
 - The Diebold-Mariano test and the confidence set accept models that make the same forecasts, such as
   boosted trees that find nothing to correct. The documentation gives the kernel, the bandwidth and
   the small sample correction of the test, and how often it finds a gap that does not exist.
