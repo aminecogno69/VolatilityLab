@@ -297,9 +297,9 @@ places at a time, then in all of them. The change of the gap shows the effect of
 share of the forecasts that read a suspect day there. Effects do not add up. The opens and the closes
 stay as they are, so the references do not move. This describes, it decides nothing.
 
-On invented prices, one wrong minute among three currencies (seed 0, latent world) moves the gap with `GARCH(1,1)` at one
-session by 0.029 through the estimations and 0.028 through the inputs, as much as many real gains.
-Through the target it moves the gap with the daily HAR by 1.5.
+On invented prices (`synthetic FOLDER --seed 1`), one wrong minute on one of three currencies moves the
+gap with `GARCH(1,1)` at one session by 0.029 through the estimations and 0.028 through the inputs, as
+much as many real gains. Through the target it moves the gap with the daily HAR by 1.5.
 
 ## 9. Limits
 
