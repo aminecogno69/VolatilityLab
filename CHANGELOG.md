@@ -15,8 +15,9 @@ The API can change between minor versions until 1.0.
 - `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to
   show when `RegimeModel` finds the right regimes, and when it does not.
 - `write_dashboard` puts a study in one HTML page that works offline: forecasts, scores, regimes,
-  assumptions and limits. It also explores the scores of a benchmark. `python -m volatilitylab.dashboard`
-  writes a demonstration.
+  assumptions and limits. `rescale=True` gives a measure, such as the variance of 5-minute prices, the
+  level of the squared returns, with past data only. The page also explores the scores of a benchmark.
+  `python -m volatilitylab.dashboard` writes a demonstration.
 - `HARModel` forecasts volatility from a measured variance, such as a realized variance or a daily
   range.
 - `evaluate(proxy, rescale=True)` gives a proxy the level of the squared returns, and only uses the

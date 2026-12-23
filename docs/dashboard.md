@@ -52,12 +52,40 @@ A page needs a title, a source and at least one limit. The limits stand next to 
 - A click on a name hides or shows the model.
 - **Download these values** gives a CSV file of what the chart shows.
 
-The first model is the reference, unless you name another one with `reference`. `measures` replaces the
-squared returns with another [proxy](comparison.md), such as a realized variance.
+The first model is the reference, unless you name another one with `reference`.
 
 The page estimates the regimes itself, on the same dates and samples as the forecasts. So it cannot show
 a probability that uses later returns as if it had been known. A box shows the probability with
 hindsight too, and it is not ticked at first.
+
+## Compare on a more precise measure
+
+Squared returns are right on average but very noisy, so a real gap can stay hidden. `measures` takes other
+[proxies](comparison.md#the-proxy), and a menu goes from one to the next:
+
+```python
+from volatilitylab.forecasting import range_variance, squared_returns
+
+data = load_sample()
+
+write_dashboard(
+    "measures.html",
+    title="Three models, with two measures of the variance",
+    source="The sample of VolatilityLab, which is a simulated GARCH process.",
+    limits=["This is not a real asset."],
+    forecasts=forecasts,
+    measures=[squared_returns(data.returns), range_variance(data)],
+    rescale=True,
+)
+```
+
+A precise measure often misses a part of the variance, such as the night for 5-minute prices. It then
+favours the models that are too low. `rescale=True` gives it the level of the squared returns, as `evaluate`
+does. Each forecast has its own factor, which only uses the returns known on its date, so a later price never
+changes an earlier score. The page names the measures that are rescaled, and says how in its assumptions.
+
+Start with the squared returns, which need no factor. A gap that only a rescaled measure shows also depends
+on this factor.
 
 ## Explore a benchmark
 
