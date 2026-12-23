@@ -55,7 +55,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv build
-      - name: Install the wheel alone, then run the README and the demonstration
+      - name: Install the wheel alone, then run the README
         run: |
           uv venv --no-project /tmp/clean
           uv pip install --python /tmp/clean/bin/python dist/*.whl
