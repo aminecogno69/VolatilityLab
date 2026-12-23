@@ -1,15 +1,18 @@
 """How often would the multi-asset study claim a gain that does not exist, and miss a real one?
 
-    uv run experiments/volatility_forecasting/intraday_false_alarms.py [--markets 1000] [--jobs 4]
+    uv run experiments/volatility_forecasting/intraday_false_alarms.py > intraday_simulations.md
 
 It invents classes of correlated assets, their measures, and forecasters of a known quality. The
 whole procedure of intraday_study.py then runs on them: both analyses, both references, both tests,
 the correction of Holm, every check that decides, and the conclusions. Only the estimation of the
-models is skipped: each forecaster multiplies the best forecast by the exponential of an error.
-intraday_protocol.md explains the results. It takes about half an hour and downloads nothing.
+models is skipped: each forecaster multiplies the best forecast by the exponential of an error. One
+case uses HAR and GARCH(1,1) themselves, with good parameters, on markets whose level changes.
+intraday_simulations.md holds the results, and intraday_protocol.md explains them. It takes about
+two hours on four cores and downloads nothing.
 """
 
 import argparse
+import functools
 import sys
 from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -19,6 +22,7 @@ from itertools import product
 import numpy as np
 import numpy.typing as npt
 import pandas as pd
+import scipy.optimize
 import scipy.signal
 import scipy.stats
 from false_alarms import ARCH, FREEDOM, GARCH, REMAINS
@@ -55,7 +59,7 @@ from volatilitylab.forecasting import diebold_mariano
 
 FloatArray = npt.NDArray[np.float64]
 
-BATCH, WARM_UP = 25, 300
+BATCH, WARM_UP, HISTORY = 25, 300, 1000
 # Number of assets and of forecasts of each class, close to the public description of the archive.
 SIZES = dict(zip(CLASSES, ((40, 1970), (5, 3430), (4, 3400)), strict=True))
 # Noise of each daily measure, as a standard deviation of its logarithm.
@@ -74,6 +78,7 @@ LOW, NOISY, NOISIER = (-0.31266, 0.1), (0.06125, 0.35), (0.08625, 0.4153)  # 0.0
 # variance of the day sees them. None: the variance of a day is known the evening before.
 PLAUSIBLE, EXTREME = 6.0, FREEDOM
 MEMORY = REMAINS | {"139 days": 0.995, "277 days": 0.9975}  # share of an error left after a day
+LIMITS = (0.2, 0.3, 0.4, 0.5)  # thresholds that were tried for LASTING
 MODELS = (INTRADAY, *REFERENCES, *OTHER_INPUTS)
 
 
@@ -96,6 +101,7 @@ CASES = {
     "Beats the daily HAR, ties with GARCH": Case((BETTER, BETTER, USUAL), equal=(0,)),
     # The next ones look for the limits. A model that already beats GARCH only has to be lucky once.
     "Hard: ties with the daily HAR, 139 days": Case((BETTER, USUAL, BETTER), "139 days", **ONE),
+    "Hard: ties with the daily HAR, 277 days": Case((BETTER, USUAL, BETTER), "277 days", **ONE),
     "Hard: ties with the daily HAR, 7 and 277 days": Case(
         (BETTER, USUAL, BETTER), "7 days", slow=0.5, **ONE
     ),
@@ -110,6 +116,7 @@ CASES = {
     ),
     "Real gain of 0.010": Case(((0.035, 0.2646), USUAL, USUAL)),
     "Real gain of 0.025": Case((BETTER, USUAL, USUAL)),
+    "Real gain of 0.025, 7 and 277 days": Case((BETTER, USUAL, USUAL), "7 days", slow=0.5),
     "Real gain of 0.050": Case((BETTER, WORST, WORST)),
     "Real gain of 0.050, extreme days": Case((BETTER, WORST, WORST), freedom=EXTREME),
 }
@@ -119,6 +126,20 @@ SETTINGS: list[Setting] = [
     # The suspect days only make a claim rarer, so they are tried at one correlation.
     *((case, 0.5, True) for case in CASES if case.startswith(("Beats GARCH", "Real"))),
 ]
+# Real models instead of errors, on markets whose level of variance changes every 500 days.
+MODELLED = "Hard: usual models, ties with GARCH, level that changes"
+CASES[MODELLED] = Case((), equal=(0,))
+# The same bias as above, at a more usual size.
+BIASED = {
+    "Hard: ties with the daily HAR, 10% too low": Case(
+        ((-0.10536, 0.1), (0.03631, 0.26948), (0.01131, 0.15041)), **ONE
+    ),
+    "Hard: ties with the daily HAR, extreme days, 10% too low": Case(
+        ((-0.10536, 0.1), (0.03631, 0.26948), (0.01131, 0.15041)), freedom=EXTREME, **ONE
+    ),
+}
+CASES |= BIASED
+SETTINGS += list(product((MODELLED, *BIASED), (0.0, 0.5, 0.9), (False,)))
 
 
 def draws(rng: np.random.Generator, shape: tuple[int, ...], shared: float) -> FloatArray:
@@ -209,13 +230,118 @@ class Market(Panel):
         return pd.Series(values.sum(axis=0), self.days).dropna()
 
 
-def markets(name: str, setting: Setting, seed: int) -> list[Market]:
-    """The class in each market of a batch."""
-    case, shared, suspect = CASES[setting[0]], setting[1], setting[2]
+def past_mean(values: FloatArray, days: int) -> FloatArray:
+    """Mean of the last days, on each evening after the first ``HISTORY`` ones."""
+    total = np.concatenate([np.zeros((1, *values.shape[1:])), values.cumsum(axis=0)])
+    found: FloatArray = (total[HISTORY:-1] - total[HISTORY - days : -1 - days]) / days
+    return found
+
+
+def drifting(
+    rng: np.random.Generator, shape: tuple[int, ...], shared: float
+) -> tuple[FloatArray, FloatArray]:
+    """Variance and squared return of each day, for a class whose level sometimes changes.
+
+    The level is common to the assets (last axis), and changes every 500 days on average.
+    """
+    surprise = surprises(draws(rng, shape, shared), PLAUSIBLE)
+    shocks = surprise * draws(rng, shape, shared) ** 2
+    fresh = np.exp(0.6 * rng.standard_normal(shape[:2]) - 0.18)
+    changes = rng.random(shape[:2]) < 1 / 500
+    state, level = np.ones(shape[1:]), fresh[0]
+    variance = np.empty(shape)
+    for day in range(shape[0]):
+        level = np.where(changes[day], fresh[day], level)
+        variance[day] = level[:, None] * state
+        state = 0.02 + state * (0.08 * shocks[day] + 0.90)
+    return variance * surprise, variance * shocks
+
+
+def by_model(squares: FloatArray, measure: FloatArray, horizon: int) -> tuple[FloatArray, ...]:
+    """Forecasts of HAR on a measure, of GARCH(1,1) and of HAR on squared returns, then the mean.
+
+    The first two have good parameters, and the level of GARCH is the mean of the last returns.
+    """
+
+    def har(values: FloatArray) -> FloatArray:
+        found: FloatArray = (
+            0.3 * past_mean(values, 1) + 0.4 * past_mean(values, 5) + 0.3 * past_mean(values, 22)
+        )
+        return found
+
+    usual = past_mean(squares, HISTORY)
+    garch = scipy.signal.lfilter([1.0], [1.0, -0.90], squares, axis=0)[HISTORY - 1 : -1]
+    garch = 0.08 * garch + 0.2 * usual
+    fall = (0.98 ** np.arange(horizon)).mean()
+    return har(measure), usual + fall * (garch - usual), har(squares), usual
+
+
+def closer(forecasts: FloatArray, usual: FloatArray, weight: float) -> FloatArray:
+    """Forecasts that move a share of the way to the usual level."""
+    found: FloatArray = forecasts ** (1 - weight) * usual**weight
+    return found
+
+
+@functools.cache
+def blends(horizon: int) -> tuple[float, float]:
+    """Weights of the usual level, for HAR and GARCH(1,1), that make both equally good.
+
+    Only the better one moves. The expected losses come from 5,000 other markets, 1,000 at a time.
+    """
+    rng, noise, parts = np.random.default_rng([horizon, 7]), NOISES["rv5_ss"], []
+    for _ in range(5):
+        precise, squares = drifting(rng, (HISTORY + 4000, 1000, 1), 0.0)
+        measure = precise * np.exp(noise * rng.standard_normal(precise.shape) - noise**2 / 2)
+        total = np.concatenate([np.zeros((1, 1000, 1)), precise[HISTORY:].cumsum(axis=0)])
+        realized = (total[horizon:] - total[:-horizon]) / horizon
+        # Neighbouring days say almost the same, so one in five is enough.
+        parts.append([one[: len(realized) : 5] for one in by_model(squares, measure, horizon)])
+        parts[-1].append(realized[::5])
+    har, garch, _, usual, realized = (
+        np.concatenate(one, axis=1) for one in zip(*parts, strict=True)
+    )
+
+    def loss(forecasts: FloatArray) -> float:
+        return float((np.log(forecasts) + realized / forecasts).mean())
+
+    losses = loss(har), loss(garch)
+    better = har if losses[0] < losses[1] else garch
+    weight = scipy.optimize.brentq(
+        lambda share: loss(closer(better, usual, share)) - max(losses), 0, 1, xtol=1e-4
+    )
+    return (weight, 0.0) if better is har else (0.0, weight)
+
+
+# Measures of each day, then forecasts by horizon and model: dates, markets, assets.
+World = tuple[dict[str, FloatArray], dict[int, dict[str, FloatArray]]]
+
+
+def usual_models(rng: np.random.Generator, name: str, shared: float) -> World:
+    """A market whose level changes, and real models. HAR and GARCH are equally good."""
     assets, dates = SIZES[name]
-    rng = np.random.default_rng([seed, CLASSES.index(name), SETTINGS.index(setting)])
-    longest = max(HORIZONS)
-    size = dates + longest
+    size = dates + max(HORIZONS)
+    precise, squares = drifting(rng, (HISTORY + size, BATCH, assets), shared)
+    measures = {
+        target: precise * np.exp(noise * rng.standard_normal(precise.shape) - noise**2 / 2)
+        for target, noise in NOISES.items()
+    }
+    forecasts = {}
+    for horizon in HORIZONS:
+        weights, table = blends(horizon), {}
+        for model, target in zip((INTRADAY, *OTHER_INPUTS), NOISES, strict=True):
+            har, garch, daily, usual = by_model(squares, measures[target], horizon)
+            table[model] = closer(har, usual, weights[0])
+            table |= dict(zip(REFERENCES, (closer(garch, usual, weights[1]), daily), strict=True))
+        # The forecast of row ``day`` reads the days before it. Its origin is one day earlier.
+        forecasts[horizon] = {model: one[1 : size + 1 - horizon] for model, one in table.items()}
+    measures[SQUARED] = squares
+    return {target: one[HISTORY:] for target, one in measures.items()}, forecasts
+
+
+def errors(rng: np.random.Generator, name: str, case: Case, shared: float) -> World:
+    """A GARCH(1,1) market, and forecasters that multiply its best forecast by an error."""
+    assets, dates = SIZES[name]
+    size = dates + max(HORIZONS)
     shape = (WARM_UP + size, BATCH, assets)
     shocks = draws(rng, shape, shared)
     surprise = surprises(draws(rng, shape, shared), case.freedom)
@@ -247,19 +373,33 @@ def markets(name: str, setting: Setting, seed: int) -> list[Market]:
         for target, noise in NOISES.items()
     }
     measures[SQUARED] = variance * shocks**2
-    whole = measures["rv5_ss"] + rng.chisquare(1, variance.shape) / 5  # a night of its own
+    forecasts = {}
+    for horizon in HORIZONS:
+        fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
+        # The variance of a session is known the evening before, so origins sit one session earlier.
+        best = (1 + fall * (variance[1:] - 1))[: size - horizon]
+        forecasts[horizon] = {model: best * factor[model][: size - horizon] for model in MODELS}
+    return measures, forecasts
+
+
+def markets(name: str, setting: Setting, seed: int) -> list[Market]:
+    """The class in each market of a batch."""
+    kind, shared, suspect = setting
+    assets, dates = SIZES[name]
+    size = dates + max(HORIZONS)
+    rng = np.random.default_rng([seed, CLASSES.index(name), SETTINGS.index(setting)])
+    if kind == MODELLED:
+        measures, forecasts = usual_models(rng, name, shared)
+    else:
+        measures, forecasts = errors(rng, name, CASES[kind], shared)
+    whole = measures["rv5_ss"] + rng.chisquare(1, (size, BATCH, assets)) / 5  # its own night
     days = pd.bdate_range("2012-01-02", periods=size)
     found = []
     for market in range(BATCH):
-        # The variance of a session is known the evening before, so origins sit one session earlier.
-        ahead = variance[1:, market]
-        table = {}
-        for horizon in HORIZONS:
-            fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
-            best = (1 + fall * (ahead - 1))[: size - horizon]
-            table[horizon] = {
-                model: best * factor[model][: size - horizon, market] for model in MODELS
-            }
+        table = {
+            horizon: {model: one[:, market] for model, one in models.items()}
+            for horizon, models in forecasts.items()
+        }
         measure = {target: one[:, market] for target, one in measures.items()}
         kept = {horizon: np.ones((size - horizon, assets)) for horizon in HORIZONS}
         clean = Market(
@@ -326,7 +466,7 @@ def usual(found: Market, horizon: int, reference: str) -> tuple[int, float]:
     return int(np.sign(test.mean_difference)), test.p_value
 
 
-def batch(setting: Setting, seed: int) -> list[dict[str, bool]]:
+def batch(setting: Setting, seed: int) -> list[dict[str, float]]:
     """What the study answers in each market of a batch, by step and by class and horizon."""
     classes = {name: markets(name, setting, seed) for name in CLASSES}
     # The single tests face a reference that is as good as the intraday model, if there is one.
@@ -348,8 +488,11 @@ def batch(setting: Setting, seed: int) -> list[dict[str, bool]]:
                 tables += [table, table.assign(scenario=FILTERED)]
         table = pd.concat(tables)
         first = table[table["scenario"] == MAIN].set_index(["class", "horizon", "reference"])
-        row: dict[str, bool] = {}
-        for answer in verdicts(table, pd.concat(checks)).itertuples():
+        row: dict[str, float] = {}
+        near = pd.concat(checks)
+        # The same answers without the criterion on the duration of the gaps.
+        others = verdicts(table.assign(memory=0.0), near)["conclusion"]
+        for answer, other in zip(verdicts(table, near).itertuples(), others, strict=True):
             name, horizon = answer._1, answer.horizon
             tests = [
                 Comparison(**first.loc[(name, horizon, other), list(Comparison.__annotations__)])
@@ -369,9 +512,11 @@ def batch(setting: Setting, seed: int) -> list[dict[str, bool]]:
                 "holm": answer.with_adjusted_p < LEVEL,
                 "analysis": answer.with_answer in (FRAGILE, ROBUST),
                 "gain": answer.conclusion in (FRAGILE, ROBUST),
+                "any duration": other in (FRAGILE, ROBUST),
             }
             steps |= {name: answer.conclusion == name for name in CONCLUSIONS}
-            row |= {f"{step}|{name}, {horizon}": bool(value) for step, value in steps.items()}
+            row |= {f"{step}|{name}, {horizon}": float(value) for step, value in steps.items()}
+            row[f"memory|{name}, {horizon}"] = max(test.memory or 0.0 for test in tests)
         rows.append(row)
     return rows
 
@@ -422,6 +567,21 @@ def ends(rows: pd.DataFrame) -> dict[str, str]:
     }
 
 
+def durations(rows: pd.DataFrame) -> dict[str, str]:
+    """A gain in at least one cell, and cells where the forecasts stay apart, by threshold."""
+
+    def cells(kind: str) -> FloatArray:
+        return rows[[name for name in rows if name.split("|")[0] == kind]].to_numpy()
+
+    found = {}
+    for limit in (*LIMITS, np.inf):
+        short = cells("memory") <= limit
+        gain = ((cells("any duration") > 0) & short).any(axis=1)
+        title = "No criterion" if np.isinf(limit) else f"{limit}"
+        found[title] = f"{gain.mean():.1%}, {1 - short.mean():.0%}"
+    return found
+
+
 def power(rows: pd.DataFrame) -> dict[str, str]:
     """Share of the markets with each conclusion, on average over the nine cells."""
     names = ("holm", "analysis", *CONCLUSIONS)
@@ -429,6 +589,47 @@ def power(rows: pd.DataFrame) -> dict[str, str]:
         end: f"{rows[[name for name in rows if name.split('|')[0] == end]].mean().mean():.1%}"
         for end in names
     }
+
+
+# Title and meaning of each table.
+TABLES = {
+    "steps": (
+        "Tests",
+        "Share of the markets where a test finds a gap, for either sign: mean, then highest value, "
+        "of the nine cells. The first four columns compare the intraday model with one reference, "
+        "one that is as good if there is any. The last two need the same sign against both "
+        "references, before the correction of Holm.",
+    ),
+    "ends": (
+        "Conclusions",
+        "Share of the markets where the whole procedure reaches a conclusion in at least one of "
+        "the nine cells, with its exact 95% interval.",
+    ),
+    "power": (
+        "Conclusions by cell",
+        "Mean share of the nine cells. `holm`: clear against both references after Holm. "
+        "`analysis`: gain in the main analysis alone. Then the seven conclusions.",
+    ),
+    "durations": (
+        "Threshold on lasting gaps",
+        "For each value of `LASTING`: share of the markets with a gain in at least one cell, then "
+        "share of the cells above the threshold.",
+    ),
+}
+
+
+def report(tables: dict[str, list[dict[str, str]]], number: int) -> str:
+    """The four tables as a Markdown page."""
+    parts = [
+        "# Simulations of the intraday study",
+        f"Printed by `intraday_false_alarms.py`, {number} markets for each line. Everything is "
+        "invented. In a situation that ties with a reference, a gain or a loss is false. "
+        "Section 7 of [intraday_protocol.md](intraday_protocol.md) explains the results.",
+    ]
+    for key, table in tables.items():
+        title, meaning = TABLES[key]
+        parts += [f"## {title}", meaning, markdown(pd.DataFrame(table))]
+    return "\n\n".join(parts)
 
 
 def main(arguments: Sequence[str] | None = None) -> None:
@@ -439,7 +640,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     parser.add_argument("--settings", type=int, nargs="*", help="positions, all by default")
     options = parser.parse_args(arguments)
     chosen = SETTINGS if options.settings is None else [SETTINGS[n] for n in options.settings]
-    tables: dict[str, list[dict[str, str]]] = {"steps": [], "ends": [], "power": []}
+    tables: dict[str, list[dict[str, str]]] = {name: [] for name in TABLES}
     with ProcessPoolExecutor(options.jobs) as pool:
         for setting in chosen:
             seeds = range(options.markets // BATCH)
@@ -450,9 +651,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
             tables["steps"].append(label | steps(rows))
             tables["ends"].append(label | ends(rows))
             tables["power"].append(label | power(rows))
+            tables["durations"].append(label | durations(rows))
             print(label, ends(rows), file=sys.stderr, flush=True)
-    for title, table in tables.items():
-        print(f"\n{title}, {options.markets} markets\n\n{markdown(pd.DataFrame(table))}")
+    print(report(tables, options.markets))
 
 
 if __name__ == "__main__":

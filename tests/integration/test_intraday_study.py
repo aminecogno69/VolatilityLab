@@ -231,6 +231,27 @@ def test_the_simulation_feeds_the_study_as_the_archives_do(study) -> None:
         pd.testing.assert_frame_equal(one, two.assign(check=one["check"]))
 
 
+def test_the_usual_models_of_the_simulation_only_read_the_past(study, monkeypatch) -> None:
+    import intraday_false_alarms as alarms
+
+    monkeypatch.setattr(alarms, "blends", lambda horizon: (0.0, 0.0))
+    market = alarms.markets("Exchange rates", (alarms.MODELLED, 0.5, False), 0)[3]
+    squares = market.measures[study.MAIN][study.SQUARED]
+    for horizon, forecasts in market.forecasts[study.MAIN].items():
+        assert all(len(one) == len(squares) - horizon for one in forecasts.values())
+        for origin in (1000, 1500, len(squares) - horizon - 1):
+            known = squares[: origin + 1]
+            har = 0.3 * known[-1] + 0.4 * known[-5:].mean(axis=0) + 0.3 * known[-22:].mean(axis=0)
+            np.testing.assert_allclose(forecasts[study.REFERENCES[1]][origin], har)
+            usual = known[-1000:].mean(axis=0)
+            variance = usual
+            for day in known[-600:]:  # the older ones do not matter any more
+                variance = 0.02 * usual + 0.08 * day + 0.90 * variance
+            later = [usual + 0.98**step * (variance - usual) for step in range(horizon)]
+            found = forecasts[study.REFERENCES[0]][origin]
+            np.testing.assert_allclose(found, np.mean(later, axis=0), rtol=1e-9)
+
+
 def test_the_test_of_a_class_is_the_one_of_the_library(study, monkeypatch) -> None:
     monkeypatch.setattr(study, "SLOWEST", 63)
     gap = pd.Series(np.random.default_rng(0).standard_normal(1000) - 0.2)
@@ -517,7 +538,7 @@ def test_an_answer_needs_an_inference_that_can_be_trusted(study, monkeypatch, ga
     for size in (gap, 0.0001):
         found = answer(study, panel_of(study, size, {}, np.repeat([-0.3, 0.3], 300)))
         assert found["answer"] == "inference not reliable"
-        assert found["doubts"] == "the forecasts stay apart for months"
+        assert found["doubts"] == "the forecasts stay apart for too long"
     # The control test finds nothing, or the reverse.
     for control in (0, -sign):
         found = answer(study, usual, control)
@@ -533,15 +554,26 @@ def test_a_silent_control_test_says_nothing_about_a_gap_that_is_not_clear(study)
 
 
 def test_the_memory_of_a_ratio_does_not_read_its_level_or_its_sign(study) -> None:
-    ratio = pd.Series(lasting(0.99, 3))
+    ratio = pd.DataFrame({"A": lasting(0.99, 3), "B": 2 * lasting(0.9, 4)})
+    ratio.loc[100:150, "A"] = np.nan  # a hole
+    lag = 600 // study.MEMORY_LAG
+    total = size = 0.0
+    for name in ratio:
+        centred = ratio[name] - ratio[name].mean()
+        size += (centred**2).sum()
+        for day in range(600 - lag):
+            product = centred[day] * centred[day + lag]
+            total += 0 if np.isnan(product) else product
     found = study.memory(ratio)
-    lag = study.HALF_YEAR
-    centred = ratio - ratio.mean()
-    slow = sum(centred[day] * centred[day + lag] for day in range(600 - lag))
-    assert found == pytest.approx(slow / sum(centred**2))
+    assert found == pytest.approx(total / size)
     assert study.memory(5 - ratio) == pytest.approx(found)
     assert study.memory(ratio * 0 + 1) == 0
-    assert study.memory(ratio[:lag]) == 0
+    assert study.memory(ratio[:5]) == 0
+
+
+def test_two_assets_that_cancel_each_other_still_have_a_memory(study) -> None:
+    slow = np.repeat([-0.3, 0.3], 300)
+    assert study.memory(pd.DataFrame({"A": slow, "B": -slow})) > study.LASTING
 
 
 def test_the_logarithms_of_the_forecasts_come_from_the_scored_origins(study, asset) -> None:

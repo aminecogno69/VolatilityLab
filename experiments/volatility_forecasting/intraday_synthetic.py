@@ -144,11 +144,12 @@ def simulate(
     return table.drop(index=faults.missing).reset_index(drop=True)
 
 
-# Fewer assets than the real files, but at least one of each class and session length.
-STOCKS = [Asset(f"STK{n}", 395, 0.012 + 0.002 * n, "2015-01-02", 1900) for n in range(4)]
-FOREX = [Asset(f"FX{n}", 1440, 0.005 + 0.001 * n, "2014-06-02", 1900) for n in range(3)]
+# Fewer assets than the real files, but about as many sessions, and at least one asset of each class
+# and session length.
+STOCKS = [Asset(f"STK{n}", 395, 0.012 + 0.002 * n, "2015-01-02", 2970) for n in range(4)]
+FOREX = [Asset(f"FX{n}", 1440, 0.005 + 0.001 * n, "2009-10-01", 4430) for n in range(3)]
 FUTURES = [
-    Asset(symbol, 1380, volatility, "2014-06-02", 1900)
+    Asset(symbol, 1380, volatility, "2009-10-01", 4430)
     for symbol, volatility in (
         ("ES", 0.010),
         ("CL", 0.02),

@@ -46,7 +46,8 @@ LEVEL = 0.05
 SLOWEST = 63  # the test only reads waves of at least four times this number of sessions
 BLOCK = 3.0  # a block of the control test, divided by the root of the number of days
 FEWEST_DATES = 1000  # of a class, for an inference that can be trusted
-HALF_YEAR, LASTING = 126, 0.2  # sessions, and autocorrelation of the ratio of two forecasts
+# Highest autocorrelation of the ratio of two forecasts, after the dates divided by MEMORY_LAG.
+MEMORY_LAG, LASTING = 20, 0.3
 
 LOGS = "logarithm of the forecast"  # in place of a loss, to compare forecasts without any target
 
@@ -115,7 +116,7 @@ def settings() -> dict[str, str]:
         "SLOWEST": SLOWEST,
         "BLOCK": BLOCK,
         "FEWEST_DATES": FEWEST_DATES,
-        "HALF_YEAR": HALF_YEAR,
+        "MEMORY_LAG": MEMORY_LAG,
         "LASTING": LASTING,
         "NEUTRAL": NEUTRAL,
         "COMPARABLE": COMPARABLE,
@@ -773,28 +774,31 @@ def subsampling(gap: FloatArray) -> int:
     return int(found > high) - int(found < low)
 
 
-def memory(ratio: pd.Series) -> float:
-    """Autocorrelation after ``HALF_YEAR`` sessions of the logarithm of a ratio of forecasts.
+def memory(ratios: pd.DataFrame) -> float:
+    """Autocorrelation of the logarithm of a ratio of forecasts, after a twentieth of the dates.
 
-    It reads no target, so it cannot tell which model wins. When it is high, one model stays above
-    the other one for months, and the sample holds few independent gaps.
+    It covers all assets (columns), so opposite ones do not hide each other. It reads no target, so
+    it cannot tell which model wins. When it is high, one model stays above the other one for a
+    long part of the sample, which then holds few independent gaps.
     """
-    values = ratio.to_numpy(dtype=float) - ratio.mean()
-    size = float((values**2).sum())
-    if len(values) <= HALF_YEAR or size < TINY:
+    values = ratios.to_numpy(dtype=float)
+    values = values - np.nanmean(values, axis=0)
+    size = float(np.nansum(values**2))
+    lag = len(values) // MEMORY_LAG
+    if lag == 0 or size < TINY:
         return 0.0
-    return float((values[HALF_YEAR:] * values[:-HALF_YEAR]).sum()) / size
+    return float(np.nansum(values[lag:] * values[:-lag])) / size
 
 
 def compare(
-    gap: pd.Series, horizon: int, days: pd.Series | None = None, ratio: pd.Series | None = None
+    gap: pd.Series, horizon: int, days: pd.Series | None = None, ratios: pd.DataFrame | None = None
 ) -> Comparison:
     """Test whether the mean gap of a class is zero, with two methods.
 
     The mean over many assets hides their own noise, so what is left lasts longer. The test treats
     every horizon as at least ``SLOWEST`` sessions, which leaves it fewer and slower waves.
-    The control test reads the same gaps by target ``days``, and ``ratio`` is the logarithm of the
-    ratio of the two forecasts.
+    The control test reads the same gaps by target ``days``, and ``ratios`` holds the logarithm
+    of the ratio of the two forecasts for each asset.
     """
     values = gap.to_numpy(dtype=float)
     test = diebold_mariano(values, np.zeros(len(values)), horizon=max(horizon, SLOWEST))
@@ -807,7 +811,7 @@ def compare(
         p_value=test.p_value,
         second=None if days is None else subsampling(days.to_numpy(dtype=float)),
         dates=len(values),
-        memory=None if ratio is None else memory(ratio),
+        memory=None if ratios is None else memory(ratios),
     )
 
 
@@ -947,10 +951,10 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
             pairs = list(product([INTRADAY], REFERENCES))
         for first, second in pairs:
             each = panel.gaps(scenario, target, horizon, loss, first, second)
-            days = ratio = None
+            days = ratios = None
             if loss == "qlike":
                 days = panel.by_day(scenario, target, horizon, first, second)
-                ratio = class_mean(panel.gaps(scenario, target, horizon, LOGS, first, second))
+                ratios = panel.gaps(scenario, target, horizon, LOGS, first, second)
             rows.append(
                 {
                     "class": name,
@@ -960,7 +964,7 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
                     "loss": loss,
                     "model": first,
                     "reference": second,
-                    **vars(compare(class_mean(each), horizon, days, ratio)),
+                    **vars(compare(class_mean(each), horizon, days, ratios)),
                     "assets": each.shape[1],
                     "assets_better": int((each.mean() < 0).sum()),
                 }
@@ -1058,7 +1062,7 @@ def doubts(tests: Sequence[Comparison], sign: int, p_value: float) -> list[str]:
     if min(test.dates for test in tests) < FEWEST_DATES:
         found.append("too few dates")
     if any(test.memory is not None and test.memory > LASTING for test in tests):
-        found.append("the forecasts stay apart for months")
+        found.append("the forecasts stay apart for too long")
     if p_value < LEVEL and any(test.second != sign for test in tests):
         found.append("the control test does not confirm the gap")
     return found
@@ -1479,6 +1483,7 @@ def report(
                 "Control": rows["second"]
                 .map({-1: "better", 0: "unclear", 1: "worse"})
                 .fillna("not used"),
+                "Memory": rows["memory"].map("{:.2f}".format).where(rows["memory"].notna(), ""),
                 "Assets better": rows["assets_better"].astype(str)
                 + " of "
                 + rows["assets"].astype(str),
