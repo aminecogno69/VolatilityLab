@@ -1,0 +1,370 @@
+"""Hidden Markov model of volatility: a market that moves between a few regimes nobody sees."""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass, field, replace
+from math import exp, log, pi
+from types import MappingProxyType
+from typing import Literal, NamedTuple
+
+import numpy as np
+import pandas as pd
+from scipy.optimize import Bounds, minimize
+from scipy.special import softmax
+
+from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
+from volatilitylab.core.forecasts import VarianceForecast
+from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
+from volatilitylab.regimes.chain import Filtered, Parameters, Smoothed, run_filter, smooth
+
+NAMES = {
+    2: ("low", "high"),
+    3: ("low", "normal", "high"),
+    4: ("low", "normal", "high", "extreme"),
+}
+MINIMUM_RETURNS = 100  # for each regime
+# The search starts from regimes whose variances differ by these ratios, and that last more or less.
+SPREADS = (3.0, 10.0, 40.0)
+STAYS = (0.6, 0.9, 0.98)
+FIRST_STEPS = 10
+FINALISTS = 5
+# The likelihood of returns that repeat one value is infinite in a regime that never moves.
+SMALLEST_VARIANCE = 1e-6
+LARGEST_LOGIT = 20.0
+STEEP = 0.1
+
+Mean = Literal["constant", "zero"]
+
+
+@dataclass(frozen=True, slots=True)
+class RegimeDiagnostics:
+    """Quality of an estimation.
+
+    ``bic`` compares numbers of regimes on the same returns, the lower the better, and
+    ``constant_bic`` is the one of a constant variance. ``persistence`` is the share of the gap
+    with the long-run variance that remains one period later.
+    """
+
+    persistence: float
+    log_likelihood: float
+    observations: int
+    bic: float
+    constant_bic: float
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RegimeFit:
+    """Estimated regimes, from the calmest to the most volatile.
+
+    ``regimes`` describes each regime: its ``variance``, its mean ``duration`` in periods, the
+    ``share`` of the periods of the estimation that it explains, and how many times it began.
+    The last two also use the returns that came later.
+    """
+
+    model: str
+    origin: Hashable
+    parameters: Mapping[str, float]
+    regimes: pd.DataFrame
+    transitions: pd.DataFrame
+    diagnostics: RegimeDiagnostics
+    periods_per_year: int | None
+    _index: pd.Index = field(repr=False)
+    _found: Filtered = field(repr=False)
+
+    @property
+    def probabilities(self) -> pd.DataFrame:
+        """Probability of each regime at each date, given the returns up to this date.
+
+        The parameters are estimated on the whole sample. To see what was known at the time, fit
+        the model on earlier returns, and :meth:`apply` the result to the later ones.
+        """
+        return self._table(self._found.now)
+
+    @property
+    def conditional_variance(self) -> pd.Series:
+        """Variance of each period given the periods before it."""
+        values = self._found.before[:, 0] @ self.regimes["variance"].to_numpy()
+        return pd.Series(values, index=self._index, name="variance")
+
+    def smoothed(self) -> pd.DataFrame:
+        """Probability of each regime at each date, given every return, later ones included.
+
+        This is the best description of the past, and it can never be a forecast.
+        """
+        return self._table(smooth(self._found, self.transitions.to_numpy()[None]).probabilities)
+
+    def forecast(self, horizon: int = 1) -> VarianceForecast:
+        """Forecast the variance of the next periods, whatever the regime will be."""
+        return VarianceForecast(
+            model=self.model,
+            origin=self.origin,
+            variance=self.rolling_forecast(horizon).iloc[-1].rename("variance"),
+            periods_per_year=self.periods_per_year,
+        )
+
+    def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
+        """Forecast from each of the last ``dates`` dates, with one column per step."""
+        ahead = self.forecast_by_regime(horizon)
+        known = len(self._index)
+        if positive_integer("dates", dates) > known:
+            raise ModelError(f"only {known} dates have a forecast")
+        return pd.DataFrame(
+            self._found.now[-dates:, 0] @ ahead.to_numpy(),
+            index=self._index[-dates:],
+            columns=ahead.columns,
+        )
+
+    def forecast_by_regime(self, horizon: int = 1) -> pd.DataFrame:
+        """Forecast the variance of the next periods if the market is in each regime today."""
+        columns = steps(positive_integer("horizon", horizon))
+        ahead, table = self.regimes["variance"].to_numpy(), []
+        for _ in columns:
+            ahead = self.transitions.to_numpy() @ ahead
+            table.append(ahead)
+        return pd.DataFrame(np.column_stack(table), index=self.regimes.index, columns=columns)
+
+    def forecast_probabilities(self, horizon: int = 1) -> pd.DataFrame:
+        """Forecast the probability of each regime, with one row per step."""
+        rows = steps(positive_integer("horizon", horizon))
+        now, table = self._found.now[-1, 0], []
+        for _ in rows:
+            now = now @ self.transitions.to_numpy()
+            table.append(now)
+        return pd.DataFrame(np.stack(table), index=rows, columns=self.regimes.index)
+
+    def apply(self, returns: pd.Series) -> RegimeFit:
+        """Read other returns with the parameters already estimated."""
+        values = checked(returns, 1)
+        given = Parameters(
+            np.array([self.parameters["mu"]]),
+            self.regimes["variance"].to_numpy()[None],
+            self.transitions.to_numpy()[None],
+        )
+        return replace(
+            self,
+            origin=values.index[-1],
+            periods_per_year=annualisation(returns),
+            _index=values.index,
+            _found=run_filter(values.to_numpy(), given),
+        )
+
+    def _table(self, probabilities: np.ndarray) -> pd.DataFrame:
+        return pd.DataFrame(
+            probabilities[:, 0], index=self._index, columns=self.regimes.index, copy=True
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RegimeModel:
+    """Hidden Markov model of Hamilton (1989), whose regimes only differ by their variance.
+
+    Every return has the same mean and normal shocks. The probability to change regime only
+    depends on the regime of the day. ``regimes`` is 2, 3 or 4.
+    """
+
+    regimes: int = 2
+    mean: Mean = "constant"
+
+    def __post_init__(self) -> None:
+        if self.regimes not in NAMES:
+            raise ModelError(f"regimes must be 2, 3 or 4, got {self.regimes!r}")
+        if self.mean not in ("constant", "zero"):
+            raise ModelError(f"mean must be 'constant' or 'zero', got {self.mean!r}")
+
+    @property
+    def name(self) -> str:
+        """Name of this configuration."""
+        return f"HMM({self.regimes})" + (", zero mean" if self.mean == "zero" else "")
+
+    def fit(self, returns: pd.Series) -> RegimeFit:
+        """Search the most likely regimes from several points."""
+        values = checked(returns, MINIMUM_RETURNS * self.regimes)
+        middle = float(values.mean()) if self.mean == "constant" else 0.0
+        level = float(((values - middle) ** 2).mean())
+        size, relative = len(values), ((values - middle) / level**0.5).to_numpy()
+        best = _search(relative, self.regimes, free=self.mean == "constant")
+        if isinstance(best, str):
+            raise ConvergenceError(f"{self.name} has no usable estimate: {best}")
+
+        found = run_filter(relative, best)
+        past = smooth(found, best.moves)
+        likelihood = float(found.log_likelihood[0]) - size / 2 * log(level)
+        free = int(self.mean == "constant")
+        constant = size * (log(2 * pi * level) + 1) + (1 + free) * log(size)
+        bic = -2 * likelihood + (self.regimes**2 + free) * log(size)
+        if bic >= constant:
+            warnings.warn(
+                f"{self.name}: a constant variance explains these returns as well",
+                ModelWarning,
+                stacklevel=2,
+            )
+        names = pd.Index(NAMES[self.regimes], name="regime")
+        table = _describe(best, past, names, level)
+        transitions = pd.DataFrame(best.moves[0], names.rename("from"), names.rename("to"))
+        mean = middle + float(best.mean[0]) * level**0.5
+        return RegimeFit(
+            model=self.name,
+            origin=values.index[-1],
+            parameters=MappingProxyType(
+                {
+                    "mu": mean,
+                    **{f"variance[{name}]": float(table["variance"][name]) for name in names},
+                    **{
+                        f"p[{start},{end}]": float(best.moves[0, i, j])
+                        for i, start in enumerate(names)
+                        for j, end in enumerate(names)
+                    },
+                }
+            ),
+            regimes=table,
+            transitions=transitions,
+            diagnostics=RegimeDiagnostics(
+                persistence=float(np.sort(np.abs(np.linalg.eigvals(best.moves[0])))[-2]),
+                log_likelihood=likelihood,
+                observations=size,
+                bic=bic,
+                constant_bic=constant,
+            ),
+            periods_per_year=annualisation(returns),
+            _index=values.index,
+            _found=found,
+        )
+
+
+def _describe(given: Parameters, past: Smoothed, names: pd.Index, level: float) -> pd.DataFrame:
+    """Describe each regime of the estimation."""
+    moves, leave = past.moves[0], given.moves[0] * (1 - np.eye(len(names)))
+    return pd.DataFrame(
+        {
+            "variance": given.variances[0] * level,
+            "duration": 1 / leave.sum(1),
+            "share": past.probabilities[:, 0].mean(0),
+            "began": past.probabilities[0, 0] + moves.sum(0) - np.diag(moves),
+        },
+        index=names,
+    )
+
+
+class _Peak(NamedTuple):
+    """Where a search stopped."""
+
+    given: Parameters
+    log_likelihood: float
+    slope: float
+    """What one more standard error of a parameter would add to the log-likelihood."""
+
+
+def _search(values: np.ndarray, regimes: int, *, free: bool) -> Parameters | str:
+    """Return the most likely parameters, or what is wrong with every estimate.
+
+    The likelihood has several peaks. A few steps from each start show which ones are promising.
+    """
+    given = _starts(regimes)
+    for _ in range(FIRST_STEPS):
+        given = _better(values, given, free=free)
+    promising = np.argsort(-run_filter(values, given).log_likelihood)[:FINALISTS]
+    peaks = [
+        _climb(values, Parameters(*(part[[start]] for part in given)), free=free)
+        for start in promising
+    ]
+    flaws = [_flaw(peak) for peak in peaks]
+    usable = [peak for peak, flaw in zip(peaks, flaws, strict=True) if flaw is None]
+    if not usable:
+        return next(flaw for flaw in flaws if flaw)
+    best = max(usable, key=lambda peak: peak.log_likelihood).given
+    order = np.argsort(best.variances[0])
+    return Parameters(best.mean, best.variances[:, order], best.moves[:, order][:, :, order])
+
+
+def _starts(regimes: int) -> Parameters:
+    """Parameters to start from, for values with a mean of 0 and a variance of 1."""
+    variances, moves = [], []
+    for spread in SPREADS:
+        for stay in STAYS:
+            row = spread ** np.linspace(0, 1, regimes)
+            variances.append(row / row.mean())
+            leave = np.full((regimes, regimes), (1 - stay) / (regimes - 1))
+            moves.append(leave + np.eye(regimes) * (stay - leave[0, 0]))
+    return Parameters(np.zeros(len(moves)), np.array(variances), np.array(moves))
+
+
+def _better(values: np.ndarray, given: Parameters, *, free: bool) -> Parameters:
+    """One step of the algorithm of Baum and Welch, which never lowers the likelihood."""
+    past = smooth(run_filter(values, given), given.moves)
+    weights = past.probabilities / given.variances
+    mean = given.mean
+    if free:
+        mean = np.einsum("tsk,t->s", weights, values) / weights.sum((0, 2))
+    squares = (values[:, None] - mean) ** 2
+    variances = np.einsum("tsk,ts->sk", past.probabilities, squares) / past.probabilities.sum(0)
+    return Parameters(
+        mean,
+        np.maximum(variances, SMALLEST_VARIANCE),
+        past.moves / past.moves.sum(-1, keepdims=True),
+    )
+
+
+def _climb(values: np.ndarray, given: Parameters, *, free: bool) -> _Peak:
+    """Climb to the nearest peak, with the exact slope of the likelihood.
+
+    Each parameter moves in units of its rough standard error, which makes the search faster.
+    """
+    regimes, size = given.variances.size, len(values)
+    logits = np.log(np.maximum(given.moves, exp(-LARGEST_LOGIT)))
+    first = np.concatenate([given.mean, np.log(given.variances[0]), logits.ravel()])
+    past = smooth(run_filter(values, given), given.moves)
+    periods, left = past.probabilities[:, 0].sum(0), past.moves[0].sum(1, keepdims=True)
+    information = np.concatenate(
+        [
+            [(periods / given.variances[0]).sum()],
+            periods / 2,
+            (left * given.moves[0] * (1 - given.moves[0])).ravel(),
+        ]
+    )
+    unit = 1 / np.sqrt(np.maximum(information, 1))
+
+    def at(steps: np.ndarray) -> Parameters:
+        point = first + steps * unit
+        moves = softmax(point[1 + regimes :].reshape(1, regimes, regimes), axis=-1)
+        return Parameters(point[:1], np.exp(point[None, 1 : 1 + regimes]), moves)
+
+    def objective(steps: np.ndarray) -> tuple[float, np.ndarray]:
+        here = at(steps)
+        found = run_filter(values, here)
+        past = smooth(found, here.moves)
+        weights, gaps = past.probabilities[:, 0], values[:, None] - here.mean
+        slope = np.concatenate(
+            [
+                [(weights * gaps / here.variances).sum()],
+                (weights * (gaps**2 / here.variances - 1)).sum(0) / 2,
+                (past.moves - here.moves * past.moves.sum(-1, keepdims=True)).ravel(),
+            ]
+        )
+        return -float(found.log_likelihood[0]) / size, -slope * unit / size
+
+    low, high = np.full((2, len(first)), [[-np.inf], [np.inf]])
+    low[1 : 1 + regimes], high[1 : 1 + regimes] = log(SMALLEST_VARIANCE), 2 * log(np.ptp(values))
+    low[1 + regimes :], high[1 + regimes :] = -LARGEST_LOGIT, LARGEST_LOGIT
+    if not free:
+        low[0] = high[0] = 0
+    result = minimize(
+        objective,
+        np.zeros(len(first)),
+        jac=True,
+        method="L-BFGS-B",
+        bounds=Bounds((low - first) / unit, (high - first) / unit),
+        options={"maxiter": 1000, "ftol": 1e-11, "gtol": 1e-6},
+    )
+    slopes = np.abs(result.jac if free else result.jac[1:])
+    return _Peak(at(result.x), -float(result.fun) * size, float(slopes.max()) * size)
+
+
+def _flaw(peak: _Peak) -> str | None:
+    """Say why an estimate cannot be used, or return ``None``."""
+    if peak.given.variances.min() < SMALLEST_VARIANCE * 1.01:
+        return "one regime hardly moves, as when many returns are the same"
+    if peak.slope > STEEP:
+        return "the search stopped before it converged"
+    return None
