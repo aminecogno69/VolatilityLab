@@ -3,8 +3,9 @@
     uv run --extra ml experiments/volatility_forecasting/bitcoin_benchmark.py
 
 It downloads a fixed version of the minute prices of Bitstamp (150 MB) and compares six models at
-three horizons, in about twelve minutes on four cores. Anyone may publish the results, with the
-credits and the licence that the report gives. They go to the folder ``bitcoin-benchmark``:
+three horizons, then again after a change in each of its choices. This takes about twenty minutes on
+four cores. Anyone may publish the results, with the credits and the licence that the report gives.
+They go to the folder ``bitcoin-benchmark``:
 
 - ``report.md``: the protocol, every table and the limits.
 - ``results.csv``: every score and every test.
@@ -23,6 +24,7 @@ from itertools import product
 from pathlib import Path
 
 import pandas as pd
+from false_alarms import bartlett, subsampling
 from garch_benchmark import download, markdown, software
 
 from volatilitylab import IntradayData
@@ -48,6 +50,10 @@ FILES = {
     "updates/btcusd_bitstamp_1min_latest.csv": (
         "f4a24a34123fcbb206551b73ad13842f9398c3d0628049488b620d6011dee494"
     ),
+    # Outages and maintenances of the exchange
+    "provenance/btcusd_bitstamp_1min.csv": (
+        "e36eaaea1bcb395143db493e8673200f2185ca629deab8c9dabbb85a16826223"
+    ),
 }
 CREDITS = (
     '"Zielak (mczielinski), Bitcoin Historical Data, Kaggle" until 7 January 2025 (CC BY-SA 4.0), '
@@ -60,19 +66,29 @@ SEEN = "21 December 2026"  # the last price that was used to develop the library
 HORIZONS = (1, 5, 21)
 TRAIN_SIZE, REFIT_EVERY = 1000, 21
 SHORTEST_YEAR = 250
+SHORTEST_BLOCK = 10  # horizons in a block of the subsampling test, which finds false gaps with less
+LONG_HALT = 12 * 60  # minutes
 ONE_DAY = pd.Timedelta(days=1)
-LEVEL = 0.90
-GARCH, HAR = "GARCH(1,1)", "HAR(1,5,22) on 5-minute variance"
+LEVEL, SIGNIFICANCE = 0.90, 0.05
+GARCH, SPAN, HAR = "GARCH(1,1)", "HAR(1,5,22) on range", "HAR(1,5,22) on 5-minute variance"
+# HAR with the lags of a market that never closes, and the same model with the usual lags.
+NEVER_CLOSED = (1, 7, 30)
+USUAL = {"HAR(1,7,30) on range": SPAN, "HAR(1,7,30) on 5-minute variance": HAR}
+SIGNS = {-1: "better", 0: "unclear", 1: "worse"}
 
 
 @dataclass(frozen=True)
 class Period:
-    """Returns to forecast, the two measures that the models read, and what the reader must know."""
+    """Returns to forecast, the two measures that the models read, and what the reader must know.
+
+    ``closed`` lists the days that a long halt of the exchange touches.
+    """
 
     name: str
     returns: pd.Series
     variance: pd.Series
     span: pd.Series
+    closed: pd.DatetimeIndex
     notes: tuple[str, ...]
 
 
@@ -85,6 +101,8 @@ def models(period: Period) -> list[VolatilityModel]:
         BoostedModel(garch, horizon=longest),
         HARModel(period.span),
         har,
+        HARModel(period.span, lags=NEVER_CLOSED),
+        HARModel(period.variance, lags=NEVER_CLOSED),
         BoostedModel(garch, horizon=longest, measure=period.variance),
         BoostedModel(har, horizon=longest),
     ]
@@ -104,7 +122,27 @@ def fetch(name: str, folder: Path) -> Path:
     return path
 
 
-def read(name: str, minutes: pd.DataFrame) -> Period:
+def long_halts(listed: pd.DataFrame, minutes: pd.DataFrame) -> list[tuple[pd.Timestamp, ...]]:
+    """Return the start and the end of the long periods without trades that the dataset lists.
+
+    It also lists long incidents and maintenances during which trades went on.
+    """
+    seconds, found = minutes["timestamp"], []
+    for row in listed[listed["duration_minutes"] >= LONG_HALT].itertuples():
+        start, end = row.start_timestamp, row.end_timestamp
+        if not minutes["volume"][(seconds >= start) & (seconds < end)].any():
+            found.append(tuple(pd.to_datetime([start, end], unit="s")))
+    return found
+
+
+def freedom(returns: pd.Series) -> float:
+    """Degrees of freedom of the shocks of GARCH(1,1), if they follow a Student t distribution."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ModelWarning)  # only the shape of the shocks matters here
+        return GARCHModel(distribution="t").fit(returns).parameters["nu"]
+
+
+def read(name: str, minutes: pd.DataFrame, halts: list[tuple[pd.Timestamp, ...]]) -> Period:
     """Measure the variance of each day of a period."""
     start, end = (pd.Timestamp(day, tz="UTC") for day in PERIODS[name])
     first = start - ONE_DAY  # the first return needs the last price of the day before
@@ -125,18 +163,50 @@ def read(name: str, minutes: pd.DataFrame) -> Period:
     variance = realized_variance(data, "5min").rename("5-minute variance").loc[span.index]
     moved = (variance > 0) & (span > 0)
     returns = daily.returns[moved]
+    squares = squared_returns(returns)
     gaps = sum(issue.count for issue in data.quality.issues if issue.code == "long_gap")
-    excess = variance[moved].mean() / squared_returns(returns).mean()
+    level = squares.rolling(TRAIN_SIZE).mean() / variance[moved].rolling(TRAIN_SIZE).mean()
     notes = [
         f"{len(returns):,} daily returns, from {start.date()} to {end.date()}",
-        f"The 5-minute variance is {excess:.2f} times the squared return on average",
+        f"The 5-minute variance is {variance[moved].mean() / squares.mean():.2f} times the squared "
+        f"return on average. Over {TRAIN_SIZE:,} returns, the factor that corrects it goes from "
+        f"{level.min():.2f} to {level.max():.2f}",
+        f"With Student t shocks, GARCH(1,1) estimates {freedom(returns):.1f} degrees of freedom. "
+        "Below 4, squared returns have no finite variance",
         f"{(chosen['volume'] == 0).mean():.0%} of the minutes have no trade, and {gaps} days have "
         "more than an hour in a row without one",
     ]
-    if not moved.all():
-        days = ", ".join(str(day.date()) for day in moved.index[~moved])
+    closed = pd.DatetimeIndex([])
+    for halt in halts:
+        days = pd.date_range(halt[0].normalize(), halt[1], freq="D", inclusive="left")
+        if days.isin(moved.index).any():
+            closed = closed.union(days)
+            notes.append(f"The dataset lists a halt from {halt[0]:%F %H:%M} to {halt[1]:%F %H:%M}")
+    still = moved.index[~moved]
+    if not still.isin(closed).all():
+        raise DataError("the price never moved on a day without a known halt of the exchange")
+    if len(still):
+        days = ", ".join(str(day.date()) for day in still)
         notes.append(f"Days left out, because the price never moved: {days}")
-    return Period(name, returns, variance[moved], span[moved], tuple(notes))
+    return Period(name, returns, variance[moved], span[moved], closed, tuple(notes))
+
+
+def without_outage(period: Period) -> Period:
+    """Leave out every day that a long halt touches, even if trades took place on a part of it."""
+    kept = ~period.returns.index.isin(period.closed)
+    returns = period.returns[kept]
+    notes = [
+        f"{len(returns):,} daily returns: {period.closed[0].date()} to "
+        f"{period.closed[-1].date()} are left out"
+    ]
+    return Period(
+        f"{period.name} without outage",
+        returns,
+        period.variance[kept],
+        period.span[kept],
+        pd.DatetimeIndex([]),
+        tuple(notes),
+    )
 
 
 def forecast(period: Period, expanding: bool, place: int) -> tuple[RollingForecasts, list[str]]:
@@ -160,7 +230,7 @@ def forecast_all(
     """Make every forecast in parallel, and join the models of each run."""
     runs = list(product(periods, (False, True)))
     places = range(len(models(periods[0])))
-    print(f"Comparing {len(places)} models in {len(runs)} runs", flush=True)
+    print(f"Estimating {len(places)} models in {len(runs)} runs", flush=True)
     began, done = time.perf_counter(), {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as pool:
         tasks = {
@@ -181,53 +251,82 @@ def forecast_all(
 
 
 def scores(result: Evaluation, loss: str) -> list[dict[str, object]]:
-    """Score of each model, and its tests against the two references."""
-    losses = result.losses(loss).mean()
-    confidence = result.confidence_set(loss).p_values
+    """Score of each model, and its tests against each reference."""
+    losses = result.losses(loss)
+    confidence = result.confidence_set(loss)
+    long_blocks = int(1.5 * len(losses) ** 0.5) >= SHORTEST_BLOCK * result.horizon
     rows = []
-    for model in result.forecasts:
+    for model in losses:
         row = {
             "loss": loss,
             "model": model,
-            "first": result.forecasts.index[0].date(),
-            "last": result.forecasts.index[-1].date(),
-            "forecasts": len(result.forecasts),
-            "score": losses[model],
-            "confidence": confidence[model],
+            "first": losses.index[0].date(),
+            "last": losses.index[-1].date(),
+            "forecasts": len(losses),
+            "score": losses[model].mean(),
+            "confidence": confidence.p_values[model],
+            "cosines": confidence.degrees,
         }
-        for label, reference in (("garch", GARCH), ("har", HAR)):
+        references = {"garch": GARCH, "har": HAR, "usual_lags": USUAL.get(model, model)}
+        for label, reference in references.items():
+            answers: list[object] = [None] * 5
             if model != reference:
                 test = result.diebold_mariano(model, reference, loss)
-                row[f"{label}_difference"] = test.mean_difference
-                row[f"{label}_statistic"] = test.statistic
-                row[f"{label}_p_value"] = test.p_value
+                gaps = (losses[model] - losses[reference]).to_numpy()[:, None]
+                answers = [test.mean_difference, test.statistic, test.p_value]
+                answers.append(SIGNS[bartlett(gaps).item()])
+                answers.append(SIGNS[subsampling(gaps).item()] if long_blocks else None)
+            names = ("difference", "statistic", "p_value", "bartlett", "subsampling")
+            row |= {f"{label}_{name}": answer for name, answer in zip(names, answers, strict=True)}
         rows.append(row)
     return rows
 
 
 def compare(period: Period, expanding: bool, forecasts: RollingForecasts) -> pd.DataFrame:
-    """Return one row per comparison and model, for the whole period and for each year."""
-    measures = {
-        "squared return": squared_returns(period.returns),
-        "5-minute variance": rescaled(period.variance, period.returns),
-    }
-    rows = []
-    for (measure, proxy), horizon in product(measures.items(), HORIZONS):
-        whole = forecasts.evaluate(proxy, horizon=horizon)
+    """Return one row per comparison and model.
+
+    The main variant covers the whole period and each year. Each other variant changes one choice:
+    the lags of HAR, the factor of the 5-minute variance, or the dates.
+    """
+    names = list(forecasts.variance.columns.unique("model"))
+    main, lags = (
+        replace(forecasts, variance=forecasts.variance[chosen])
+        for chosen in (
+            [name for name in names if name not in USUAL],
+            [GARCH, *USUAL.values(), *USUAL],
+        )
+    )
+    near, found = "5-minute variance", []
+    measures = {"squared return": {}, near: {"proxy": period.variance, "rescale": True}}
+    for (measure, settings), horizon in product(measures.items(), HORIZONS):
+        whole = main.evaluate(horizon=horizon, **settings)
+        found.append(("main", measure, "all", whole))
         years = whole.forecasts.index.year
-        parts = {"all": whole}
         for year in sorted(set(years)):
             if (years == year).sum() >= SHORTEST_YEAR:
-                parts[str(year)] = whole.between(f"{year}-01-01", f"{year}-12-31")
-        for (dates, part), loss in product(parts.items(), ("qlike", "mse")):
-            settings = {
-                "period": period.name,
-                "estimation": "expanding" if expanding else "rolling",
-                "measure": measure,
-                "horizon": horizon,
-                "dates": dates,
-            }
-            rows += [settings | row for row in scores(part, loss)]
+                part = whole.between(f"{year}-01-01", f"{year}-12-31")
+                found.append(("main", measure, str(year), part))
+        found.append(("lags", measure, "all", lags.evaluate(horizon=horizon, **settings)))
+        if len(period.closed) and not expanding:
+            free = period.returns.index[period.returns.index > period.closed[-1]][TRAIN_SIZE - 1]
+            found.append(("after outage", measure, "all", whole.between(str(free.date()))))
+    factors = {
+        "one factor": rescaled(period.variance, period.returns),
+        "no factor": period.variance,
+    }
+    for (variant, proxy), horizon in product(factors.items(), HORIZONS):
+        found.append((variant, near, "all", main.evaluate(proxy, horizon=horizon)))
+    rows = []
+    for (variant, measure, dates, part), loss in product(found, ("qlike", "mse")):
+        settings = {
+            "period": period.name,
+            "variant": variant,
+            "estimation": "expanding" if expanding else "rolling",
+            "measure": measure,
+            "horizon": part.horizon,
+            "dates": dates,
+        }
+        rows += [settings | row for row in scores(part, loss)]
     return pd.DataFrame(rows)
 
 
@@ -238,30 +337,33 @@ Do intraday prices or machine learning forecast the volatility of bitcoin better
 ## Protocol
 
 - **Data:** price of bitcoin in US dollars on Bitstamp, every minute, from version `{release}` of
-  {dataset}.
+  {dataset}, with its list of outages.
 - **Licence of the data and of these results:** CC BY-SA 4.0. Credits: {credits}.
 - **Returns:** from midnight to midnight, UTC.
 - **Forecasts:** mean variance of the next 1, 5 and 21 days, made every day with only the prices
   known that day.
-- **Models that read daily returns:** `{names[0]}`, the reference, and `{names[1]}`.
-- **Model that reads the open, high, low and close of each day:** `{names[2]}`.
-- **Models that read the sum of the squared 5-minute returns of each day:** `{names[3]}`, known as
-  HAR-RV, `{names[4]}` and `{names[5]}`.
+- **Models that read daily returns:** `{garch}`, the reference, and `{garch} + trees`.
+- **Model that reads the open, high, low and close of each day:** `{span}`.
+- **Models that read the sum of the squared 5-minute returns of each day:** `{har}`,
+  known as HAR-RV, `{garch} + trees on 5-minute variance` and `{har} + trees`.
 - **Trees:** boosted decision trees correct the forecasts of a model. When they find nothing to
   correct, the forecasts stay the same and the gap is zero.
 - **Estimation:** every {refit} days, on the last {train:,} returns. A second run uses every past
   return.
 - **What happened** is measured with squared returns, and with the 5-minute variance multiplied by a
-  constant so that both have the same mean.
+  factor that gives it the same level. Each forecast has its own factor: the ratio of the two means
+  over the returns that its models could use. Later prices never change it.
 - **Scores:** QLIKE and MSE, the lower the better.
 - **Tests:** Diebold-Mariano, and a {level:.0%} model confidence set, which contains the best model
-  nine times out of ten.
+  nine times out of ten. Both measure the noise of a gap with cosines, fewer for a long horizon
+  because its forecasts overlap. The p-values come from a Student t distribution with one degree of
+  freedom per cosine.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 
 Each table gives the score of the reference, then the gap of the other models with it, and the
 p-value of the test. A negative gap is better. QLIKE gaps are differences, and MSE gaps are
-percentages. Bold values are in the confidence set.
+percentages. Bold values are in the confidence set of the models of the table.
 
 {periods}
 
@@ -270,14 +372,17 @@ percentages. Bold values are in the confidence set.
 - The library was developed with the prices of this exchange at hand, until {seen}. HAR works on the
   variance and not on its logarithm, and the trees end with a line that corrects their level, partly
   because of what they gave here. Only later prices can give a fully independent test.
+- The lags of 1, 7 and 30 days, the factor of each forecast and the checks on the outage were added
+  after a first version of this benchmark, when its results were known.
 - This is one asset on one exchange. It says nothing about the others.
-- HAR keeps its usual lags of 1, 5 and 22 days, made for markets that close on weekends.
-- Volatility is never observed, and its measures are noisy: a real gap can go unnoticed. The
-  constant applied to the 5-minute variance uses every date of the period.
+- Volatility is never observed, and its measures are noisy: a real gap can go unnoticed.
+- The tests need losses with a finite variance, and the returns of bitcoin are too extreme for that.
+  In simulations with such returns, the Diebold-Mariano test finds a gap that does not exist in up
+  to 27% of cases instead of 5%. So a p-value just below 5% is weak evidence.
 - Forecasts of 21 days overlap: 1,000 of them hold fewer than 50 independent ones.
 - Each p-value covers one comparison. Without any real gap, one in twenty would still be below 5%.
-- When trades are rare, the 5-minute variance is too high. A minute without a trade can also be an
-  outage of the exchange.
+- When trades are rare, the 5-minute variance is too high. The dataset does not list every outage,
+  so a minute without a trade can still be one.
 - The estimation of GARCH can stop at parameters that are not the most likely ones. Another computer
   can stop at other ones, and give slightly different numbers.
 - Nobody outside the project has validated these results.
@@ -288,68 +393,153 @@ TITLES = {
 }
 
 
-def table(rows: pd.DataFrame, against: str, columns: str = "ahead") -> str:
+def ahead(days: int) -> str:
+    """Name a horizon."""
+    return f"{days} day{'s' if days > 1 else ''}"
+
+
+def table(rows: pd.DataFrame, against: str, columns: str = "horizon") -> str:
     """Show the gap of each model with a reference."""
-    reference = {"garch": GARCH, "har": HAR}[against]
-    ahead = rows["horizon"].map(lambda days: f"{days} day{'s' if days > 1 else ''}")
-    rows = rows.assign(ahead=ahead)
-    base = rows[rows["model"] == reference].set_index(columns)["score"]
 
     def cell(row: pd.Series) -> str:
         gap, relative = row[f"{against}_difference"], row["loss"] == "mse"
-        if row["model"] == reference:
+        if pd.isna(gap):
             text = f"{row['score']:.3e}" if relative else f"{row['score']:.4f}"
         else:
             chance = row[f"{against}_p_value"]
             p = "p < 0.001" if chance < 0.001 else f"p = {chance:.3f}"
-            text = f"{gap / base[row[columns]]:+.1%}" if relative else f"{gap:+.4f}"
+            text = f"{gap / (row['score'] - gap):+.1%}" if relative else f"{gap:+.4f}"
             text += f" ({p})"
         return f"**{text}**" if row["confidence"] >= 1 - LEVEL else text
 
-    return markdown(
-        rows.assign(cell=rows.apply(cell, axis=1)).set_index(["model", columns])["cell"], columns
-    )
+    cells = rows.assign(cell=rows.apply(cell, axis=1), horizon=rows["horizon"].map(ahead))
+    return markdown(cells.set_index(["model", columns])["cell"], columns)
 
 
-def section(period: Period, results: pd.DataFrame, messages: list[str]) -> str:
+def other_tests(rows: pd.DataFrame) -> str:
+    """Show the comparisons with GARCH(1,1) where at least one test finds a gap."""
+    cells = {}
+    for row in rows[rows["model"] != GARCH].itertuples():
+        clear = row.garch_p_value < SIGNIFICANCE
+        answers = {
+            "Cosines": SIGNS[(-1 if row.garch_difference < 0 else 1) if clear else 0],
+            "Bartlett": row.garch_bartlett,
+            "Subsampling": "not used" if pd.isna(row.garch_subsampling) else row.garch_subsampling,
+        }
+        if not {"better", "worse"}.isdisjoint(answers.values()):
+            name = f"{row.loss.upper()}, {ahead(row.horizon)}: {row.model}"
+            cells |= {(name, test): answer for test, answer in answers.items()}
+    if not cells:
+        return "No test finds a gap with GARCH(1,1) on squared returns."
+    title = "Comparisons with GARCH(1,1) on squared returns where at least one test finds a gap"
+    return f"{title}:\n\n{markdown(pd.Series(cells).rename_axis(['model', 'test']), 'test')}"
+
+
+def section(period: Period, results: pd.DataFrame, messages: dict[str, list[str]]) -> str:
     """Tables of one period, from the most to the least important."""
-    rows = results[results["period"] == period.name]
-    whole = rows[rows["dates"] == "all"]
 
-    def pick(estimation: str, measure: str, loss: str, table: pd.DataFrame = whole) -> pd.DataFrame:
-        return table[
-            (table["estimation"] == estimation)
-            & (table["measure"] == measure)
-            & (table["loss"] == loss)
+    def pick(name: str = period.name, **choices: object) -> pd.DataFrame:
+        main = {"variant": "main", "estimation": "rolling", "measure": "squared return"}
+        rows = results[results["period"] == name]
+        for column, value in (main | {"dates": "all"} | choices).items():
+            rows = rows[rows[column] == value]
+        return rows
+
+    def made(rows: pd.DataFrame) -> list[str]:
+        first = rows.iloc[0]
+        cosines = rows.groupby("horizon")["cosines"].first()
+        return [
+            f"{first['forecasts']:,} forecasts one day ahead, made from {first['first']} to "
+            f"{first['last']}",
+            f"The tests use {', '.join(map(str, cosines[:-1]))} and {cosines.iloc[-1]} cosines at "
+            f"{', '.join(map(str, cosines.index[:-1]))} and {ahead(cosines.index[-1])}",
         ]
 
-    main = pick("rolling", "squared return", "qlike")
-    near = rows[(rows["horizon"] == 1) & (rows["dates"] != "all")]
-    intraday = pick("rolling", "5-minute variance", "qlike")
-    tables = [
-        ("QLIKE with squared returns, against GARCH(1,1)", table(main, "garch")),
-        ("QLIKE with squared returns, against HAR-RV", table(main, "har")),
-        ("QLIKE with the 5-minute variance, against GARCH(1,1)", table(intraday, "garch")),
-        ("QLIKE with the 5-minute variance, against HAR-RV", table(intraday, "har")),
-        (
-            "MSE with squared returns, against GARCH(1,1)",
-            table(pick("rolling", "squared return", "mse"), "garch"),
-        ),
-        (
-            "QLIKE with squared returns, against GARCH(1,1), one day ahead, by year",
-            table(pick("rolling", "squared return", "qlike", near), "garch", "dates"),
-        ),
-        (
-            "QLIKE with squared returns, against GARCH(1,1), when the models use every past return",
-            table(pick("expanding", "squared return", "qlike"), "garch"),
-        ),
+    def bullets(notes: list[str]) -> str:
+        return "\n".join(f"- {note}." for note in notes)
+
+    def show(title: str, rows: pd.DataFrame, against: str = "garch", by: str = "horizon") -> str:
+        return f"{title}:\n\n{table(rows, against, by)}"
+
+    near = {"measure": "5-minute variance", "loss": "qlike"}
+    usual, lags = pick(loss="qlike"), pick(loss="qlike", variant="lags")
+    every = results[(results["period"] == period.name) & (results["dates"] != "all")]
+    years = every[
+        (every["estimation"] == "rolling")
+        & (every["measure"] == "squared return")
+        & (every["loss"] == "qlike")
+        & (every["horizon"] == min(HORIZONS))
     ]
-    first = main.iloc[0]
-    made = f"{first['forecasts']:,} forecasts one day ahead"
-    notes = [*period.notes, f"{made}, made from {first['first']} to {first['last']}", *messages]
-    lines = "\n".join(f"- {note}." for note in notes)
-    shown = "\n\n".join(f"{title}:\n\n{text}" for title, text in tables)
-    return f"## {TITLES[period.name]}\n\n{lines}\n\n{shown}"
+    parts = [
+        f"## {TITLES[period.name]}",
+        bullets([*period.notes, *made(usual), *messages[period.name]]),
+        show("QLIKE with squared returns, against GARCH(1,1)", usual),
+        show("QLIKE with squared returns, against HAR-RV", usual, "har"),
+        show("QLIKE with the 5-minute variance, against GARCH(1,1)", pick(**near)),
+        show("QLIKE with the 5-minute variance, against HAR-RV", pick(**near), "har"),
+        show("MSE with squared returns, against GARCH(1,1)", pick(loss="mse")),
+        show(
+            "QLIKE with squared returns, against GARCH(1,1), one day ahead, by year",
+            years,
+            by="dates",
+        ),
+        show(
+            "QLIKE with squared returns, against GARCH(1,1), when the models use every past return",
+            pick(loss="qlike", estimation="expanding"),
+        ),
+        "### Lags of 1, 7 and 30 days",
+        "The usual lags of HAR are made for markets that close on weekends. Bitcoin never closes, "
+        "so a week has 7 returns and a month about 30.",
+        show("QLIKE with squared returns, against GARCH(1,1)", lags),
+        show(
+            "QLIKE with squared returns, against the same model with the usual lags",
+            lags[lags["usual_lags_difference"].notna()],
+            "usual_lags",
+        ),
+        "### Other factors for the 5-minute variance",
+        "One factor for every date also knows the prices that come after a forecast. Without any "
+        "factor, the models that are too high win when the 5-minute variance is too high.",
+        show(
+            "QLIKE with the 5-minute variance, against GARCH(1,1), with one factor for every date",
+            pick(**near, variant="one factor"),
+        ),
+        show(
+            "QLIKE with the 5-minute variance, against GARCH(1,1), without any factor",
+            pick(**near, variant="no factor"),
+        ),
+        "### Other tests",
+        "Three tests give their answer at the 5% level. The first one is the test of every table, "
+        "with cosines. The second one uses the Bartlett kernel instead, also known as Newey-West, "
+        "with 1.3 √n lags for n forecasts and the critical value of Kiefer and Vogelsang (2005). "
+        "The third one, subsampling (Frederiksen, Matsui and Pedersen, 2026), accepts losses "
+        "without a finite variance, but its blocks of 1.5 √n dates must be much longer than the "
+        "horizon.",
+        other_tests(pd.concat([usual, pick(loss="mse")])),
+    ]
+    name = f"{period.name} without outage"
+    if name in messages:
+        reduced = {loss: pick(name, loss=loss) for loss in ("qlike", "mse")}
+        after = {loss: pick(loss=loss, variant="after outage") for loss in ("qlike", "mse")}
+        days = f"{period.closed[0].date()} to {period.closed[-1].date()}"
+        parts += [
+            "### The outage",
+            f"First, the days from {days} are left out, and every model is estimated again.",
+            bullets([*made(reduced["qlike"]), *messages[name]]),
+            show(
+                "QLIKE with squared returns, against GARCH(1,1), without these days",
+                reduced["qlike"],
+            ),
+            show(
+                "MSE with squared returns, against GARCH(1,1), without these days", reduced["mse"]
+            ),
+            f"Then, only the forecasts whose {TRAIN_SIZE:,} returns all come after the outage.",
+            bullets(made(after["qlike"])),
+            show(
+                "QLIKE with squared returns, against GARCH(1,1), after the outage", after["qlike"]
+            ),
+            show("MSE with squared returns, against GARCH(1,1), after the outage", after["mse"]),
+        ]
+    return "\n\n".join(parts)
 
 
 def report(periods: list[Period], results: pd.DataFrame, messages: dict[str, list[str]]) -> str:
@@ -358,13 +548,17 @@ def report(periods: list[Period], results: pd.DataFrame, messages: dict[str, lis
         release=RELEASE,
         dataset=DATASET,
         credits=CREDITS,
-        names=[model.name for model in models(periods[0])],
+        garch=GARCH,
+        span=SPAN,
+        har=HAR,
         refit=REFIT_EVERY,
         train=TRAIN_SIZE,
         level=LEVEL,
         software=f"{software()}, scikit-learn {version('scikit-learn')}",
         seen=SEEN,
-        periods="\n\n".join(section(period, results, messages[period.name]) for period in periods),
+        periods="\n\n".join(
+            section(period, results, messages) for period in periods if period.name in TITLES
+        ),
     )
 
 
@@ -374,12 +568,14 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("bitcoin-benchmark"))
     folder = parser.parse_args().output
 
-    files = [pd.read_csv(fetch(name, folder / "downloads")) for name in FILES]
-    minutes = pd.concat(files, ignore_index=True)
+    *prices, listed = [pd.read_csv(fetch(name, folder / "downloads")) for name in FILES]
+    minutes = pd.concat(prices, ignore_index=True)
     print(f"Reading {len(minutes):,} minutes", flush=True)
-    periods = [read(name, minutes) for name in PERIODS]
+    halts = long_halts(listed, minutes)
+    periods = [read(name, minutes, halts) for name in PERIODS]
+    periods += [without_outage(period) for period in periods if len(period.closed)]
     for period in periods:
-        print(f"{TITLES[period.name]}: {'; '.join(period.notes)}", flush=True)
+        print(f"Period {period.name}: {'; '.join(period.notes)}", flush=True)
 
     tables, messages = [], {period.name: [] for period in periods}
     forecasts = forecast_all(periods)
