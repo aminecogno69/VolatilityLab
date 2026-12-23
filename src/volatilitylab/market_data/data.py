@@ -25,7 +25,10 @@ from volatilitylab.market_data.provenance import Provenance
 from volatilitylab.market_data.quality import QualityIssue, QualityReport, check_bars, issue
 from volatilitylab.market_data.tables import (
     VALUES,
+    Side,
     caller_level,
+    check_side,
+    nanoseconds,
     numbers,
     parsed_dates,
     renamed,
@@ -70,6 +73,7 @@ class MarketData:
         calendar: str | None = None,
         timestamp_unit: str | None = None,
         timezone: str | None = None,
+        stamped: Side | None = None,
         columns: Mapping[str, str] | None = None,
         availability_delay: pd.Timedelta = DEFAULT_DELAY,
         license_note: str = "not declared",
@@ -84,6 +88,7 @@ class MarketData:
             calendar=calendar,
             timestamp_unit=timestamp_unit,
             timezone=timezone,
+            stamped=stamped,
             columns=columns,
             availability_delay=availability_delay,
             license_note=license_note,
@@ -102,6 +107,7 @@ class MarketData:
         calendar: str | None = None,
         timestamp_unit: str | None = None,
         timezone: str | None = None,
+        stamped: Side | None = None,
         columns: Mapping[str, str] | None = None,
         availability_delay: pd.Timedelta = DEFAULT_DELAY,
         license_note: str = "not declared",
@@ -118,6 +124,7 @@ class MarketData:
             calendar=calendar,
             timestamp_unit=timestamp_unit,
             timezone=timezone,
+            stamped=stamped,
             columns=columns,
             availability_delay=availability_delay,
             license_note=license_note,
@@ -161,6 +168,7 @@ class MarketData:
         calendar: str | None = None,
         timestamp_unit: str | None = None,
         timezone: str | None = None,
+        stamped: Side | None = None,
         columns: Mapping[str, str] | None = None,
         availability_delay: pd.Timedelta = DEFAULT_DELAY,
         license_note: str = "not declared",
@@ -181,6 +189,9 @@ class MarketData:
                 is assumed, with a warning.
             timestamp_unit: ``s``, ``ms``, ``us`` or ``ns``. Required for epoch numbers.
             timezone: Timezone of dates that have a time of day but no offset.
+            stamped: ``start`` or ``end`` if each date is the time its session opens or
+                closes. Without it, a date belongs to the session it falls in, and midnight
+                UTC is read as the start of a day.
             columns: Names to replace, as ``{"name in the table": "expected name"}``.
             availability_delay: Time after the close before a bar can be used.
             license_note: Terms that apply to the data.
@@ -196,6 +207,8 @@ class MarketData:
         """
         if availability_delay < pd.Timedelta(0):
             raise DataError("availability_delay cannot be negative")
+        if stamped is not None:
+            check_side(stamped)
         now = utc_now() if ingested_at is None else ensure_utc(ingested_at, "ingested_at")
         assumed = list(assumptions)
         if calendar is None:
@@ -209,7 +222,7 @@ class MarketData:
         market = TradingCalendar(calendar)
 
         table = renamed(frame, columns)
-        sessions = _sessions(table["date"], market, timestamp_unit, timezone, now, assumed)
+        sessions = _sessions(table["date"], market, timestamp_unit, timezone, stamped, now, assumed)
         if sessions.duplicated().any():
             day = sessions[sessions.duplicated()].iloc[0]
             raise DataError(
@@ -223,7 +236,7 @@ class MarketData:
         bars = bars.sort_index()
         closes = market.closes(pd.DatetimeIndex(bars.index))
         assumed.append(f"available_at assumed to be the close plus {availability_delay}")
-        stamped = pd.DataFrame(
+        dated = pd.DataFrame(
             {
                 "session": bars.index,
                 "event_time": closes.to_numpy(),
@@ -235,20 +248,20 @@ class MarketData:
             index=bars.index,
         )
         for name in ("event_time", "available_at"):
-            stamped[name] = pd.to_datetime(stamped[name], utc=True)
-        stamped["ingested_at"] = stamped["ingested_at"].astype("datetime64[ns, UTC]")
-        stamped[VALUES] = bars[VALUES]
+            dated[name] = pd.to_datetime(dated[name], utc=True)
+        dated["ingested_at"] = dated["ingested_at"].astype("datetime64[ns, UTC]")
+        dated[VALUES] = bars[VALUES]
 
         issues: list[QualityIssue] = []
-        early = stamped["available_at"] > now
+        early = dated["available_at"] > now
         if early.any():
             issues.append(
-                issue("incomplete_bar", "left out, the session was not over", stamped.index[early])
+                issue("incomplete_bar", "left out, the session was not over", dated.index[early])
             )
-            stamped = stamped[~early]
-        if stamped.empty:
+            dated = dated[~early]
+        if dated.empty:
             raise DataError("no complete bar to import")
-        actions = _actions(bars.loc[stamped.index], market)
+        actions = _actions(bars.loc[dated.index], market)
 
         data = cls(
             symbol=symbol,
@@ -261,8 +274,8 @@ class MarketData:
                 source_sha256=source_sha256,
                 assumptions=tuple(assumed),
             ),
-            quality=QualityReport(len(stamped)),
-            _bars=stamped.reset_index(drop=True)[BAR_COLUMNS],
+            quality=QualityReport(len(dated)),
+            _bars=dated.reset_index(drop=True)[BAR_COLUMNS],
             _actions=actions,
         )
         data = data._checked(tuple(issues))
@@ -320,8 +333,9 @@ class MarketData:
     def revise(self, newer: MarketData) -> MarketData:
         """Add the bars of a later import.
 
-        A changed bar becomes usable only from the later import, whatever its session.
-        Splits and dividends must agree on the sessions both imports cover.
+        A bar that changed becomes usable only from the later import, whatever its session. So
+        does a bar that the current data could have had and did not. Splits and dividends must
+        agree on the sessions both imports cover.
         """
         if (newer.symbol, newer.calendar) != (self.symbol, self.calendar):
             raise DataError("a revision must have the same symbol and calendar")
@@ -336,9 +350,14 @@ class MarketData:
         changed = latest.loc[shared[~same.to_numpy()]].copy()
         changed["available_at"] = changed["ingested_at"]
         changed["availability"] = "observed"
-        added = latest.loc[latest.index.difference(current.index)]
+        added = latest.loc[latest.index.difference(current.index)].copy()
+        late = added["available_at"] <= self.provenance.ingested_at
+        added.loc[late, "available_at"] = added.loc[late, "ingested_at"]
+        added.loc[late, "availability"] = "observed"
         extra = pd.concat([changed, added]).reset_index()
-        new_actions = newer._actions[~newer._actions["session"].isin(shared)]
+        new_actions = newer._actions[~newer._actions["session"].isin(shared)].copy()
+        unknown = new_actions["session"].isin(added.index[late])
+        new_actions.loc[unknown, "available_at"] = newer.provenance.ingested_at
         merged = replace(
             self,
             provenance=newer.provenance,
@@ -385,6 +404,7 @@ def _sessions(
     calendar: TradingCalendar,
     unit: str | None,
     timezone: str | None,
+    stamped: Side | None,
     now: pd.Timestamp,
     assumed: list[str],
 ) -> pd.Series:
@@ -401,7 +421,7 @@ def _sessions(
 
     if stamps.dt.tz is None:
         midnight = (stamps == stamps.dt.normalize()) | stamps.isna()
-        if midnight.all():
+        if midnight.all() and stamped != "end":
             check_range(stamps.dt.tz_localize("UTC"), latest=latest)
             return stamps.astype("datetime64[ns]")
         if timezone is None:
@@ -410,13 +430,35 @@ def _sessions(
 
     in_utc = stamps.dt.tz_convert("UTC")
     check_range(in_utc, latest=latest)
-    if (in_utc == in_utc.dt.normalize()).all():
+    labels = stamped != "end" and bool((in_utc == in_utc.dt.normalize()).all())
+    if labels:
         assumed.append("midnight UTC timestamps read as session dates")
-        local = in_utc
-    else:
-        local = stamps.dt.tz_convert(calendar.timezone)
+    local = in_utc if labels else in_utc.dt.tz_convert(calendar.timezone)
     days: pd.Series = local.dt.normalize().dt.tz_localize(None).astype("datetime64[ns]")
-    return days
+
+    # The session of the futures opens the evening before, and a holiday can last two weeks.
+    known = calendar.sessions(
+        days.min() - pd.Timedelta(days=20 if stamped == "end" else 1),
+        days.max() + pd.Timedelta(days=1),
+    )
+    if known.empty:
+        return days
+    times = nanoseconds(in_utc)
+    opens, closes = nanoseconds(calendar.opens(known)), nanoseconds(calendar.closes(known))
+    begun = np.searchsorted(opens, times, side="left") - 1  # last session that began before
+    if stamped == "end":
+        return days.where(begun < 0, known[begun])
+    ahead = np.minimum(np.searchsorted(closes, times, side="right"), len(known) - 1)
+    inside = (opens[ahead] <= times) & (times < closes[ahead])
+    if stamped is None and (inside & (begun >= 0) & (closes[begun] == times)).any():
+        text = "each date read as the start of a session, and not as the end of the one before"
+        assumed.append(text)
+        warnings.warn(
+            f"{text} (pass stamped='start' or stamped='end')",
+            AssumptionWarning,
+            stacklevel=caller_level(),
+        )
+    return days if labels else days.where(~inside, known[ahead])
 
 
 def _actions(bars: pd.DataFrame, calendar: TradingCalendar) -> pd.DataFrame:

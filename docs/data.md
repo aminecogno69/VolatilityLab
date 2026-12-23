@@ -12,7 +12,8 @@ Each bar carries four times, in UTC.
 | `ingested_at` | Moment of the import |
 
 `availability` is `assumed` when `available_at` is the close plus a delay (one hour by default). It
-is `observed` for a bar corrected by a later import, which becomes usable at that import.
+is `observed` for a bar that `revise` takes from a later import, because the first one had another
+value for it, or no value at all. Such a bar becomes usable at the later import.
 
 `data.as_of(moment)` returns the dataset as it was known at `moment`.
 
@@ -22,8 +23,17 @@ accuracy is therefore only complete from your first import onwards.
 ## Dates
 
 Text dates follow ISO 8601. Numeric dates need `timestamp_unit`, and are refused outside a plausible
-range. Dates with a time of day are converted to the session of the exchange. A time without an
-offset needs `timezone`.
+range. A time without an offset needs `timezone`.
+
+A date with a time of day goes to the session in which it falls. For the futures of the CME, which open
+at 17:00 in Chicago, a bar dated 17:00 on a Sunday is the session of Monday. Outside trading hours, the
+date is the one of the day in the timezone of the exchange.
+
+A crypto day starts and ends at midnight UTC, so a bar dated by a midnight can be the day before or the
+day after. The import takes the day after, as if each date were the start of its bar, and says so with a
+warning. Pass `stamped="start"` to confirm it, or `stamped="end"` when your source dates each bar by its
+end. A day of error would let a forecast see the return that it predicts, once these prices are used with
+a variance measured from intraday prices.
 
 ## Splits and dividends
 
@@ -53,9 +63,11 @@ documentation of your source, because the wrong answer shows each price one bar 
 The import notices the mistake when the source only has the trading hours of a market that closes at
 night. It cannot notice it when the source has prices around the clock.
 
-- All bars must have the same length, which is read from the most common gap between two dates.
+- All bars must have the same length, which is read from the most common gap between two dates. A
+  session whose bars last longer is left out, because their prices would be known too early.
 - Only the sessions that the source covers from the open to the close are kept, because half a session
-  would look calm.
+  would look calm. Inside the file, a hole is reported and nothing is left out, because the import
+  cannot tell a missing bar from a time without trades.
 - Bars outside the sessions are left out, and the provenance says how many.
 - A bar can span the open or the close. The last hourly bar of New York, for example, starts at 15:30
   and trading stops at 16:00. Such a bar is cut there when the source has nothing else in the closed
@@ -142,14 +154,16 @@ Everything else is reported in `data.quality` with a warning, and left unchanged
 After a missing session, the next return covers several sessions.
 
 For intraday data, `missing_session`, `missing_value`, `nonpositive_price`, `inconsistent_bar` and
-`negative_volume` mean the same, and a bar without a price is left out. It also has four codes of its
+`negative_volume` mean the same, and a bar without a price is left out. It also has six codes of its
 own:
 
 | Code | Meaning |
 | --- | --- |
 | `incomplete_session` | The source starts or stops during the session. The session is left out. |
 | `crossing_bar` | A bar mixes two periods, such as the session and the night. The bar is left out. |
+| `longer_bars` | The bars last longer than the others. The session is left out. |
 | `long_gap` | No trade for more than an hour, not counting the lunch break |
+| `quiet_edge` | No trade in the first or the last 15 minutes, in a market that closes at night |
 | `flat_session` | The price never moved |
 
 ## Snapshots

@@ -244,7 +244,9 @@ def test_a_missing_bar_keeps_the_last_price() -> None:
 def test_a_late_first_bar_does_not_bring_the_night_in() -> None:
     first, second = walk(13, seed=1), 2 * walk(13, seed=2)
     table = pd.concat([night("2024-01-02", first), night("2024-01-03", second).iloc[1:]])
-    returns = load(table, calendar="XNYS").returns("30min").loc["2024-01-03"]
+    with pytest.warns(DataQualityWarning, match="quiet_edge"):
+        data = load(table, calendar="XNYS")
+    returns = data.returns("30min").loc["2024-01-03"]
     assert returns.iloc[0] == 0
     assert returns.sum() == pytest.approx(np.log(second[-1] / second[1]))
 
@@ -324,6 +326,34 @@ def test_an_hour_without_trades_at_the_edges_is_a_gap() -> None:
         data = load(table)
     assert data.quality.codes == ("long_gap",)
     assert data.quality.issues[0].sessions == ("2024-01-01", "2024-01-03")
+
+
+def test_a_market_that_closes_trades_at_its_open_and_at_its_close() -> None:
+    days = [night(f"2024-01-{day:02}", walk(13, day)) for day in (2, 3, 4, 5)]
+    table = pd.concat([days[0], days[1].iloc[1:], days[2].iloc[:-1], days[3]])
+    with pytest.warns(DataQualityWarning, match="no trade in the first or the last 15 min"):
+        data = load(table, calendar="XNYS")
+    assert data.quality.codes == ("quiet_edge",)
+    assert data.quality.issues[0].sessions == ("2024-01-03", "2024-01-04")
+
+
+@pytest.mark.parametrize("stamped", ["start", "end"])
+def test_sessions_with_longer_bars_are_left_out(stamped: str) -> None:
+    """Read as a bar of one minute, an hourly bar would show its close 59 minutes too early."""
+    minutes = bars(walk(4 * 1440, 1), "2024-01-01", "1min")
+    hours = bars(walk(24), "2024-01-02")
+    if stamped == "end":
+        minutes["time"] += pd.Timedelta("1min")
+        hours["time"] += pd.Timedelta("1h")
+    # Bars of one minute that are rare are not long.
+    rare = np.sort(np.random.default_rng(0).choice(1440, 300, replace=False)) + 2 * 1440
+    table = pd.concat([minutes[:1440], hours, minutes.iloc[rare], minutes[3 * 1440 :]])
+    with pytest.warns(DataQualityWarning, match="longer_bars"):
+        data = load(table, stamped=stamped)
+    assert data.width == pd.Timedelta("1min")
+    assert data.quality.codes == ("longer_bars",)
+    assert data.quality.issues[0].sessions == ("2024-01-02",)
+    assert list(realized_variance(data).index.day) == [1, 3, 4]
 
 
 @pytest.mark.parametrize(("actual", "declared"), [("start", "end"), ("end", "start")])
