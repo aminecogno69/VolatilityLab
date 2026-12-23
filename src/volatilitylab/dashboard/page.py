@@ -45,7 +45,8 @@ def write_dashboard(
 ) -> Path:
     """Write one HTML page that any browser opens, without a server or a network.
 
-    Pass ``forecasts``, ``results`` or both. The same arguments always give the same file.
+    Pass ``forecasts``, ``results`` or both. On the same computer, the same arguments always give
+    the same file.
 
     Args:
         path: File to write.

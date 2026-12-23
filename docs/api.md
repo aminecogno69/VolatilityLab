@@ -16,6 +16,10 @@
 
 ::: volatilitylab.forecasting
 
+## Dashboard
+
+::: volatilitylab.dashboard
+
 ## Core
 
 ::: volatilitylab.core

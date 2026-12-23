@@ -16,6 +16,9 @@ The API can change between minor versions until 1.0.
   `known_probabilities` gives the probability of each regime as it could be known on each date.
 - `simulate_regimes` invents a market whose regimes are known. A new page of the documentation uses it to
   show when `RegimeModel` finds the right regimes, and when it does not.
+- `write_dashboard` puts a study in one HTML page that works offline: forecasts, scores, regimes,
+  assumptions and limits. It also explores the scores of a benchmark. `python -m volatilitylab.dashboard`
+  writes a demonstration.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
   The results of the other assets do not change.
 
