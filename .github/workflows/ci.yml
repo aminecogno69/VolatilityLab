@@ -62,6 +62,7 @@ jobs:
           uv venv --no-project /tmp/clean
           uv pip install --python /tmp/clean/bin/python dist/*.whl
           /tmp/clean/bin/python scripts/run_readme.py
+          /tmp/clean/bin/python -m volatilitylab.dashboard /tmp/demo.html
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

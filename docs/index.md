@@ -7,6 +7,7 @@ sample, with the assumptions of each step kept visible. It is alpha software.
 - [Volatility models](models.md) gives the formula and the limits of each model.
 - [Volatility regimes](regimes.md) finds calm and volatile periods, and shows when it fails.
 - [Comparing models](comparison.md) explains the protocol, the scores and the tests.
+- [Research dashboard](dashboard.md) puts a study in one HTML page.
 - [GARCH benchmark](garch-benchmark.md) compares six models on stocks and currencies.
 - [Architecture](architecture.md) describes the layers and the plan.
 - [API](api.md) lists every public class.
