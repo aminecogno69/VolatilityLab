@@ -200,6 +200,12 @@ The picture is the page that `python -m volatilitylab.dashboard demo.html` write
 The [plan](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/architecture.md#plan) goes
 further.
 
+## Citation
+
+To cite VolatilityLab in a paper, use "Cite this repository" on GitHub, or
+[CITATION.cff](https://github.com/aminecogno69/VolatilityLab/blob/main/CITATION.cff). Please name the
+version, because the forecasts can change from one version to the next.
+
 ## Contributing
 
 See [CONTRIBUTING.md](https://github.com/aminecogno69/VolatilityLab/blob/main/CONTRIBUTING.md) for the
