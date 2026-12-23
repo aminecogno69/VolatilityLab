@@ -5,7 +5,6 @@ from __future__ import annotations
 import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from math import isclose
 
 import numpy as np
 import numpy.typing as npt
@@ -146,13 +145,22 @@ class RollingForecasts:
         """Number of periods each forecast covers."""
         return len(self.variance.columns.unique("step"))
 
-    def evaluate(self, proxy: pd.Series | None = None, *, horizon: int | None = None) -> Evaluation:
+    def evaluate(
+        self,
+        proxy: pd.Series | None = None,
+        *,
+        horizon: int | None = None,
+        rescale: bool = False,
+    ) -> Evaluation:
         """Compare the forecasts with what happened next.
 
         Args:
             proxy: Variance of each period, measured after the fact. Its name appears in every
                 report. Squared returns by default.
             horizon: Number of periods to compare, all of them by default.
+            rescale: Give the proxy the level of the squared returns. Each forecast has its own
+                factor, the ratio of their means over the returns it could use: the last
+                ``train_size``, or all of them if ``expanding``. Later data never change it.
 
         Raises:
             ModelError: The proxy is unusable, or the forecasts do not reach the horizon.
@@ -164,6 +172,11 @@ class RollingForecasts:
         measured = _measured(proxy, self.returns.index)
         windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
         realized = windows[self.train_size :].mean(axis=1)
+        name = measured.name
+        if rescale:
+            level = self._past_mean(self.returns**2) / self._past_mean(measured)
+            realized = realized * level.to_numpy()[: len(realized)]
+            name = f"{name}, rescaled before each forecast"
         known = self.variance.iloc[: len(realized)]
         return Evaluation(
             forecasts=pd.DataFrame(
@@ -172,13 +185,19 @@ class RollingForecasts:
                     for model in known.columns.unique("model")
                 }
             ),
-            realized=pd.Series(realized, index=known.index, name=measured.name),
+            realized=pd.Series(realized, index=known.index, name=name),
             horizon=horizon,
             train_size=self.train_size,
             expanding=self.expanding,
             refit_every=self.refit_every,
             periods_per_year=annualisation(self.returns),
         )
+
+    def _past_mean(self, values: pd.Series) -> pd.Series:
+        """Mean over the returns that each forecast could use."""
+        used = values.expanding() if self.expanding else values.rolling(self.train_size)
+        mean: pd.Series = used.mean().iloc[self.train_size - 1 :]
+        return mean
 
 
 def walk_forward(
@@ -268,11 +287,15 @@ def _forecasts(
                 raise ModelError(f"expected {dates} dates and {horizon} steps, got {table.shape}")
             if not (np.isfinite(table) & (table > 0)).all():
                 raise ModelError("a forecast is not positive and finite")
-            # The later returns must not change a forecast made before them. Only step 1 is
-            # compared, because it is never simulated.
-            known = fitted.forecast(1).variance.iloc[0]
-            if not isclose(table[0, 0], known, rel_tol=1e-6):
-                raise ModelError("a rolling forecast uses returns that were not known yet")
+            # The later returns must not change a forecast made before them.
+            for date in sorted({0, dates // 2}):
+                known = fitted.apply(returns.iloc[begin : first + date]) if date else fitted
+                alone = known.rolling_forecast(horizon, 1).to_numpy(dtype=float)
+                if not np.allclose(table[date], alone, rtol=1e-6, atol=0):
+                    raise ModelError(
+                        "a rolling forecast uses returns that were not known yet, or changes from "
+                        "one call to the next"
+                    )
         except ModelError as error:
             error.add_note(f"{model.name}, estimated on returns up to {origin}")
             raise
