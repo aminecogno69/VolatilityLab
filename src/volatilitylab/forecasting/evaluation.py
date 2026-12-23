@@ -146,13 +146,22 @@ class RollingForecasts:
         """Number of periods each forecast covers."""
         return len(self.variance.columns.unique("step"))
 
-    def evaluate(self, proxy: pd.Series | None = None, *, horizon: int | None = None) -> Evaluation:
+    def evaluate(
+        self,
+        proxy: pd.Series | None = None,
+        *,
+        horizon: int | None = None,
+        rescale: bool = False,
+    ) -> Evaluation:
         """Compare the forecasts with what happened next.
 
         Args:
             proxy: Variance of each period, measured after the fact. Its name appears in every
                 report. Squared returns by default.
             horizon: Number of periods to compare, all of them by default.
+            rescale: Give the proxy the level of the squared returns. Each forecast has its own
+                factor, the ratio of their means over the returns it could use: the last
+                ``train_size``, or all of them if ``expanding``. Later data never change it.
 
         Raises:
             ModelError: The proxy is unusable, or the forecasts do not reach the horizon.
@@ -164,6 +173,11 @@ class RollingForecasts:
         measured = _measured(proxy, self.returns.index)
         windows = np.lib.stride_tricks.sliding_window_view(measured.to_numpy(), horizon)
         realized = windows[self.train_size :].mean(axis=1)
+        name = measured.name
+        if rescale:
+            level = self._past_mean(self.returns**2) / self._past_mean(measured)
+            realized = realized * level.to_numpy()[: len(realized)]
+            name = f"{name}, rescaled before each forecast"
         known = self.variance.iloc[: len(realized)]
         return Evaluation(
             forecasts=pd.DataFrame(
@@ -172,13 +186,19 @@ class RollingForecasts:
                     for model in known.columns.unique("model")
                 }
             ),
-            realized=pd.Series(realized, index=known.index, name=measured.name),
+            realized=pd.Series(realized, index=known.index, name=name),
             horizon=horizon,
             train_size=self.train_size,
             expanding=self.expanding,
             refit_every=self.refit_every,
             periods_per_year=annualisation(self.returns),
         )
+
+    def _past_mean(self, values: pd.Series) -> pd.Series:
+        """Mean over the returns that each forecast could use."""
+        used = values.expanding() if self.expanding else values.rolling(self.train_size)
+        mean: pd.Series = used.mean().iloc[self.train_size - 1 :]
+        return mean
 
 
 def walk_forward(

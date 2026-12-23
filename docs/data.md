@@ -93,7 +93,7 @@ fit = HARModel(variance).fit(returns[variance.reindex(returns.index) > 0])
   line keeps the days that have a measure.
 - **Unit.** It does not matter to `HARModel`, which scales the measure to the returns. To compare
   forecasts with `evaluate`, the measure must be in squared decimal returns, such as 0.0001 for a day
-  that moves by 1%. `rescaled(variance, returns)` gives it this unit.
+  that moves by 1%. With `rescale=True`, `evaluate` gives it this unit.
 
 The [VOLARE archive](https://volare.unime.it) publishes such measures for stocks, exchange rates and
 futures, and [its paper](https://arxiv.org/abs/2602.19732) explains how they are computed. You need an

@@ -61,10 +61,15 @@ one used:
   for several values of `step`: it should stay about the same.
 - Any other named series works.
 
-`rescaled(proxy, returns)` multiplies a proxy so that its mean equals the mean squared return, as
+A proxy that is always too low favours the models that are too low. `evaluate(proxy, rescale=True)`
+gives it the level of the squared returns. Each forecast has its own factor: the mean squared return
+divided by the mean of the proxy, over the last `train_size` returns known at that date, or over every
+past return if `expanding`. A later price never changes the score of an earlier forecast.
+
+`rescaled(proxy, returns)` uses one factor for every date instead, as
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889) do.
-Without it, a proxy that is always too low favours the models that are too low. The factor uses every
-date, and the report shows it.
+This factor also depends on the returns that come after a forecast, so it can favour a model when the
+bias of the proxy changes over the years. Keep it for the description of a whole sample.
 
 ## The scores
 
@@ -79,11 +84,48 @@ a noisy proxy distorts them, so do not rank models with them.
 ## The tests
 
 A small gap can be luck. `result.diebold_mariano(first, second)` tests whether two models have the
-same expected loss. A negative difference favours the first one. The losses of overlapping horizons
-are correlated, so the test uses the variance estimator recommended by
-[Lazarus, Lewis, Stock and Watson (2018)](https://scholar.harvard.edu/sites/scholar.harvard.edu/files/stock/files/lazarus_lewis_stock_watson_har_inference_recommendations_for_practice_jbes_2018.pdf),
-with fewer terms for long horizons. On 500 simulated losses or more, without any real gap, it finds
-one at the 5% level in 5% to 6% of cases, for horizons up to 21 periods.
+same expected loss. A negative difference favours the first one.
+
+Overlapping horizons make the losses correlated: two forecasts of the next 21 days, made one day apart,
+share 20 of these days. The variance of the mean gap must allow for it, and there are many ways to do
+so. This test follows
+[Lazarus, Lewis, Stock and Watson (2018)](https://scholar.harvard.edu/sites/scholar.harvard.edu/files/stock/files/lazarus_lewis_stock_watson_har_inference_recommendations_for_practice_jbes_2018.pdf):
+
+- **Kernel:** equal-weighted cosines. The long-run variance of the gap is the mean square of its `B`
+  slowest cosine waves, so it is never negative.
+- **Bandwidth:** for `n` forecasts, `B` is the smaller of `0.4 * n ** (2 / 3)` and `n / (2 * horizon)`,
+  rounded down. The first rule is theirs. The second one is ours: it only keeps waves of at least four
+  horizons, because the overlap flattens the shorter ones.
+- **Correction for small samples:** the p-value comes from a Student t distribution with `B` degrees of
+  freedom, which allows for the noise of this variance. The correction of
+  [Harvey, Leybourne and Newbold (1997)](https://econpapers.repec.org/RePEc:eee:intfor:v:13:y:1997:i:2:p:281-291)
+  was made for another variance, so it is not used.
+
+`degrees` gives `B`. With 2,000 forecasts, it is 63 for the next day and 47 for the next 21 days.
+
+[`false_alarms.py`](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/false_alarms.py)
+invents markets where two forecasters are equally good, and counts how often a test at the 5% level
+still finds a gap. The columns give the number of forecasts and the horizon:
+
+| Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| Normal, errors of the same size     | 4.8%       | 4.7%        | 4.3%         | 5.3%         | 5.0%          | 5.1%           |
+| Normal, one noisy, one 27% too low  | 5.1%       | 5.8%        | 7.0%         | 4.8%         | 5.2%          | 6.0%           |
+| Extreme, errors of the same size    | 4.2%       | 4.2%        | 4.7%         | 3.4%         | 4.0%          | 3.4%           |
+| Extreme, one noisy, one 27% too low | 14.9%      | 18.9%       | 26.6%        | 14.3%        | 17.0%         | 24.9%          |
+
+With normal shocks, the test stays close to 5%. In the first line, a more common choice, the Bartlett
+kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
+
+**Extreme returns are the weak point.** The test needs losses with a finite variance. Here, the extreme
+shocks follow a Student t distribution with 3.2 degrees of freedom, close to the daily returns of
+bitcoin, and squared returns then have no finite variance. When one model is noisy and the other one is
+too low, the test finds a gap far too often, and more forecasts do not help. So with such returns, a
+p-value just below 5% is weak evidence.
+[Frederiksen, Matsui and Pedersen (2026)](https://arxiv.org/abs/2605.16866) explain why, and propose a
+test that compares the whole sample with each of its short blocks. The script has it as `subsampling`.
+In the last line, it finds a gap in 3% to 4% of cases for the next day, but in more than 25% for the next
+21 days: its blocks must be much longer than the horizon.
 
 `result.confidence_set()` compares all the models at once. It is the model confidence set of
 [Hansen, Lunde and Nason (2011)](https://reinhardhansen.github.io/papers/2011HansenLundeNason-MCS-Econometrica.pdf):
@@ -93,9 +135,16 @@ Models that make the same forecasts have a p-value of 1 against each other, and 
 together.
 
 The original method uses a bootstrap, which excludes good models too often when horizons overlap. This
-one uses the same variance estimator as the Diebold-Mariano test. On 500 simulated losses or more,
-with models that are all equally good, it excludes at least one of them in 8% to 15% of cases. The aim
-is 10%.
+one uses the same variance as the Diebold-Mariano test. With three pairs such as those above, so six
+forecasters that are equally good, the script counts how often it excludes at least one of them. The
+aim is 10%:
+
+| Shocks, forecasters                 | 365, 1 day | 365, 5 days | 365, 21 days | 2,000, 1 day | 2,000, 5 days | 2,000, 21 days |
+| ----------------------------------- | ---------- | ----------- | ------------ | ------------ | ------------- | -------------- |
+| Normal, errors of the same size     | 8.7%       | 7.5%        | 7.9%         | 8.4%         | 10.0%         | 8.7%           |
+| Normal, one noisy, one 27% too low  | 8.6%       | 10.0%       | 11.2%        | 12.4%        | 13.2%         | 14.1%          |
+| Extreme, errors of the same size    | 8.1%       | 11.2%       | 9.5%         | 8.1%         | 8.1%          | 7.6%           |
+| Extreme, one noisy, one 27% too low | 26.9%      | 30.8%       | 34.6%        | 26.4%        | 31.7%         | 38.7%          |
 
 ## Limits
 
