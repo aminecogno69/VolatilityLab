@@ -619,16 +619,43 @@ def moving(seed: int, reaction: tuple[float, float, float], degrees: int) -> pd.
         (GARCHModel(), 36, 3151.79),
         (GJRGARCHModel(), 58, 3130.06),
         (EGARCHModel(), 13, 3062.14),
-        (APARCHModel(), 19, 3023.01),
+        (APARCHModel(), 19, 3021.79),
     ],
     ids=str,
 )
 def test_the_first_peak_is_not_always_the_estimate(model, seed: int, best: float) -> None:
-    """The first search ends 2, 6, 17 and 19 below ``best``, the highest log-likelihood known."""
+    """The first search ends 2, 6, 17 and 17 below ``best``, the highest log-likelihood known."""
     fit = model.fit(moving(seed, (0.01, 0.0, 0.985), 5))
     assert fit.diagnostics.log_likelihood == pytest.approx(best, abs=0.1)
     assert fit.diagnostics.agreeing < fit.diagnostics.searches
     assert fit.diagnostics.local_maximum
+
+
+@pytest.mark.parametrize(
+    ("model", "seed"),
+    [
+        (GARCHModel(), 36),
+        (GJRGARCHModel(), 58),
+        (EGARCHModel(), 13),
+        (APARCHModel(), 14),
+        (APARCHModel(), 19),
+    ],
+    ids=str,
+)
+def test_rounding_does_not_move_the_forecast(model, seed: int) -> None:
+    """Another processor changes the last digits. With a power below 1, APARCH moved by 10%."""
+    returns = moving(seed, (0.01, 0.0, 0.985), 5)
+    forecast = model.fit(returns).forecast(1).variance.iloc[0]
+    for draw in range(3):
+        noise = np.random.default_rng(draw).normal(scale=1e-14, size=len(returns))
+        other = model.fit(returns * (1 + noise)).forecast(1).variance.iloc[0]
+        assert other == pytest.approx(forecast, rel=0.01)
+
+
+def test_the_power_of_aparch_is_one_or_more() -> None:
+    """A lower power would be more likely here, but the likelihood then has many peaks."""
+    fit = APARCHModel().fit(moving(26, (0.01, 0.0, 0.985), 5))
+    assert fit.parameters["delta"] > 1 - 1e-6
 
 
 def calm(seed: int, count: int = 1000) -> pd.Series:

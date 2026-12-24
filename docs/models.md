@@ -55,6 +55,14 @@ and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic 
 are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
 shock of variance 1.
 
+`delta` is between 1 and 4. The authors of the model
+([Ding, Granger and Engle, 1993](https://doi.org/10.1016/0927-5398%2893%2990006-D))
+and the `arch` library also allow a power below 1. We leave it out because the search is then no longer
+reliable: `|shock|^delta` has an infinite slope where the mean equals a return, so the likelihood has a
+peak at almost every return, and rounding decides which one is found. The limit has a cost. When the most
+likely power is below 1, the estimate has `delta = 1` and a lower likelihood than an APARCH without the
+limit.
+
 ## Student t shocks
 
 `distribution="t"` gives any of these models shocks that follow a Student t distribution, where extreme

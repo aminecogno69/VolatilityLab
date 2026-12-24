@@ -16,7 +16,7 @@ from typing import Any, Literal
 import numpy as np
 import pandas as pd
 from arch import arch_model
-from arch.univariate import EGARCH
+from arch.univariate import APARCH, EGARCH
 
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
@@ -31,6 +31,7 @@ MAXIMUM_ITERATIONS = 1000
 SAME_LIKELIHOOD = 0.1
 # Searches that start beside the best estimate, as long as they find a better one.
 CONFIRMATIONS = 3
+LOWEST_POWER = 1.0  # of an APARCH
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
@@ -42,7 +43,7 @@ Kind = Literal["garch", "egarch", "aparch"]
 _STARTS: Mapping[Kind, tuple[tuple[float, float, float, float], ...]] = {
     "garch": ((0.03, 0.0, 0.96, 2.0), (0.03, 0.10, 0.90, 2.0)),
     "egarch": ((0.05, 0.0, 0.98, 2.0), (0.15, -0.08, 0.96, 2.0)),
-    "aparch": ((0.10, 0.0, 0.50, 2.0), (0.05, -0.6, 0.93, 1.2), (0.05, 0.9, 0.94, 0.5)),
+    "aparch": ((0.10, 0.0, 0.50, 2.0), (0.05, -0.6, 0.93, 1.2), (0.05, 0.9, 0.94, 1.2)),
 }
 # A shock fades within days. It is also the last resort when no estimate is usable.
 _FADING = (0.10, 0.0, 0.50, 2.0)
@@ -87,6 +88,19 @@ class _StableEGARCH(EGARCH):
         return np.array([size, memory]), np.array([0.0, 1 / self._returns - 1])
 
 
+class _SmoothAPARCH(APARCH):
+    """APARCH whose power is 1 or more.
+
+    Below 1, ``abs(return - mean) ** delta`` has an infinite slope where the mean equals a return.
+    The likelihood then has a peak at almost every return, and rounding decides where a search ends.
+    """
+
+    def bounds(self, resids: Any) -> list[tuple[float, float]]:
+        """Limits of each parameter, where the power comes last."""
+        *others, (_, highest) = super().bounds(resids)
+        return [*others, (LOWEST_POWER, highest)]
+
+
 @dataclass(frozen=True, slots=True)
 class _Specification:
     """Settings of one ``arch`` model, which reads the returns times ``scale``."""
@@ -113,6 +127,8 @@ class _Specification:
         )
         if self.kind == "egarch":
             model.volatility = _StableEGARCH(self.lags, len(returns))
+        if self.kind == "aparch":
+            model.volatility = _SmoothAPARCH(p, o, q)
         return model
 
 
@@ -364,7 +380,8 @@ class APARCHModel:
     ``volatility[t] ** delta = omega
     + sum(alpha[i] * (abs(shock[t-i]) - gamma[i] * shock[t-i]) ** delta)
     + sum(beta[j] * volatility[t-j] ** delta)``, where the first ``o`` lags have a
-    ``gamma``. A positive ``gamma`` means that losses raise volatility more than gains.
+    ``gamma``. A positive ``gamma`` means that losses raise volatility more than gains. The power
+    is 1 or more: below, the likelihood has a peak at almost every return.
     """
 
     p: int = 1

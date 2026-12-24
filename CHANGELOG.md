@@ -55,6 +55,8 @@ that say when they cannot answer.
   looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
 - The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
   market that moves by 0.02% a day or less.
+- The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
+  The power is now 1 or more.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get
   the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
   early.
@@ -69,6 +71,7 @@ No public name of 0.1 or 0.2 is gone, and their snapshots can still be read. A f
 change:
 
 - The estimates of the GARCH models move a little, because the optimiser now works in another unit.
+- An APARCH whose most likely power is below 1 now has a power of 1, and a lower likelihood.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.
 - On the calendars `24/7` and `24/5`, daily bars dated at midnight give a warning without `stamped`,
