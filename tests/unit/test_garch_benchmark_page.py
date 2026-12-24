@@ -69,8 +69,28 @@ def test_tables_of_the_counts_by_horizon(place: int, assets: dict[str, str]) -> 
         assert shown.loc[model, column] == (" ".join(counts) or "0")
 
 
-def test_table_of_the_dates() -> None:
+def test_table_of_the_gaps_that_can_be_trusted() -> None:
     shown = tables(PAGE)[3]
+    assert list(shown.index) == list(MODELS)
+    for model, line in shown.iterrows():
+        rows = gaps(model=MODELS[model], loss="qlike")
+        found = rows[rows["better"] | rows["worse"]]
+        assert found["better" if line["Gap"] == "gain" else "worse"].all()
+        counts = [found[found["horizon"] == horizon]["answer"] == "gap" for horizon in (1, 5, 21)]
+        assert line.tolist()[1:] == [f"{kept.sum()} of {len(kept)}" for kept in counts]
+
+    trusted = gaps(loss="qlike", answer="gap")
+    assert trusted["better"].sum() + trusted["worse"].sum() == len(trusted)
+    gains = trusted[trusted["better"]]
+    assert set(gains["asset"]) == {"US", "Japan", "Pacific"}
+    assert "are on the stocks of the US, Japan and Asia-Pacific. In Europe, no gain passes" in TEXT
+    rows = gaps(model=MODELS["GJR-GARCH"], loss="qlike")
+    kept = (rows["better"] & (rows["answer"] == "gap")).sum()
+    assert f"Of the {rows['better'].sum()} gains of GJR-GARCH with QLIKE, {kept} also pass" in TEXT
+
+
+def test_table_of_the_dates() -> None:
+    shown = tables(PAGE)[4]
     assert list(shown.index) == list(ASSETS)
     for asset, line in shown.iterrows():
         rows = gaps(asset=ASSETS[asset], horizon=1)[["first", "last", "forecasts"]]
@@ -102,7 +122,8 @@ def test_no_other_gain_with_qlike() -> None:
 
 
 def test_size_of_the_largest_gain() -> None:
-    largest = -gaps(loss="qlike", horizon=1, estimation="rolling")["difference"].min()
+    drawn = [MODELS[name] for name in ("GJR-GARCH", "EGARCH", "APARCH")]
+    largest = -gaps(loss="qlike", horizon=1, estimation="rolling", model=drawn)["difference"].min()
     assert f"The largest one in the figure is {largest:.3f}." in TEXT
     # A perfect variance forecast multiplied by exp(x) loses x + exp(-x) - 1.
     x = np.linspace(0, 1, 100_001)

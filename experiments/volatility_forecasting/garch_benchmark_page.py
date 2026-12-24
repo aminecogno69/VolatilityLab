@@ -87,6 +87,20 @@ def count_table(gaps: pd.DataFrame, assets: dict[str, str]) -> str:
     return table(["Model", *(f"{loss.upper()}, {horizon}" for loss, horizon in columns)], rows)
 
 
+def trust_table(gaps: pd.DataFrame) -> str:
+    """Count the gaps that the three tests keep, among those of the usual test, with QLIKE."""
+    found = gaps[(gaps["loss"] == "qlike") & (gaps["p_value"] < 0.05)]
+    rows = []
+    for model, name in MODELS.items():
+        of_model = found[found["model"] == model]
+        (sign,) = (of_model["difference"] < 0).unique()
+        kept = of_model["answer"] == "gap"
+        counts = [kept[of_model["horizon"] == horizon] for horizon in HORIZONS]
+        cells = [f"{count.sum()} of {len(count)}" for count in counts]
+        rows.append([name, "gain" if sign else "loss", *cells])
+    return table(["Model", "Gap", "1 session", "5 sessions", "21 sessions"], rows)
+
+
 def date_table(gaps: pd.DataFrame) -> str:
     """Dates and number of the forecasts of each asset."""
     rows = one_ahead(gaps).drop_duplicates("asset").set_index("asset")
@@ -113,7 +127,8 @@ def draw(gaps: pd.DataFrame, path: Path) -> None:
 
     plt.rcParams["font.sans-serif"] = ["Helvetica Neue", "Arial", "Liberation Sans", "DejaVu Sans"]
     figure, panels = plt.subplots(1, len(DRAWN), figsize=(8, 5.2), sharex=True, sharey=True)
-    figure.subplots_adjust(left=0.195, right=0.985, top=0.79, bottom=0.25, wspace=0.08)
+    figure.subplots_adjust(left=0.195, right=0.965, top=0.79, bottom=0.25, wspace=0.08)
+    drawn = set()
     for panel, model in zip(panels, DRAWN, strict=True):
         panel.set_title(
             MODELS[model], loc="left", fontsize=11, fontweight="bold", color=TEXT, pad=8
@@ -122,6 +137,7 @@ def draw(gaps: pd.DataFrame, path: Path) -> None:
         for row in rows[rows["model"] == model].itertuples():
             better = BETTER if row.difference < 0 else WORSE
             color = better if row.p_value < 0.05 else UNCLEAR
+            drawn.add(color)
             place = PLACES[row.asset]
             panel.plot(
                 [row.low, row.high], [place, place], color=color, lw=2, solid_capstyle="round"
@@ -140,7 +156,8 @@ def draw(gaps: pd.DataFrame, path: Path) -> None:
     panels[0].set_ylim(max(PLACES.values()) + 0.6, -0.6)
 
     figure.text(0.015, 0.945, TITLE, fontsize=14, fontweight="bold", color=TEXT)
-    keys = ((BETTER, "Better"), (UNCLEAR, "No clear difference"), (WORSE, "Worse"))
+    keys = [(BETTER, "Better"), (UNCLEAR, "No clear difference"), (WORSE, "Worse")]
+    keys = [(color, label) for color, label in keys if color in drawn]
     figure.legend(
         handles=[
             plt.Line2D([], [], color=color, marker="o", ms=7, lw=2, label=label)
@@ -184,5 +201,6 @@ if __name__ == "__main__":
     print(gap_table(against_garch), end="\n\n")
     print(count_table(against_garch, STOCKS), end="\n\n")
     print(count_table(against_garch, OTHERS), end="\n\n")
+    print(trust_table(against_garch), end="\n\n")
     print(date_table(against_garch))
     draw(against_garch, FIGURE)

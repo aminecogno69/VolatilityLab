@@ -18,8 +18,11 @@ Here, a model beats another one when the gap is significant at 5%. With the QLIK
 With the squared error (MSE), GJR-GARCH wins 3 of 8 comparisons one session ahead. That score depends
 mostly on the few most volatile periods, so it separates the models less well.
 
-The gains are modest. The largest one in the figure is 0.040. A perfect forecast would lose as much
-if its volatility were always 16% too high.
+These counts come from the usual test alone. Of the 12 gains of GJR-GARCH with QLIKE, 8 also pass
+[two more cautious tests](#which-gaps-can-be-trusted).
+
+The gains are modest. The largest one in the figure is 0.031. A perfect forecast would lose as much
+if its volatility were always 14% too high.
 
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889)
 compared 330 models and found the same split: nothing beat GARCH(1,1) on an exchange rate, while
@@ -32,12 +35,12 @@ bold gaps are significant at 5%.
 
 | Asset               | GJR-GARCH  | EGARCH     | APARCH     | EWMA       | Historical |
 | ------------------- | ---------- | ---------- | ---------- | ---------- | ---------- |
-| US stocks           | **-0.031** | -0.016     | **-0.040** | **+0.033** | **+0.085** |
-| European stocks     | -0.010     | +0.001     | -0.008     | +0.012     | **+0.062** |
-| Japanese stocks     | **-0.014** | **-0.012** | +0.003     | **+0.033** | **+0.076** |
+| US stocks           | **-0.031** | -0.016     | **-0.030** | **+0.033** | **+0.085** |
+| European stocks     | -0.011     | +0.001     | -0.008     | +0.012     | **+0.062** |
+| Japanese stocks     | **-0.014** | **-0.012** | +0.002     | **+0.033** | **+0.076** |
 | Asia-Pacific stocks | **-0.014** | -0.001     | -0.009     | **+0.019** | **+0.075** |
-| Euro                | +0.002     | +0.004     | **+0.009** | +0.007     | **+0.055** |
-| Yen                 | -0.004     | +0.011     | -0.001     | -0.033     | +0.017     |
+| Euro                | +0.002     | +0.005     | +0.005     | +0.007     | **+0.055** |
+| Yen                 | -0.025     | +0.012     | -0.000     | -0.033     | +0.017     |
 
 ## By horizon
 
@@ -47,8 +50,8 @@ GARCH(1,1), at 1, 5 and 21 sessions. On stocks, each cell covers 8 comparisons:
 | Model      | QLIKE, 1 | QLIKE, 5 | QLIKE, 21 | MSE, 1 | MSE, 5 | MSE, 21 |
 | ---------- | -------- | -------- | --------- | ------ | ------ | ------- |
 | GJR-GARCH  | +7       | +5       | 0         | +3     | +1     | +1      |
-| EGARCH     | +5       | +3       | 0         | +1     | 0      | +1      |
-| APARCH     | +5       | +4       | 0         | +3     | +5     | +2      |
+| EGARCH     | +4       | +3       | 0         | +1     | 0      | +1      |
+| APARCH     | +5       | +3       | 0         | +4     | +5     | +2      |
 | EWMA       | -7       | -8       | -5        | -3     | -3     | -1      |
 | Historical | -8       | -8       | -8        | -6     | -6     | -4      |
 
@@ -58,24 +61,39 @@ On the euro and the yen, each cell covers 4 comparisons:
 | ---------- | -------- | -------- | --------- | ------ | ------ | ------- |
 | GJR-GARCH  | 0        | 0        | 0         | 0      | 0      | 0       |
 | EGARCH     | 0        | 0        | 0         | 0      | 0      | 0       |
-| APARCH     | -1       | 0        | -1        | 0      | 0      | 0       |
+| APARCH     | 0        | 0        | 0         | 0      | 0      | 0       |
 | EWMA       | -1       | -1       | -1        | -1     | -1     | -1      |
 | Historical | -3       | -3       | -3        | -4     | -3     | -2      |
+
+## Which gaps can be trusted?
+
+The usual test finds false gaps when returns are extreme, or when the forecasts of two models stay
+apart for months. Here, a gap only counts when the three tests of `compare` agree and no criterion
+says that inference is not reliable. [Which test to trust](accuracy-tests.md) explains them.
+
+Each cell gives the gaps with GARCH(1,1) that remain, out of those that the usual test finds with
+QLIKE on the six assets:
+
+| Model      | Gap  | 1 session | 5 sessions | 21 sessions |
+| ---------- | ---- | --------- | ---------- | ----------- |
+| GJR-GARCH  | gain | 5 of 7    | 3 of 5     | 0 of 0      |
+| EGARCH     | gain | 3 of 4    | 2 of 3     | 0 of 0      |
+| APARCH     | gain | 3 of 5    | 2 of 3     | 0 of 0      |
+| EWMA       | loss | 7 of 8    | 5 of 9     | 3 of 6      |
+| Historical | loss | 11 of 11  | 11 of 11   | 11 of 11    |
+
+The gains that remain are on the stocks of the US, Japan and Asia-Pacific. In Europe, no gain passes
+the three tests. The other gaps are not proved false: the data cannot tell.
 
 ## Could it be luck?
 
 - Without any real gap, one test in twenty is still significant. After
   [Holm's correction](https://en.wikipedia.org/wiki/Holm%E2%80%93Bonferroni_method) for the 180 QLIKE
-  comparisons, 10 gains remain, all of them on stocks, one session ahead. It was 9 when this page
-  also had bitcoin.
+  comparisons, 9 gains remain, all of them on stocks, one session ahead.
 - The comparisons are not separate proofs. The two estimations use the same returns, and stock markets
   often move together.
 - The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 31 of 32
   cases when the years are split into four periods.
-- These results come from the usual test alone. [Which test to trust](accuracy-tests.md) shows that a p-value
-  just below 5% is weak evidence when returns are extreme, or when the forecasts of two models stay apart for
-  months. The script now also asks the three tests of `compare`, so the next run of this benchmark will
-  say which gaps can be trusted.
 - A larger gap can still be luck. On the yen, EWMA is ahead by 0.033 with the last 1,000 returns, but
   the p-value is 0.267, and GARCH(1,1) is ahead with every past return.
 
@@ -94,9 +112,10 @@ for each asset.
   after a first run on these assets: the [limits of EGARCH](models.md#estimation), which had no usable
   estimate for US stocks from 1990 to 1994.
 - **What happened** is measured with squared returns, because these sources have no high and no low.
-- **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Comparing models](comparison.md).
+- **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Comparing models](comparison.md), then
+  the three tests of `compare`.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
-- **Software:** volatilitylab at commit f8bc15b. The report gives the other versions.
+- **Software:** volatilitylab 0.3.0. The report gives the other versions.
 
 ## Data
 
