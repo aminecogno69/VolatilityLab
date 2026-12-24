@@ -47,6 +47,7 @@ that say when they cannot answer.
 - Every estimated model can be pickled and copied, so it can come back from another process.
 - The Python examples of the documentation need no download, and the CI runs them and checks their
   output.
+- `CITATION.cff` gives the reference to cite, and GitHub shows it in APA and BibTeX.
 
 ### Corrected
 

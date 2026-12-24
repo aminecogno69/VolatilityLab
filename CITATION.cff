@@ -1,0 +1,25 @@
+# Amine Boulainine maintains VolatilityLab. GitHub reads this file for its "Cite this repository" button.
+cff-version: 1.2.0
+message: "If you use VolatilityLab in your research, please cite the version that you used."
+type: software
+title: VolatilityLab
+abstract: >-
+  An open-source Python framework to model and forecast the volatility of financial markets, and to
+  compare forecasts out of sample with explicit assumptions.
+authors:
+  - family-names: Boulainine
+    given-names: Amine
+contact:
+  - family-names: Boulainine
+    given-names: Amine
+version: 0.3.0
+date-released: 2026-12-24
+license: Apache-2.0
+repository-code: "https://github.com/aminecogno69/VolatilityLab"
+keywords:
+  - volatility
+  - GARCH
+  - HAR
+  - realized volatility
+  - forecast evaluation
+  - quantitative finance

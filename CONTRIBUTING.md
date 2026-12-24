@@ -26,6 +26,7 @@ documentation. `make docs` builds the documentation.
 
 ## Releases
 
-Set the version in `pyproject.toml`, run `uv lock`, describe the changes in `CHANGELOG.md` and merge.
-Then publish a GitHub release with the tag `v` followed by the version. The `Release` workflow runs
-every check on that tag and publishes the package to PyPI.
+Set the version in `pyproject.toml` and `CITATION.cff`, with the date of the release in the second one.
+Run `uv lock`, describe the changes in `CHANGELOG.md` and merge. Then publish a GitHub release with the
+tag `v` followed by the version. The `Release` workflow runs every check on that tag and publishes the
+package to PyPI.
