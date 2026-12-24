@@ -26,22 +26,46 @@ from volatilitylab.core.returns import annualisation, checked, one_of, positive_
 MINIMUM_RETURNS = 100
 # SciPy stops after 100 by default, which is too early when volatility hardly varies.
 MAXIMUM_ITERATIONS = 1000
+# Log-likelihoods closer than this count as equal: the order of the searches then decides, and not
+# rounding, which depends on the computer.
+SAME_LIKELIHOOD = 0.1
+# Searches that start beside the best estimate, as long as they find a better one.
+CONFIRMATIONS = 3
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
 Kind = Literal["garch", "egarch", "aparch"]
+
+# A start is alpha, gamma, beta and delta, for returns with a variance of 1. The first search starts
+# where ``arch`` proposes, and the next ones from these points. They were chosen on invented
+# markets: together, they often reach the highest likelihood found from many more points.
+_STARTS: Mapping[Kind, tuple[tuple[float, float, float, float], ...]] = {
+    "garch": ((0.03, 0.0, 0.96, 2.0), (0.03, 0.10, 0.90, 2.0)),
+    "egarch": ((0.05, 0.0, 0.98, 2.0), (0.15, -0.08, 0.96, 2.0)),
+    "aparch": ((0.10, 0.0, 0.50, 2.0), (0.05, -0.6, 0.93, 1.2), (0.05, 0.9, 0.94, 0.5)),
+}
+# A shock fades within days. It is also the last resort when no estimate is usable.
+_FADING = (0.10, 0.0, 0.50, 2.0)
 
 
 @dataclass(frozen=True, slots=True)
 class FitDiagnostics:
     """Quality of an estimation. A persistence of 1 or more has no long-run variance.
 
-    ``log_likelihood`` is the one of the decimal returns, for the most likely parameters.
+    ``log_likelihood`` is the one of the decimal returns, for the most likely parameters found.
+
+    The likelihood can have several peaks, so the search starts from several points. ``searches``
+    counts those that converged to a usable estimate, and ``agreeing`` those that ended within 0.1
+    of the best log-likelihood. ``local_maximum`` tells whether a last search, from a point beside
+    the estimate, found nothing better. None of them proves that no better estimate exists.
     """
 
     persistence: float
     log_likelihood: float
     observations: int
+    searches: int
+    agreeing: int
+    local_maximum: bool
 
 
 class _StableEGARCH(EGARCH):
@@ -401,23 +425,10 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     scale = 1 / sqrt(float(((values - mean) ** 2).mean()))
     specification = replace(specification, scale=scale)
     model = specification.on(values)
-    constant = -len(values) / 2 * (log(2 * pi) + 1)
-    for start in (None, _second_start(specification, mean * scale)):
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            result = model.fit(
-                disp="off",
-                show_warning=False,
-                starting_values=start,
-                options={"maxiter": MAXIMUM_ITERATIONS},
-            )
-        raw = _raw(result)
-        flaw = _flaw(result, raw, kind, constant)
-        if flaw is None:
-            break
-    else:
-        raise ConvergenceError(f"{name} has no usable estimate: {flaw}")
-
+    result, searches, agreeing, confirmed = _most_likely(
+        model, specification, mean * scale, len(values)
+    )
+    raw = _raw(result)
     likelihood = float(result.loglikelihood) + len(values) * log(scale)
     matching: dict[str, float] = {}
     if specification.match_variance:
@@ -437,11 +448,94 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
         kind=kind,
         origin=values.index[-1],
         parameters=read_only(_decimal(raw, kind, scale) | matching),
-        diagnostics=FitDiagnostics(persistence, likelihood, len(values)),
+        diagnostics=FitDiagnostics(
+            persistence, likelihood, len(values), searches, agreeing, local_maximum=confirmed
+        ),
         periods_per_year=annualisation(returns),
         _specification=specification,
         _result=result,
     )
+
+
+def _most_likely(
+    model: Any, specification: _Specification, mean: float, count: int
+) -> tuple[Any, int, int, bool]:
+    """Search from several starts, and keep the most likely usable estimate.
+
+    Only the likelihood of the ``count`` returns given to ``fit`` chooses. The other values are the
+    last three of :class:`FitDiagnostics`.
+    """
+    constant = -count / 2 * (log(2 * pi) + 1)
+    found: list[Any] = []
+    flaws = []
+
+    def search(start: list[float] | None) -> Any:
+        """Return a usable estimate, or None."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            result = model.fit(
+                disp="off",
+                show_warning=False,
+                starting_values=start,
+                options={"maxiter": MAXIMUM_ITERATIONS},
+            )
+        flaw = _flaw(result, _raw(result), specification.kind, constant)
+        if flaw is not None:
+            flaws.append(flaw)
+            return None
+        return result
+
+    fading = _start(specification, mean, _FADING)
+    starts = [_start(specification, mean, point) for point in _STARTS[specification.kind]]
+    for start in (None, *starts):
+        result = search(start)
+        if result is not None:
+            found.append(result)
+    if not found:
+        result = search(fading)
+        if result is None:
+            raise ConvergenceError(f"{specification.name} has no usable estimate: {flaws[-1]}")
+        found.append(result)
+
+    def close() -> list[Any]:
+        """Estimates as likely as the best one, in the order of the searches."""
+        top = max(result.loglikelihood for result in found)
+        return [result for result in found if result.loglikelihood >= top - SAME_LIKELIHOOD]
+
+    confirmed = False
+    for _ in range(CONFIRMATIONS):
+        best = close()[0]
+        # ``arch`` refuses a start on a limit, so this one is 1% closer to a point inside.
+        beside = [0.99 * x + 0.01 * y for x, y in zip(best.params, fading, strict=True)]
+        result = search(beside)
+        confirmed = (
+            result is not None and result.loglikelihood <= best.loglikelihood + SAME_LIKELIHOOD
+        )
+        if result is None or confirmed:
+            break
+        found.append(result)
+    return close()[0], len(found), len(close()), confirmed
+
+
+def _start(
+    specification: _Specification, mean: float, point: tuple[float, float, float, float]
+) -> list[float]:
+    """Parameters of returns with a variance of 1, from a point of ``_STARTS``."""
+    (alpha, gamma, beta, delta), (p, o, q) = point, specification.lags
+    kind = specification.kind
+    if kind == "garch" and not o:
+        alpha += gamma / 2  # as much reaction, without a difference between losses and gains
+    beta = beta if q else 0.0
+    omega = max(1 - alpha - beta - (gamma / 2 if kind == "garch" and o else 0.0), 0.01)
+    return [
+        *([mean] if specification.mean == "constant" else []),
+        0.0 if kind == "egarch" else omega,
+        *[alpha / p] * p,
+        *[gamma if kind == "aparch" else gamma / max(o, 1)] * o,
+        *[beta / q for _ in range(q)],
+        *([delta] if kind == "aparch" else []),
+        *([8.0] if specification.distribution == "t" else []),
+    ]
 
 
 def _multiplied(parameters: pd.Series, factor: float) -> pd.Series:
@@ -454,21 +548,6 @@ def _multiplied(parameters: pd.Series, factor: float) -> pd.Series:
 def _raw(result: Any) -> dict[str, float]:
     """Parameters of the scaled returns."""
     return {str(key): float(value) for key, value in result.params.items()}
-
-
-def _second_start(specification: _Specification, mean: float) -> list[float]:
-    """Parameters of returns with a variance of 1, where a shock fades within days."""
-    p, o, q = specification.lags
-    alpha, beta = 0.10, 0.50 if q else 0.0
-    return [
-        *([mean] if specification.mean == "constant" else []),
-        0.0 if specification.kind == "egarch" else 1 - alpha - beta,
-        *[alpha / p] * p,
-        *[0.0] * o,
-        *[beta / q for _ in range(q)],
-        *([2.0] if specification.kind == "aparch" else []),
-        *([8.0] if specification.distribution == "t" else []),
-    ]
 
 
 def _flaw(result: Any, raw: dict[str, float], kind: Kind, constant: float) -> str | None:
