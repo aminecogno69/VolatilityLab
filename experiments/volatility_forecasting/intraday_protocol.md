@@ -1,10 +1,9 @@
 # Does Intraday Information Improve Volatility Forecasting Across Asset Classes?
 
-Protocol, final version of 2026-12-23. No model has been run on VOLARE data.
+Protocol, frozen on 2026-12-24 with the agreement of its owner. No model has been run on VOLARE data.
 
-The protocol is frozen when its owner notes the SHA-256 of this file. `intraday_study.py run` asks for
-that hash and writes it in the report. After that, a change needs a new version of this file, with the
-reason and the results already seen, in section 10.
+`intraday_study.py run` asks for the SHA-256 of this file and writes it in the report. From now on, a
+change needs a new version of this file, with the reason and the results already seen, in section 10.
 
 ## 1. Question and claims
 
@@ -81,10 +80,31 @@ from that moment. No proof saves an impossible row. Only a correction can replac
 From the first forecast of a new period, the models are estimated again on the data as then known, over
 the same rolling window, every `REFIT_EVERY` sessions. This uses nothing that was unknown.
 
-**Hour of a forecast.** A stock forecast counts as made at 16:05 in New York on the day of its origin.
-The end of a session of currencies and futures is not public, so their forecast counts as made at 00:00
-UTC of its date. This is too early, so a proof can only be used too late, never too soon. `known_at`
-holds an hour with its offset. If the hour is not known, the proof counts from the next date.
+**When a session can be read.** A forecast with the origin `t` reads the row of session `t` and the
+rows before it, for its own asset only. So it is made after the real close of session `t`, whatever its
+hour, and it covers the sessions `t+1` to `t+h`, which never open before this close. For currencies the
+next session can open at once, so the time to compute a forecast is neglected. No rule gives an hour to
+a row, and nothing reads a row before its own origin. A test changes one session: no forecast and no
+factor of an earlier origin moves.
+
+**When a proof can be read.** This is another clock, and the only use of an hour. A proof counts for the
+origin `t` if it was public before a deadline on the date of `t`:
+
+| Class | Deadline of a proof | Real close of the session |
+| --- | --- | --- |
+| Equities | 16:05 in New York, when the forecast counts as made | 16:05 in the paper, or 13:00 on short days |
+| Currencies, futures | 00:00 UTC, when the date begins | Later on the same date, or after it |
+
+So 00:00 UTC is not the hour of a forecast, and gives no access to the session of that date. It comes
+before every close: a session that ends during its date in New York ends at 04:00 UTC or later. In
+practice this is 18:20 UTC or later for corn, which closes at 14:20 in New York, and 21:00 UTC or later
+for the others, except on short days. A proof may therefore be used too late, never too soon.
+
+This caution is needed because the paper gives the hours of the markets, but not the hour that separates
+two days. The rule only assumes that a session is not dated after the day of its close. Tests try closes at
+9:15 (a short holiday session), 14:20, 17:00 and midnight in New York, midnight UTC, and dates that name
+the opening. `known_at` holds an hour with its offset. Without an hour, the proof counts from the next
+date: its day is then over everywhere before the next close.
 
 **Horizons keep the original calendar.** The calendar of an asset holds every session that was open,
 with those that are missing or left out. A forecast at 5 sessions covers the 5 next sessions of this
@@ -111,8 +131,8 @@ kept in both analyses. As a target it stays zero, which QLIKE accepts. As an inp
 
 **Every exclusion has a trace.** Before any model runs, `exclusions.csv` gives for each analysis the
 asset, the session, what is done, from which session, its nature, the rule with the value measured, or
-the source of the person. `unscored.csv` gives each forecast without a score, and why. `flags.csv` keeps the days that
-stay in. These files describe single days of the data, so they are private.
+the source of the person. `unscored.csv` gives each forecast without a score, and why. `flags.csv` keeps
+the days that stay in. These files describe single days of the data, so they are private.
 
 **The thresholds are locked.** They are in section 5. The script stops if the code uses another value,
 and it never replaces results that exist. The report holds the SHA-256 of this file, of the scripts
@@ -130,8 +150,8 @@ half an hour, makes many.
 - `half_price`: the low is half of the open and of the close, within `HALF_PRICE` in logarithm, and the
   session itself moves by less than `NIGHT`. For mid-quotes only: trades have no empty side.
 - `reversed_spike`: `rv5` comes from at most `FEW_RETURNS` returns, from the ratio of `rq5` to `rv5²`,
-  the positive ones hold a share within `BALANCE` of it, and the squared return of the session is under `RETURNED`
-  times `rv5`.
+  the positive ones hold a share within `BALANCE` of it, and the squared return of the session is under
+  `RETURNED` times `rv5`.
 - `grid_disagreement`: `rv5` and `rv5_ss` differ by a factor above `GRIDS`.
 - `hidden_spike`: `pr` is above `RANGE` times the larger of `rv5` and `rv5_ss`. The high or the low saw
   a price that no 5-minute grid saw.
@@ -176,6 +196,16 @@ between assets, only gaps between two models on the same asset and date.
 
 The parameters of the models are those of VolatilityLab, and no setting is chosen on this data. A
 squared return, a range or a realized variance of zero is replaced by 1e-12 when a model reads it.
+
+**The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
+was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
+peak. A reference that is badly estimated is easier to beat. On the invented archives, this touches 21
+of the 3,374 estimations of `GARCH(1,1)`. The correction is
+[pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), made for all users of the library.
+With it, the gaps that decide move by 0.0006 at most. With a longer search, from seven points, they move by
+0.0015 at most. No conclusion changes in either case, but real prices may be more sensitive, and even the
+correction does not guarantee the highest peak. The study takes the corrected library, and nothing else in
+this protocol changes. The simulations of section 7 do not estimate the models, so they stay valid.
 
 ## 5. Design
 
@@ -260,7 +290,8 @@ discuss such tests on panels. The number of assets with a gain is described, not
 **Main test.** The Diebold-Mariano test of VolatilityLab (`docs/comparison.md`) on this series, two-sided,
 with one change: every horizon counts as at least `SLOWEST` sessions. With `n` dates, the test then
 reads the `n / 126` slowest waves. In the simulations below, when the errors of the models halve in 69
-days, the usual test finds a false gap in 15.5% of the cells, and this one in 7.2%.
+days and the assets are independent, the usual test finds a false gap in 15.1% of the cells, and this
+one in 7.2%.
 
 **Control test.** Subsampling, for QLIKE only
 ([Frederiksen, Matsui and Pedersen, 2026](https://arxiv.org/abs/2605.16866)). The gaps are first put in
@@ -359,7 +390,7 @@ each. [intraday_simulations.md](intraday_simulations.md) holds every table with 
 **A single test is not the procedure.** In each line below, the intraday model is only as good as one
 reference. The tests face this reference, for either sign, and their rates are means over the nine cells.
 The procedure is wrong when any of the nine cells is a gain. Each number is the highest of three
-correlations between assets: 0, 0.5 and 0.9.
+correlations between assets, 0, 0.5 and 0.9, so two numbers of a line can come from different ones.
 
 | Situation | Main test alone | It agrees with the two others | Procedure: false gain in any cell |
 | --- | --- | --- | --- |
@@ -372,6 +403,10 @@ correlations between assets: 0, 0.5 and 0.9.
 | Intraday model always 10% too low | 6.3% | 2.9% | 3.4% (2.0% to 5.4%) |
 | The same, with extreme days | 12.7% | 1.4% | 5.4% (3.6% to 7.8%) |
 | Always 27% too low, with extreme days | 14.4% | 2.0% | 6.4% (4.4% to 8.9%) |
+
+**The worst scenario reaches 6.4% of false gains, with a 95% interval from 4.4% to 8.9%.** The intraday
+model is then always 27% too low, with extreme days and independent assets. The rate is 4.0% with a
+correlation of 0.5 and 3.2% with 0.9. It is the same for every value of `LASTING` from 0.2 to 0.5.
 
 The two others are the control test and the usual Diebold-Mariano test. False losses appear in 0.2% of the
 markets or fewer, except 6.0% (4.1% to 8.5%) when both references are 27% too low with extreme days. When
@@ -414,15 +449,25 @@ threshold is therefore at the limit of its rule. No setting of the study was cha
 run. Only the two situations with a bias of 10% were added, to compare with the one of 27%.
 
 The library uses 0.2 from version 0.3.0, because it compares two models on one series, without a second
-reference or a correction for nine cells. Here 0.2 would lower the rate of this situation from 5.2% to
-1.4%. But when a real gain of 0.025 comes with such errors, 0.2 would refuse 83% of the cells instead of
-33%, and find the gain somewhere in 39% of the markets instead of 90% (correlation of 0.5).
+reference or a correction for nine cells. Here 0.2 would give fewer false gains in the situation above.
+The highest rates over the three correlations are 5.2% with 0.3 and 1.4% with 0.2, but they do not come
+from the same correlation. At the same one:
+
+| Correlation | False gain in any cell, 0.3 | 0.2 | Cells above the threshold, 0.3 | 0.2 |
+| --- | --- | --- | --- | --- |
+| 0 | 5.2% (3.4% to 7.5%) | 1.2% (0.4% to 2.6%) | 15% | 89% |
+| 0.5 | 3.4% (2.0% to 5.4%) | 1.4% (0.6% to 2.9%) | 32% | 82% |
+| 0.9 | 1.4% (0.6% to 2.9%) | 1.0% (0.3% to 2.3%) | 42% | 76% |
+
+The price of 0.2 is the answers that it refuses. When a real gain of 0.025 comes with such errors, 83% of
+the cells are above 0.2 and 33% above 0.3, and the gain is found somewhere in 39% of the markets instead
+of 90% (correlation of 0.5).
 
 **Power.** Mean share of the nine cells that end in a gain:
 
 | Real gain | Correlation 0 | 0.5 | 0.9 | 0.5, wrong prices kept |
 | --- | --- | --- | --- | --- |
-| 0.010 | 21.4% | 1.6% | 0.2% | 0% |
+| 0.010 | 21.5% | 1.6% | 0.2% | 0% |
 | 0.025 | 91.0% | 68.7% | 16.5% | 0%, and 68.1% "depends on the suspect days" |
 | 0.025, half of the errors halve in 277 days | 75.5% | 44.6% | 10.0% | 0%, and 43.5% |
 | 0.050 | 98.8% | 95.9% | 61.0% | 0%, and 96.2% |
@@ -485,8 +530,8 @@ much as a small real gain. Through the target it moves the gap with the daily HA
   number of assets. A difference between two classes has several possible causes, and no test compares
   the classes with each other.
 - Forty stocks and four commodities do not carry the same weight of evidence. The stocks all survived.
-- The day boundary of currencies and futures, the roll of futures and later revisions are not public. So
-  the hour of their forecasts is a cautious guess.
+- The hour that separates two days of currencies and futures, the roll of futures and later revisions are
+  not public. So a proof about them waits for a cautious deadline (section 3).
 - A session that half of the assets of an archive lack is not known to be missing. Only the rule on long
   holes covers it.
 - The rules on wrong prices were set on invented faults. They can miss others, and call a real event
@@ -501,11 +546,13 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 - The daily models do not see the night in the main analysis. Check 3 gives it to them.
 - Only one intraday model decides. HARQ and semivariance models are left for another study.
 - The factor of the target favours HAR a little (section 5). Diagnostic 9 removes it.
+- Two computers can give slightly different gaps, because the estimation of GARCH(1,1) stops at a
+  tolerance. On invented prices the difference was 1e-7, and changed no answer.
 
 **Statistics**
 
-- **5% is not guaranteed.** In the hardest invented situations, a false gain appears somewhere in 5% to 6%
-  of the markets (section 7). The simulations only show the situations that were tried.
+- **5% is not guaranteed.** The worst simulated scenario gives a false gain in 6.4% of the markets (4.4% to
+  8.9%, section 7). The simulations only show the situations that were tried.
 - **A gap describes the period studied.** Two models that are equal in the long run can differ for years
   when the volatility changes its level. The criteria catch many of these cases, not all, and never prove
   that an inference is reliable.
@@ -529,3 +576,4 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 | 2026-12-23 | Decision of the owner: the main analysis keeps the suspect days, a second one leaves them out, and a conclusion that depends on them is fragile. Added: nature of each day, proofs dated, effect by place, trace of each exclusion, locked thresholds, `half_price` | None on VOLARE |
 | 2026-12-23 | Requested by the owner after reading: three periods for an error, hour of availability, published corrections, horizons on the original calendar, possible zeros, proof that the sum is kept (class weights now follow the origin), exact meaning of the control test, ordered and exclusive conclusions, three diagnostics that do not decide, simulations of the whole procedure, date of the bitcoin benchmark. A deciding check without data now fails | None on VOLARE |
 | 2026-12-23 | Requested by the owner: a conclusion for an inference that is not reliable, with three criteria (`FEWEST_DATES`, `MEMORY_LAG`, `LASTING`). A gain without the control test is no longer "fragile" but "not reliable", and a loss needs the control test too. The invented markets were corrected: a surprise of the day now moves the realized variance as well as the return. Every simulation was run again, with 60 situations | None on VOLARE. The memory of the bitcoin forecasts, without their losses (section 6) |
+| 2026-12-24 | Approved by the owner: `LASTING` at 0.3 here and 0.2 in the library, the design and the decision rules. Last requests before freezing, all in the text: 0.3 and 0.2 compared at the same correlation, worst scenario with its interval, and the two clocks of section 3 told apart. Corrected on the way: a rounding in the power table (21.5%, not 21.4%), and the comparison of the usual test with the main one, now at the same correlation. Added: the wait for the corrected estimation of GARCH models (section 4), and a limit on the last decimals. No rule, setting or calculation changed. New tests check that a session is never read before its own close. Every simulation was run again with the frozen code and gives the same tables | None on VOLARE |

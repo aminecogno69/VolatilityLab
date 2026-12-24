@@ -274,6 +274,33 @@ def test_a_proof_is_only_used_once_it_is_public(scripts, known, stocks, first) -
     assert scripts[0].first_use(DAY(known), stocks) == DAY(first)
 
 
+@pytest.mark.parametrize(
+    ("zone", "hours"),
+    [
+        ("America/New_York", 9.25),  # a short holiday session of the S&P 500 future
+        ("America/New_York", 14 + 1 / 3),  # corn
+        ("America/New_York", 17),  # the pause of the currencies and of the other futures
+        ("America/New_York", 24),
+        ("UTC", 24),
+        ("America/New_York", 24 + 17),  # the date is the one of the opening
+    ],
+)
+def test_a_proof_never_counts_after_the_deadline_nor_the_deadline_after_a_close(
+    scripts, zone, hours
+) -> None:
+    first_use = scripts[0].first_use
+    for day in pd.date_range("2009-09-25", "2026-11-30"):  # with every change of hour
+        close = (day + pd.Timedelta(hours=hours)).tz_localize(zone)
+        deadline = day.tz_localize("UTC")
+        assert first_use(deadline, stocks=False) == day
+        assert first_use(deadline + pd.Timedelta(minutes=1), stocks=False) > day
+        assert deadline < close
+        # Without an hour, the day of the proof is over everywhere before the next close.
+        yesterday = day - pd.Timedelta(days=1)
+        assert first_use(yesterday, stocks=False) == day
+        assert deadline + pd.Timedelta(hours=12) < close
+
+
 def test_a_correction_needs_a_proof_and_possible_values(scripts, make, tmp_path) -> None:
     quality, _ = scripts
     day = DAY("2018-03-01")

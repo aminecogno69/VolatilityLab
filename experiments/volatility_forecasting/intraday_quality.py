@@ -188,10 +188,11 @@ CORRECTED = [*PRICES, "pr", *TARGETS]  # what a correction must give
 def first_use(known: pd.Timestamp, stocks: bool) -> pd.Timestamp:
     """Date of the first session whose forecast may read something public since ``known``.
 
-    A stock forecast is made at 16:05 in New York. The end of a session of currencies or futures
-    is not public, so its forecast counts as made at 00:00 UTC of its date, which is too early and
-    never too late. A day without a time zone has no known hour, so it only counts from the next
-    date.
+    This is the deadline of a proof, not the hour of a forecast: a forecast always follows the
+    close of the session of its date. For stocks the deadline is 16:05 in New York. The hour that
+    separates two days of currencies or futures is not public, so their deadline is 00:00 UTC of
+    the date, before any possible close. A day without a time zone has no known hour, so it only
+    counts from the next date.
     """
     if known.tz is None:
         return known.normalize() + pd.Timedelta(days=1)

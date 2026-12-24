@@ -103,6 +103,23 @@ def test_forecasts_never_read_later_sessions(study, make) -> None:
     np.testing.assert_allclose(known.loc[shared], whole.loc[shared], rtol=1e-6)
 
 
+@pytest.mark.parametrize("kind", ["stocks", "forex", "futures"])
+def test_a_session_is_only_read_from_its_own_origin(study, make, kind) -> None:
+    found = []
+    for faults in ({}, {"crises": [380]}):  # the same prices until session 380
+        table = make(420, **faults)
+        asset = study.Asset("AA", kind, table, study.quality.check(table, 79))
+        made = study.forecast(asset.versions(study.MAIN))
+        found.append((made.variance, made.level.drop(columns=[study.SQUARED, study.UNSCALED])))
+    day = table.index[380]
+    for quiet, crisis in zip(*found, strict=True):
+        assert quiet.index.equals(crisis.index)
+        earlier = quiet.index < day
+        assert earlier.sum() == 380 - study.TRAIN_SIZE + 1
+        pd.testing.assert_frame_equal(quiet[earlier], crisis[earlier], check_exact=True)
+        assert (quiet.loc[day] != crisis.loc[day]).all()
+
+
 def test_a_target_never_reads_later_sessions_for_its_scale(study, make) -> None:
     table = make(420)
     later = table.copy()
