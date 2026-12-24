@@ -55,6 +55,10 @@ that say when they cannot answer.
   looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
 - The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
   market that moves by 0.02% a day or less.
+- The GARCH models search from several points and keep the most likely estimate found. Until now they
+  kept the first usable one, which could be far from the best: in one window of the GARCH benchmark, the
+  log-likelihood of an APARCH was 396 too low. `diagnostics` now says how many searches converged, how
+  many agree, and whether the estimate is a local maximum. Nothing proves that it is the global one.
 - The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
   The power is now 1 or more.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get
@@ -70,7 +74,9 @@ that say when they cannot answer.
 No public name of 0.1 or 0.2 is gone, and their snapshots can still be read. A few results and refusals
 change:
 
-- The estimates of the GARCH models move a little, because the optimiser now works in another unit.
+- The estimates of the GARCH models can change, because the optimiser works in another unit and searches
+  from several points. Most of them hardly move, and a few change a lot. The forecasts are not better on
+  average. An estimation takes about four times longer, and six times for an APARCH.
 - An APARCH whose most likely power is below 1 now has a power of 1, and a lower likelihood.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.

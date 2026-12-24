@@ -4,7 +4,7 @@
 
 It prints how often the model names the right regime, how fast it notices a volatile one, how many
 regimes the BIC chooses, how good the forecasts of the variance are, and how often the search misses
-the most likely parameters. docs/regimes.md explains the results. It takes 20 to 25 minutes on
+the most likely parameters. docs/regimes.md explains the results. It takes about 25 minutes on
 four cores and downloads nothing.
 """
 

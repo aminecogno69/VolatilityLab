@@ -460,6 +460,12 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
             ModelWarning,
             stacklevel=3,
         )
+    if not confirmed:
+        warnings.warn(
+            f"{name}: the last search did not confirm the estimate, a better one may exist",
+            ModelWarning,
+            stacklevel=3,
+        )
     return GARCHFit(
         model=name,
         kind=kind,

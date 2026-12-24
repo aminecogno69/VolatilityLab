@@ -3,10 +3,10 @@
     OPENBLAS_NUM_THREADS=1 uv run experiments/volatility_forecasting/likelihood_peaks.py
 
 Each model is estimated on invented markets in three ways: with one search, as ``fit`` does, and
-from many more starts. The first table compares the log-likelihoods, which are the only thing that
-chooses an estimate. The second one compares the forecasts of the next days, whose true variance is
+from many more starts. The first tables compare the log-likelihoods, which are the only thing that
+chooses an estimate. The last one compares the forecasts of the next days, whose true variance is
 known. The best estimate of the three is the best one found: nothing proves that it is the best one.
-docs/models.md explains the results. It takes about three minutes on four cores and downloads
+docs/models.md explains the results. It takes about two minutes on four cores and downloads
 nothing.
 """
 
@@ -128,10 +128,11 @@ def main() -> None:
             for model in MODELS
         }
         scores = {name: np.array([job.result() for job in found]) for name, found in jobs.items()}
-    found, forecasts = [], []
+    found, forecasts, low = [], [], np.zeros((len(MARKETS), 2), dtype=int)
     for name, values in scores.items():
         likelihoods, lost, seconds = (values[:, :, column] for column in range(3))
         below = likelihoods.max(1, keepdims=True) - likelihoods
+        low += (below[:, :2] > LOW).reshape(len(MARKETS), len(SEEDS), 2).sum(1)
         cells = [f"{(below[:, way] > LOW).mean():.1%}, {below[:, way].max():.1f}" for way in (0, 1)]
         found.append([name, *cells, *[f"{one:.3f}" for one in seconds.mean(0)[:2]]])
         change = lost[:, 1] - lost[:, 0]
@@ -143,6 +144,9 @@ def main() -> None:
         f"\nShare of the estimates more than {LOW:g} below the best one found, largest distance\n"
     )
     print(table(["Model", "One search", "`fit`", "Seconds, one search", "Seconds, `fit`"], found))
+    print(f"\nNumber of these estimates by market, out of {len(MODELS) * len(SEEDS)}\n")
+    lines = [[name, *map(str, row)] for name, row in zip(MARKETS, low, strict=True)]
+    print(table(["Market", "One search", "`fit`"], lines))
     print("\nQLIKE lost against the true variance, one day ahead\n")
     print(table(["Model", "One search", "`fit`", "Many starts", "Change with `fit`"], forecasts))
 

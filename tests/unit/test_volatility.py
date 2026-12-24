@@ -601,6 +601,15 @@ def test_the_most_likely_estimate_is_kept(likelihoods, expected) -> None:
     assert (result.loglikelihood, *others) == expected
 
 
+def test_an_estimate_that_nothing_confirms_gives_a_warning(
+    monkeypatch: pytest.MonkeyPatch, simulated
+) -> None:
+    monkeypatch.setattr("volatilitylab.volatility.garch.CONFIRMATIONS", 0)
+    with pytest.warns(ModelWarning, match="did not confirm"):
+        fit = GARCHModel().fit(simulated)
+    assert not fit.diagnostics.local_maximum
+
+
 def moving(seed: int, reaction: tuple[float, float, float], degrees: int) -> pd.Series:
     """Returns of a GJR-GARCH with these alpha, gamma and beta, and Student t shocks."""
     (alpha, gamma, beta), rng = reaction, np.random.default_rng(seed)

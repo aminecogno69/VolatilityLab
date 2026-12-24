@@ -112,7 +112,7 @@ probability that regime[t+1] is j, when regime[t] is i = p[i,j]
 ## Test on markets whose regimes are known
 
 `uv run experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. It
-takes 20 to 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
+takes about 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
 These are not results on real prices.
 
 ### Does it name the right regime?
@@ -235,7 +235,7 @@ With 2 regimes and extreme shocks:
 | -------------------------- | --------------- | --------------- | --------------- | ----- | ---------------- |
 | HistoricalVolatility(1000) | 0.2218 ± 0.0085 | 0.1855 ± 0.0076 | 0.1006 ± 0.0050 | 0.99  | 0                |
 | EWMA(0.94)                 | 0.1086 ± 0.0058 | 0.1175 ± 0.0064 | 0.1644 ± 0.0096 | 1.06  | 2                |
-| GARCH(1,1)                 | 0.0504 ± 0.0040 | 0.0481 ± 0.0043 | 0.0476 ± 0.0060 | 1.05  |                  |
+| GARCH(1,1)                 | 0.0503 ± 0.0040 | 0.0480 ± 0.0043 | 0.0475 ± 0.0060 | 1.05  |                  |
 | GARCH(1,1)-t               | 0.0534 ± 0.0046 | 0.0550 ± 0.0057 | 0.0618 ± 0.0115 | 1.08  | 18               |
 | HMM(2)                     | 0.0579 ± 0.0052 | 0.0621 ± 0.0065 | 0.0580 ± 0.0058 | 0.97  | 17               |
 | HMM(3)                     | 0.0319 ± 0.0035 | 0.0303 ± 0.0038 | 0.0286 ± 0.0041 | 0.99  | 32               |
