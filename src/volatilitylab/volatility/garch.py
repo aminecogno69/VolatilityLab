@@ -65,7 +65,7 @@ class FitDiagnostics:
     The likelihood can have several peaks, so the search starts from several points. ``searches``
     counts those that converged to a usable estimate, and ``agreeing`` those that ended within 0.1
     of the best log-likelihood. ``local_maximum`` tells whether a last search, from a point beside
-    the estimate, found nothing better. None of them proves that no better estimate exists.
+    the estimate, came back to it. None of them proves that no better estimate exists.
     """
 
     persistence: float
@@ -82,17 +82,29 @@ class _StableEGARCH(EGARCH):
     The ``alpha`` add up to 0 or more, so that a larger shock does not lower the variance. The
     ``beta`` add up to ``1 - 1 / returns`` at most: a sample cannot show a longer memory than its
     own length.
+
+    ``arch`` puts an upper limit on the variance of each period, but not on the one of the next
+    period. After an extreme day, the forecast of that day would then change once the next return
+    is known. So the limit only helps the search, while ``searching`` is true.
     """
 
     def __init__(self, lags: tuple[int, int, int], returns: int) -> None:
         super().__init__(*lags)
         self._returns = returns
+        self.searching = False
 
     def constraints(self) -> tuple[np.ndarray, np.ndarray]:
         """Rows and limits, where each row times the parameters must reach its limit."""
         size = [0.0] + [1.0] * self.p + [0.0] * (self.o + self.q)
         memory = [0.0] * (1 + self.p + self.o) + [-1.0] * self.q
         return np.array([size, memory]), np.array([0.0, 1 / self._returns - 1])
+
+    def variance_bounds(self, resids: Any, power: float = 2.0) -> np.ndarray:
+        """Lowest and highest variance of each period."""
+        limits: np.ndarray = super().variance_bounds(resids, power)
+        if not self.searching:
+            limits[:, 1] = inf
+        return limits
 
 
 class _SmoothAPARCH(APARCH):
@@ -191,8 +203,9 @@ class GARCHFit:
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
         The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``. The
-        variance starts from the mean of the first 75 squared returns, so the forecasts of the
-        first 74 dates of the sample also depend on a few later returns.
+        variance starts from a mean of the first 75 squared returns, less their mean, where each
+        one weighs 6% less than the one before. So the forecasts of the first 74 dates of the
+        sample also depend on a few later returns.
         """
         columns = steps(positive_integer("horizon", horizon))
         known, unit = len(self._result.conditional_volatility), self._specification.scale**2
@@ -233,7 +246,7 @@ class GARCHFit:
         # Column vectors hold what is known at each date, and row vectors the simulated shocks.
         dates = len(first) - past
         variances = [first[start : start + dates] for start in range(past + 1)]
-        levels = [level(variance) for variance in variances]
+        levels: list[Any] = [level(variance) for variance in variances]
         # A variance is known one period before the return that it describes.
         residuals = np.asarray(self._result.resid)[len(self._result.resid) - len(first) + 1 :, None]
         shocks = [
@@ -255,6 +268,7 @@ class GARCHFit:
                         following + alpha * (np.abs(z) - gamma * z) ** delta * levels[now - lag]
                     )
             levels.append(following)
+            levels[now - past] = None  # read for the last time, and large
             variance = np.exp(following) if logarithmic else following ** (2 / delta)
             means.append(variance.mean(axis=1))
         return np.stack(means, axis=1)
@@ -456,9 +470,14 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     scale = 1 / sqrt(float(((values - mean) ** 2).mean()))
     specification = replace(specification, scale=scale)
     model = specification.on(values)
+    if kind == "egarch":
+        model.volatility.searching = True
     result, searches, agreeing, confirmed = _most_likely(
         model, specification, mean * scale, len(values)
     )
+    if kind == "egarch":
+        model.volatility.searching = False
+        result = model.fix(result.params)
     raw = _raw(result)
     likelihood = float(result.loglikelihood) + len(values) * log(scale)
     matching: dict[str, float] = {}
@@ -555,10 +574,9 @@ def _most_likely(
         # ``arch`` refuses a start on a limit, so this one is 1% closer to a point inside.
         beside = [0.99 * x + 0.01 * y for x, y in zip(best.params, fading, strict=True)]
         result = search(beside)
-        confirmed = (
-            result is not None and result.loglikelihood <= best.loglikelihood + SAME_LIKELIHOOD
-        )
-        if result is None or confirmed:
+        change = -inf if result is None else result.loglikelihood - best.loglikelihood
+        confirmed = abs(change) <= SAME_LIKELIHOOD
+        if change <= SAME_LIKELIHOOD:  # back to the estimate, or a search that ended lower
             break
         found.append(result)
     return close()[0], len(found), len(close()), confirmed
@@ -655,11 +673,13 @@ def _persistence(raw: dict[str, float], kind: Kind) -> float:
     if kind == "garch":
         return sum(alphas) + sum(gammas) / 2 + sum(betas)
     delta = raw["delta"]
-    reactions = (
+    reactions: float = sum(
         alpha * ((1 + gamma) ** delta + (1 - gamma) ** delta) / 2
         for alpha, gamma in zip_longest(alphas, gammas, fillvalue=0.0)
     )
-    return sum(reactions) * _absolute_moment(delta, raw.get("nu")) + sum(betas)
+    if reactions == 0:  # the moment can be infinite
+        return sum(betas)
+    return reactions * _absolute_moment(delta, raw.get("nu")) + sum(betas)
 
 
 def _absolute_moment(power: float, degrees: float | None) -> float:

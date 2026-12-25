@@ -31,6 +31,7 @@ from volatilitylab.volatility.garch import (
     LOWEST_POWER,
     _error_growth,
     _most_likely,
+    _persistence,
     _Specification,
     _start,
 )
@@ -268,6 +269,27 @@ def test_aparch_persistence_with_student_t_shocks(asymmetric) -> None:
     z = draws * np.sqrt((degrees - 2) / degrees)
     reaction = p["alpha[1]"] * (np.abs(z) - p["gamma[1]"] * z) ** p["delta"] + p["beta[1]"]
     assert fit.diagnostics.persistence == pytest.approx(reaction.mean(), rel=0.002)
+
+
+def test_an_aparch_that_never_reacts_keeps_its_persistence() -> None:
+    """With ``alpha = 0``, an infinite moment of the shocks plays no part."""
+    raw = {"alpha[1]": 0.0, "beta[1]": 0.94, "delta": 4.0, "nu": 2.5}
+    assert _persistence(raw, "aparch") == pytest.approx(0.94)
+    assert _persistence(raw | {"alpha[1]": 0.01}, "aparch") == math.inf
+
+
+@pytest.mark.parametrize("model", [EGARCHModel(), EGARCHModel(2, 1, 1)], ids=str)
+@pytest.mark.parametrize("loss", [0.01, 0.05, 0.17])
+def test_the_forecast_of_an_extreme_day_stays_the_same_later(model, loss: float, asymmetric):
+    """``arch`` limits the variance of the past, but not the one of the next day."""
+    calm = asymmetric.iloc[:1000] / 20
+    broken = calm.copy()
+    broken.iloc[900] = -loss
+    for fit in (model.fit(calm), model.fit(broken)):
+        then = fit.apply(broken.iloc[:901]).forecast(1).variance.iloc[0]
+        for later in (fit.apply(broken), fit.apply(broken.iloc[:950])):
+            row = later.rolling_forecast(1, 100).loc[broken.index[900], 1]
+            assert row == pytest.approx(then, rel=1e-9)
 
 
 @pytest.mark.parametrize("model", [GJRGARCHModel(), EGARCHModel(), APARCHModel()], ids=str)
@@ -593,7 +615,8 @@ def ending(*likelihoods: float) -> SimpleNamespace:
     [
         # The three searches, then the one that starts beside the best estimate.
         ((10.0, 30.0, 20.0, 30.0), (30.0, 3, 1, True)),
-        ((29.95, 30.0, 10.0, 29.0), (29.95, 3, 2, True)),  # as likely: the first one is kept
+        ((29.95, 30.0, 10.0, 30.0), (29.95, 3, 2, True)),  # as likely: the first one is kept
+        ((30.0, 30.0, 30.0, 25.0), (30.0, 3, 3, False)),  # a last search that fails proves nothing
         ((math.nan, 10.0, math.nan, math.nan), (10.0, 1, 1, False)),  # nothing confirms it
         ((10.0, 10.0, 10.0, 12.0, 12.0), (12.0, 4, 1, True)),  # the last search still climbed
         ((10.0, 10.0, 10.0, 12.0, 14.0, 16.0), (16.0, 6, 1, False)),
