@@ -214,6 +214,8 @@ def stocks(seed: int, kind: str, degrees: float) -> dict[str, float]:
             row |= {"forecasts": raw.size, "negative": (raw < 0).sum()}
             row["small"] = ((raw >= 0) & (raw < SMALL)).sum()
             row["stocks"] = (raw < SMALL).any(axis=0).sum()
+        elif rule == POSITIVE:
+            row["low"] = (theirs[1] < SMALL * later(truth, 1)).sum()
         effect = loss(theirs[1], later(truth, 1)) / theirs[1].size
         row[f"{rule}|one"] = effect.max() > VISIBLE
         for horizon in HORIZONS:
@@ -249,6 +251,8 @@ def forecasts(classes: int, jobs: int | None) -> list[str]:
                 "From 0 to 5% of the mean": f"{rows['small'].sum() * rate:.1f}",
                 "Stocks with one": f"{rows['stocks'].mean() / STOCKS:.1%}",
                 "Classes with one": f"{(rows['stocks'] > 0).mean():.0%}",
+                "Below 5% of the truth, positive weights": f"{rows['low'].sum()} in "
+                f"{(rows['low'] > 0).sum()} classes",
             }
         )
         single.append(

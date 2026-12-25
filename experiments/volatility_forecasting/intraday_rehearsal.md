@@ -126,8 +126,10 @@ gap with the daily HAR is -0.110. With GARCH(1,1), it goes from -0.090 to -0.092
 forecast decides alone for the equities, and the study was not run again there.
 
 **The frozen protocol was not changed.** A rule is proposed on the branch
-[intraday-protocol-proposal](https://github.com/aminecogno69/VolatilityLab/tree/intraday-protocol-proposal): a
-step of a HAR model below every value of its window becomes the mean of the window. Its owner decides,
+[intraday-protocol-proposal](https://github.com/aminecogno69/VolatilityLab/tree/intraday-protocol-proposal). The
+first proposal, measured above, replaced a step of a HAR model below every value of its window by the mean of the
+window. [intraday_limits.md](intraday_limits.md) compares it with other rules, against a true variance. It leaves
+forecasts that are almost zero, so the branch now proposes weights that cannot be negative. Its owner decides,
 before any run on VOLARE.
 
 ## A limit measured after the freeze
@@ -159,6 +161,9 @@ line, and `intraday_common_errors.py` prints them.
 - **No rule was changed or added.** Section 9 of the protocol already says that 5% is not guaranteed, that the
   simulations only show what was tried, and that the criteria miss some cases. The 6.4% that it gives is the
   worst of its 60 situations, not a bound. A report on VOLARE must quote this table with it.
+- [intraday_limits.md](intraday_limits.md) goes further. With models that are really estimated, false gains stay
+  between 0.7% and 6.0%. A comparison of both forecasts at the same level brings the worst line above to about
+  1%. It is proposed on the same branch, and it is not in force.
 
 ## Commands of the real run
 
