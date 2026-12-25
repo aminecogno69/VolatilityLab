@@ -419,7 +419,7 @@ a day beyond about ten standard deviations, estimate the simpler model too, and 
 it happened, and dropping it would hide a risk.
 
 `uv run experiments/volatility_forecasting/likelihood_peaks.py` prints the results of this section and of the
-one before in about four minutes on four cores.
+one before in four to eight minutes on four cores.
 
 ### Limits
 
