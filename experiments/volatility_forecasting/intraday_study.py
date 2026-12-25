@@ -15,8 +15,9 @@ must be outside every Git repository: its quality files describe single days of 
 import argparse
 import hashlib
 import re
+import time
 import warnings
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -1522,11 +1523,19 @@ def run(assets: dict[str, list[Asset]], output: Path, origin: dict[str, str], jo
     problems: list[str] = []
     everyone = [(name, asset) for name, group in assets.items() for asset in group]
     work = [asset for _, asset in everyone]
+    done, began = [], time.perf_counter()
+
+    def keep(found: Iterable[Answer]) -> None:
+        for asset, answer in zip(work, found, strict=True):
+            done.append(answer)
+            seconds = time.perf_counter() - began
+            print(f"{len(done)} of {len(work)} assets, {asset.symbol}, {seconds:.0f} s", flush=True)
+
     if jobs == 1:
-        done = [analyse(asset) for asset in work]
+        keep(map(analyse, work))
     else:
         with ProcessPoolExecutor(jobs) as pool:
-            done = list(pool.map(analyse, work))
+            keep(pool.map(analyse, work))
     effects_by_asset = []
     for (name, asset), answer in zip(everyone, done, strict=True):
         problems += answer.problems

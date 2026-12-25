@@ -797,10 +797,11 @@ def test_the_protocol_names_its_former_versions_and_they_did_not_change() -> Non
     assert first in text
 
 
-def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) -> None:
+def test_the_study_runs_from_the_archives_to_the_report(study, private: Path, capsys) -> None:
     folder, output = private / "archives", private / "output"
     arguments = ["run", str(folder), "--output", str(output), *frozen(study)]
     study.main([*arguments, "--jobs", "1"])
+    assert "7 of 7 assets" in capsys.readouterr().out
     results = pd.read_csv(output / "results.csv")
     assert set(results["class"]) == {
         "Equities",
