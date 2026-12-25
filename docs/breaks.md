@@ -31,7 +31,7 @@ break
             start        end  returns  variance     level
 period                                                   
 1      2000-01-03 2004-10-05     1242  0.000080  0.000092
-2      2004-10-06 2009-07-31     1258  0.000596  0.000560
+2      2004-10-06 2009-07-31     1258  0.000596  0.000526
 0.994 without the break
 0.975 with it
 ```
@@ -42,8 +42,8 @@ period
   several breaks, it can be high for each of them although all of them together bring little. So first look at
   the total gain, `diagnostics.bic_without_breaks - diagnostics.bic`. Under 5, the breaks are
   [doubtful](#does-it-see-breaks-that-do-not-exist).
-- `variance` is the variance of the returns of the period, and `level` the one that the GARCH, and so its
-  forecasts, go back to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
+- `variance` is the variance of the returns of the period, and `level` the one that the forecasts go back
+  to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
 
 ## Break or regime?
 
@@ -87,13 +87,12 @@ h[t+1] = 1 - alpha - beta + (alpha * z[t]² + beta) * h[t]
 - The shocks `z` follow a Student t distribution with variance 1, so an extreme day is not a break.
 - `mu` is the mean of the returns. It is not estimated with the rest, so the most volatile periods decide it.
   When the volatility changes a lot, for example tenfold, `BreakModel(mean="zero")` is safer.
-- **The factor.** A Student t distribution with the wrong tail puts the level too high or too low. So each
-  period has a `factor`, the mean of its squared shocks, which multiplies its variances. The shocks of the
-  forecasts have this mean too, so the persistence becomes `factor * alpha + beta`. From 1, the forecasts grow
-  without end, and a `ModelWarning` says so.
-- `parameters["level[1]"]` and `parameters["factor[1]"]` are those of these formulas, for the first period.
-  `periods["level"]` holds both: it is the variance that the forecasts go to, and it is infinite when they
-  grow without end.
+- **The factor.** A Student t distribution with the wrong tail puts the level too high or too low. So a
+  `factor` for each period multiplies its variances, and its squared shocks then have a mean of 1.
+- **Several days ahead, this is an approximation.** Shocks with another mean also change the persistence,
+  from `alpha + beta` to `factor * alpha + beta`. The forecasts keep `alpha + beta`. We tried the other one
+  on invented markets: one period measures its factor so badly that some forecasts then grew without end. The
+  cost is a long forecast that goes to a wrong level when the shocks do not follow a Student t distribution.
 
 ## How the breaks are found
 
@@ -200,7 +199,7 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0103 ± 0.0009 | 0.0262 ± 0.0016 | 0.0185 ± 0.0020 | 0.0556 ± 0.0030 |
+| GARCH(1,1)               | last 1,000   | 0.0103 ± 0.0009 | 0.0263 ± 0.0016 | 0.0185 ± 0.0020 | 0.0556 ± 0.0030 |
 | GARCH(1,1)-t             | last 1,000   | 0.0071 ± 0.0006 | 0.0225 ± 0.0014 | 0.0142 ± 0.0012 | 0.0488 ± 0.0026 |
 | GARCH(1,1)               | every return | 0.0083 ± 0.0007 | 0.0282 ± 0.0016 | 0.0203 ± 0.0022 | 0.0574 ± 0.0031 |
 | GARCH(1,1)-t             | every return | 0.0057 ± 0.0005 | 0.0253 ± 0.0015 | 0.0160 ± 0.0014 | 0.0514 ± 0.0027 |
@@ -220,8 +219,8 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0902 ± 0.0058 | 0.0809 ± 0.0067 | 0.2264 ± 0.0159 |
-| GARCH(1,1)-t             | last 1,000   | 0.0317 ± 0.0029 | 0.0843 ± 0.0051 | 0.0863 ± 0.0070 | 0.2003 ± 0.0137 |
+| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0903 ± 0.0058 | 0.0807 ± 0.0067 | 0.2264 ± 0.0159 |
+| GARCH(1,1)-t             | last 1,000   | 0.0317 ± 0.0029 | 0.0843 ± 0.0052 | 0.0863 ± 0.0070 | 0.2003 ± 0.0137 |
 | GARCH(1,1)               | every return | 0.0289 ± 0.0029 | 0.1018 ± 0.0066 | 0.0895 ± 0.0072 | 0.2406 ± 0.0173 |
 | GARCH(1,1)-t             | every return | 0.0269 ± 0.0027 | 0.0978 ± 0.0064 | 0.0993 ± 0.0077 | 0.2176 ± 0.0153 |
 | GARCH(1,1)-t with breaks | every return | 0.0302 ± 0.0037 | 0.0683 ± 0.0061 | 0.0673 ± 0.0061 | 0.2017 ± 0.0120 |
@@ -231,9 +230,9 @@ possible forecast knows the three parts of the volatility on each day.
 
 | Model                    | Estimated on | 1 day           | 21 days         | 63 days         |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.1308 ± 0.0029 | 0.0804 ± 0.0029 | 0.0707 ± 0.0037 |
+| GARCH(1,1)               | last 1,000   | 0.1308 ± 0.0029 | 0.0806 ± 0.0030 | 0.0714 ± 0.0039 |
 | GARCH(1,1)-t             | last 1,000   | 0.1304 ± 0.0028 | 0.0807 ± 0.0029 | 0.0719 ± 0.0039 |
-| GARCH(1,1)               | every return | 0.1303 ± 0.0028 | 0.0794 ± 0.0029 | 0.0690 ± 0.0037 |
+| GARCH(1,1)               | every return | 0.1303 ± 0.0028 | 0.0797 ± 0.0029 | 0.0697 ± 0.0039 |
 | GARCH(1,1)-t             | every return | 0.1300 ± 0.0027 | 0.0804 ± 0.0029 | 0.0714 ± 0.0039 |
 | GARCH(1,1)-t with breaks | every return | 0.1351 ± 0.0034 | 0.0933 ± 0.0047 | 0.0917 ± 0.0070 |
 
@@ -251,7 +250,7 @@ Here are the markets, out of 100, where `BreakModel` loses less than each other 
   day ahead, it is only clearly better when the volatility has doubled.
 - Keeping only the last 1,000 returns also helps a GARCH after a break, but less.
 - **When the volatility only moves slowly, the forecasts are worse.** `BreakModel` takes some passing
-  moves for lasting ones, and loses 28% to 33% more than the other models over 63 days.
+  moves for lasting ones, and loses 28% to 32% more than the other models over 63 days.
 - **Without any break, it costs a little**: 0.0161 instead of 0.0123 over 21 days, against the same
   GARCH estimated on every return.
 - **Nobody sees a break coming.** When the volatility doubles after the first forecasts, every model

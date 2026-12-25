@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import product
@@ -16,7 +15,7 @@ from scipy.optimize import Bounds, minimize
 from scipy.signal import lfilter
 from scipy.special import digamma, gammaln
 
-from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
+from volatilitylab.core.errors import ConvergenceError, ModelError
 from volatilitylab.core.forecasts import VarianceForecast
 from volatilitylab.core.mappings import read_only
 from volatilitylab.core.returns import annualisation, checked, one_of, positive_integer, steps
@@ -46,8 +45,7 @@ class BreakDiagnostics:
     """Quality of an estimation, with the breaks and without them.
 
     ``bic_without_breaks`` and ``persistence_without_breaks`` are those of the same GARCH with one
-    level. A break that is ignored makes a GARCH look more persistent than it is. Both persistences
-    are those of the most likely parameters, before the ``factor`` of each period.
+    level. A break that is ignored makes a GARCH look more persistent than it is.
     """
 
     persistence: float
@@ -63,10 +61,8 @@ class BreakFit:
     """Periods between the breaks, and the GARCH that they share.
 
     ``periods`` gives the first and last date of each period, its number of returns, their
-    ``variance``, and the ``level``: the long-run variance of the GARCH, which the forecasts go to.
-    When the persistence is close to 1, the returns say little about the level, which can be far
-    from their variance. It is infinite when the ``factor`` brings the persistence to 1 or more.
-    ``parameters["level[1]"]`` is the most likely level of the first period, before its factor.
+    ``variance``, and the ``level``: the long-run variance of the GARCH. When the persistence is
+    close to 1, the returns say little about the level, which can be far from their variance.
 
     ``breaks`` gives the first ``date`` of each new level, the ``earliest`` and ``latest`` dates
     that explain the returns almost as well, and the ``gain``: how much the BIC would rise without
@@ -87,8 +83,8 @@ class BreakFit:
     @property
     def conditional_variance(self) -> pd.Series:
         """Variance of each period given the periods before it."""
-        level, factor, _, ahead = self._read()
-        return pd.Series(level * factor * ahead, index=self._returns.index, name="variance")
+        level, _, ahead = self._read()
+        return pd.Series(level * ahead, index=self._returns.index, name="variance")
 
     def forecast(self, horizon: int = 1) -> VarianceForecast:
         """Forecast the variance of the next periods, without any new break."""
@@ -104,14 +100,11 @@ class BreakFit:
         columns = steps(positive_integer("horizon", horizon))
         if positive_integer("dates", dates) > len(self._returns):
             raise ModelError(f"only {len(self._returns)} dates have a forecast")
-        level, factor, squares, ahead = (values[-dates:] for values in self._read())
+        level, squares, ahead = (values[-dates:] for values in self._read())
         alpha, beta = self.parameters["alpha"], self.parameters["beta"]
-        rest, following = 1 - alpha - beta, [alpha * squares + beta * ahead]
-        following[0] += rest
-        for _ in range(horizon - 1):  # the factor is the mean of the squared shocks
-            following.append(rest + (alpha * factor + beta) * following[-1])
+        gap = alpha * (squares - 1) + beta * (ahead - 1)
         return pd.DataFrame(
-            (level * factor)[:, None] * np.stack(following, axis=1),
+            level[:, None] * (1 + np.outer(gap, (alpha + beta) ** np.arange(horizon))),
             index=self._returns.index[-dates:],
             columns=columns,
         )
@@ -138,11 +131,11 @@ class BreakFit:
         each: FloatArray = values[period]
         return each
 
-    def _read(self) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
-        """Level and factor of each date, its squared return over the level, and its ``h``."""
+    def _read(self) -> tuple[FloatArray, FloatArray, FloatArray]:
+        """Level of each date, square of its shock and its variance, both relative to the level."""
         level, given = self._each("level"), self.parameters
-        squares = (self._returns.to_numpy() - given["mu"]) ** 2 / level
-        return level, self._each("factor"), squares, _filter(squares, given["alpha"], given["beta"])
+        shocks = (self._returns.to_numpy() - given["mu"]) ** 2 * self._each("factor") / level
+        return level, shocks, _filter(shocks, given["alpha"], given["beta"])
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,15 +188,7 @@ class BreakModel:
         shocks = squares / unit * np.exp(-best.levels)[given.period]
         # Student t shocks can put a level too high or too low: take each one from its returns.
         factors = given.means(shocks / _filter(shocks, alpha, beta))
-        levels = np.exp(best.levels) * unit
-        long_run = levels * factors * _long_run(factors, alpha, beta)
-        if np.isinf(long_run[-1]):
-            warnings.warn(
-                f"{self.name}: persistence is {factors[-1] * alpha + beta:.4f} after the last "
-                "break, long horizons are unreliable",
-                ModelWarning,
-                stacklevel=2,
-            )
+        levels = np.exp(best.levels) * unit * factors
         dates = [search.dates(best, place) for place in range(len(best.breaks))]
         scale = size * log(unit) + (self.mean == "constant") * log(size)
         return BreakFit(
@@ -225,7 +210,7 @@ class BreakModel:
                     "end": values.index[[*given.starts[1:] - 1, size - 1]],
                     "returns": given.lengths,
                     "variance": given.means(squares),
-                    "level": long_run,
+                    "level": levels,
                 },
                 index=pd.RangeIndex(1, len(levels) + 1, name="period"),
             ),
@@ -249,14 +234,6 @@ class BreakModel:
             periods_per_year=annualisation(returns),
             _returns=values,
         )
-
-
-def _long_run(factors: FloatArray, alpha: float, beta: float) -> FloatArray:
-    """Long-run mean of ``h`` in each period, where the squared shocks have this mean."""
-    rest = 1 - factors * alpha - beta
-    means: FloatArray = np.full(len(factors), np.inf)
-    np.divide(1 - alpha - beta, rest, out=means, where=rest > 0)
-    return means
 
 
 class _Periods(NamedTuple):

@@ -162,10 +162,7 @@ are fifteen times larger, on one day in 1,000.
 Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
 with [`walk_forward`](comparison.md).
 
-The table was made with `OPENBLAS_NUM_THREADS=1`. With four threads, only the row with 3 degrees of freedom
-and 3,000 returns moves, by less than one standard error. It comes from one market with normal shocks, where
-one return is 37 standard deviations away: the searches stop before the end, and rounding decides where. `fit`
-then warns that nothing confirms the estimate. See [Several searches](#several-searches).
+The table was made with one thread, `OPENBLAS_NUM_THREADS=1`. Four threads give the same one.
 
 ## HAR
 
