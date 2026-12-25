@@ -13,6 +13,7 @@ ROOT = Path(__file__).parents[2]
 RESULTS = ROOT / "experiments/volatility_forecasting/published/results.csv"
 PAGE = (ROOT / "docs/garch-benchmark.md").read_text(encoding="utf-8")
 TEXT = " ".join(PAGE.split())
+README = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
 
 STOCKS = {
     "US stocks": "US",
@@ -35,12 +36,11 @@ def gaps(**conditions: object) -> pd.DataFrame:
     """Gaps with GARCH(1,1), on the whole period unless another one is given."""
     table = pd.read_csv(RESULTS)
     table = table[table["model"].isin(MODELS.values())]
+    table["better"] = (table["p_value"] < 0.05) & (table["difference"] < 0)
+    table["worse"] = (table["p_value"] < 0.05) & (table["difference"] > 0)
     for column, value in ({"period": "all"} | conditions).items():
         table = table[table[column].isin(np.atleast_1d(value))]
-    return table.assign(
-        better=(table["p_value"] < 0.05) & (table["difference"] < 0),
-        worse=(table["p_value"] < 0.05) & (table["difference"] > 0),
-    )
+    return table
 
 
 def test_table_of_the_gaps_one_session_ahead() -> None:
@@ -71,13 +71,15 @@ def test_tables_of_the_counts_by_horizon(place: int, assets: dict[str, str]) -> 
 
 def test_table_of_the_gaps_that_can_be_trusted() -> None:
     shown = tables(PAGE)[3]
-    assert list(shown.index) == list(MODELS)
-    for model, line in shown.iterrows():
-        rows = gaps(model=MODELS[model], loss="qlike")
-        found = rows[rows["better"] | rows["worse"]]
-        assert found["better" if line["Gap"] == "gain" else "worse"].all()
+    lines = []
+    for (model, name), (gap, column) in product(
+        MODELS.items(), [("gain", "better"), ("loss", "worse")]
+    ):
+        found = gaps(model=name, loss="qlike", **{column: True})
         counts = [found[found["horizon"] == horizon]["answer"] == "gap" for horizon in (1, 5, 21)]
-        assert line.tolist()[1:] == [f"{kept.sum()} of {len(kept)}" for kept in counts]
+        if len(found):
+            lines.append([model, gap, *(f"{kept.sum()} of {len(kept)}" for kept in counts)])
+    assert shown.reset_index().to_numpy().tolist() == lines
 
     trusted = gaps(loss="qlike", answer="gap")
     assert trusted["better"].sum() + trusted["worse"].sum() == len(trusted)
@@ -103,7 +105,7 @@ def test_gains_of_gjr_garch_on_stocks() -> None:
     wins = rows.groupby(["loss", "horizon"])["better"].sum()
     headline = f"GJR-GARCH beats GARCH(1,1) in {wins['qlike', 1]} of 8 comparisons"
     assert headline in TEXT
-    assert headline in " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+    assert f"{headline} on stocks with QLIKE, and in {wins['mse', 1]} of 8 with MSE" in README
     assert (
         f"{wins['qlike', 5]} of 8 comparisons at five sessions, and {wins['qlike', 21]} of 8 at 21"
     ) in TEXT
@@ -137,6 +139,12 @@ def test_gains_that_remain_after_the_correction_of_holm() -> None:
     passes = rows["p_value"] * np.arange(len(rows), 0, -1) < 0.05
     kept = rows[passes.cummin() & rows["better"]]
     assert f"for the {len(rows)} QLIKE comparisons, {len(kept)} gains remain" in TEXT
+    wins = rows[rows["better"] & (rows["model"] == MODELS["GJR-GARCH"]) & (rows["horizon"] == 1)]
+    remain = wins.index.isin(kept.index).sum()
+    assert (
+        f"After a correction for the {len(rows)} QLIKE comparisons of the benchmark, {remain} of "
+        f"the {len(wins)} remain"
+    ) in README
     assert set(kept["asset"]) <= set(STOCKS.values())
     assert set(kept["horizon"]) == {1}
 

@@ -108,9 +108,12 @@ for each asset.
   formulas.
 - **Forecasts:** mean variance of the next 1, 5 and 21 sessions, made every session with only the
   returns known that day.
-- **Estimation:** every 21 sessions, with a constant mean and normal shocks. One setting was chosen
-  after a first run on these assets: the [limits of EGARCH](models.md#estimation), which had no usable
-  estimate for US stocks from 1990 to 1994.
+- **Estimation:** every 21 sessions, with a constant mean and normal shocks. The estimation changed
+  three times after earlier runs on these assets. The [limits of EGARCH](models.md#estimation) were chosen
+  because it had no usable estimate for US stocks from 1990 to 1994. The parameters are now
+  [searched several times](models.md#several-searches), because one search could stop at a poor estimate.
+  The [power of APARCH](models.md#the-power-of-an-aparch) is now at least 1. No score of this page chose
+  any of them.
 - **What happened** is measured with squared returns, because these sources have no high and no low.
 - **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Comparing models](comparison.md), then
   the three tests of `compare`.
@@ -153,8 +156,8 @@ on other prices.
 - The assets were chosen today. Markets that disappeared are not represented.
 - Forecasts of 21 sessions overlap: 1,000 of them hold fewer than 50 independent ones.
 - Other settings, such as Student t shocks or another window, can change the ranking.
-- These results come from version 0.2.0, which searched for the most likely parameters only once. The GARCH
-  models now [search several times](models.md#several-searches), so a new run changes some of the numbers.
+- Nothing proves that an estimate is the best one possible, even after several searches. A more likely
+  estimate does not always forecast better.
 - Nobody outside the project has validated these results.
 
 ## Run it yourself

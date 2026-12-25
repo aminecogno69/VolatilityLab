@@ -8,6 +8,7 @@ uv run experiments/volatility_forecasting/garch_benchmark_page.py
 """
 
 import hashlib
+from itertools import product
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -88,16 +89,18 @@ def count_table(gaps: pd.DataFrame, assets: dict[str, str]) -> str:
 
 
 def trust_table(gaps: pd.DataFrame) -> str:
-    """Count the gaps that the three tests keep, among those of the usual test, with QLIKE."""
-    found = gaps[(gaps["loss"] == "qlike") & (gaps["p_value"] < 0.05)]
+    """Count the gaps that the three tests keep, among those of the usual test, with QLIKE.
+
+    A model that has gains and losses gets two rows.
+    """
+    clear = gaps[(gaps["loss"] == "qlike") & (gaps["p_value"] < 0.05)]
     rows = []
-    for model, name in MODELS.items():
-        of_model = found[found["model"] == model]
-        (sign,) = (of_model["difference"] < 0).unique()
-        kept = of_model["answer"] == "gap"
-        counts = [kept[of_model["horizon"] == horizon] for horizon in HORIZONS]
-        cells = [f"{count.sum()} of {len(count)}" for count in counts]
-        rows.append([name, "gain" if sign else "loss", *cells])
+    for (model, name), gap in product(MODELS.items(), ("gain", "loss")):
+        found = clear[(clear["model"] == model) & ((clear["difference"] < 0) == (gap == "gain"))]
+        kept = found["answer"] == "gap"
+        counts = [kept[found["horizon"] == horizon] for horizon in HORIZONS]
+        if len(found):
+            rows.append([name, gap, *(f"{count.sum()} of {len(count)}" for count in counts)])
     return table(["Model", "Gap", "1 session", "5 sessions", "21 sessions"], rows)
 
 
