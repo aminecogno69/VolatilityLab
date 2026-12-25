@@ -54,6 +54,7 @@ FEWEST_DATES = 1000  # of a class, for an inference that can be trusted
 MEMORY_LAG, LASTING = 20, 0.3
 
 LOGS = "logarithm of the forecast"  # in place of a loss, to compare forecasts without any target
+SAME_LEVEL = "qlike at the same level"  # without the constant distance between two forecasts
 
 SQUARED = "squared return"
 UNSCALED = "rv5_ss, not rescaled"
@@ -376,6 +377,26 @@ class Scores:
             self._factors[key] = self.level[target].to_numpy()[place]
         return self._factors[key]
 
+    def realized(self, target: str, horizon: int) -> FloatArray:
+        """Mean measure of the sessions ahead at each scored origin, rescaled for the forecasts."""
+        place = self.measures.index.get_indexer(self.forecasts[horizon].index)
+        measure = self.measures[target].to_numpy()
+        ahead = np.lib.stride_tricks.sliding_window_view(measure, horizon).mean(axis=1)
+        found: FloatArray = ahead[place + 1] * self.factor(target, horizon)
+        return found
+
+    def same_level(self, target: str, horizon: int, first: str, second: str) -> FloatArray:
+        """QLIKE gap of two models, once one number has multiplied the forecasts of the first one.
+
+        With this number, the logarithm of the ratio of both forecasts is zero on average.
+        """
+        known = self.forecasts[horizon]
+        one, two = known[first].to_numpy(), known[second].to_numpy()
+        one = one / np.exp(np.nanmean(np.log(one / two)))
+        realized = self.realized(target, horizon)
+        found: FloatArray = qlike(realized, one) - qlike(realized, two)
+        return found
+
     def values(self, target: str, horizon: int, loss: str) -> FloatArray:
         """Losses by origin and model, comparable between assets, or logarithms of the forecasts.
 
@@ -384,12 +405,8 @@ class Scores:
         """
         key = target, horizon, loss
         if key not in self._values:
-            forecasts = self.forecasts[horizon]
-            place = self.measures.index.get_indexer(forecasts.index)
-            measure = self.measures[target].to_numpy()
-            ahead = np.lib.stride_tricks.sliding_window_view(measure, horizon).mean(axis=1)
-            realized = (ahead[place + 1] * self.factor(target, horizon))[:, None]
-            known = forecasts.to_numpy()
+            realized = self.realized(target, horizon)[:, None]
+            known = self.forecasts[horizon].to_numpy()
             if loss == LOGS:
                 self._values[key] = np.log(known)
             elif loss == "qlike":
@@ -775,7 +792,8 @@ class Comparison:
 
     A negative ``difference`` favours the first model. ``second`` is the answer of the control
     test, :func:`subsampling`: -1, 0 or 1, or None without it. ``memory`` tells how long the
-    forecasts of both models stay apart, see :func:`memory`.
+    forecasts of both models stay apart, see :func:`memory`. ``level`` is the answer of the main
+    test at 5% when both forecasts of each asset have the same level.
     """
 
     difference: float
@@ -785,6 +803,7 @@ class Comparison:
     second: int | None
     dates: int
     memory: float | None = None
+    level: int | None = None
 
 
 def class_mean(table: pd.DataFrame) -> pd.Series:
@@ -851,19 +870,24 @@ def memory(ratios: pd.DataFrame) -> float:
 
 
 def compare(
-    gap: pd.Series, horizon: int, days: pd.Series | None = None, ratios: pd.DataFrame | None = None
+    gap: pd.Series,
+    horizon: int,
+    days: pd.Series | None = None,
+    ratios: pd.DataFrame | None = None,
+    level: pd.Series | None = None,
 ) -> Comparison:
     """Test whether the mean gap of a class is zero, with two methods.
 
     The mean over many assets hides their own noise, so what is left lasts longer. The test treats
     every horizon as at least ``SLOWEST`` sessions, which leaves it fewer and slower waves.
     The control test reads the same gaps by target ``days``, and ``ratios`` holds the logarithm
-    of the ratio of the two forecasts for each asset.
+    of the ratio of the two forecasts for each asset. ``level`` holds the gaps at the same level.
     """
     values = gap.to_numpy(dtype=float)
     test = diebold_mariano(values, np.zeros(len(values)), horizon=max(horizon, SLOWEST))
     error = abs(test.mean_difference / test.statistic) if test.statistic else 0.0
     margin = float(scipy.stats.t.ppf(0.975, test.degrees)) * error
+    even = None if level is None else compare(level, horizon)
     return Comparison(
         difference=test.mean_difference,
         low=test.mean_difference - margin,
@@ -872,6 +896,7 @@ def compare(
         second=None if days is None else subsampling(days.to_numpy(dtype=float)),
         dates=len(values),
         memory=None if ratios is None else memory(ratios),
+        level=None if even is None else int(np.sign(even.difference)) * (even.p_value < LEVEL),
     )
 
 
@@ -901,7 +926,8 @@ def gaps(
 ) -> pd.DataFrame:
     """Loss of the first model minus loss of the second one: origins, then assets.
 
-    With ``LOGS`` as the loss, it is the logarithm of the ratio of both forecasts.
+    With ``LOGS`` as the loss, it is the logarithm of the ratio of both forecasts. For
+    ``SAME_LEVEL``, see :meth:`Scores.same_level`.
     """
     names, columns, dates = [], [], []
     for symbol, scenarios in found.items():
@@ -910,9 +936,12 @@ def gaps(
             continue
         models = list(scores.forecasts[horizon].columns)
         if first in models and second in models:
-            values = scores.values(target, horizon, loss)
             names.append(symbol)
-            columns.append(values[:, models.index(first)] - values[:, models.index(second)])
+            if loss == SAME_LEVEL:
+                columns.append(scores.same_level(target, horizon, first, second))
+            else:
+                values = scores.values(target, horizon, loss)
+                columns.append(values[:, models.index(first)] - values[:, models.index(second)])
             dates.append(scores.forecasts[horizon].index)
     if not names:
         return pd.DataFrame()
@@ -1011,10 +1040,11 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
             pairs = list(product([INTRADAY], REFERENCES))
         for first, second in pairs:
             each = panel.gaps(scenario, target, horizon, loss, first, second)
-            days = ratios = None
+            days = ratios = level = None
             if loss == "qlike":
                 days = panel.by_day(scenario, target, horizon, first, second)
                 ratios = panel.gaps(scenario, target, horizon, LOGS, first, second)
+                level = class_mean(panel.gaps(scenario, target, horizon, SAME_LEVEL, first, second))
             rows.append(
                 {
                     "class": name,
@@ -1024,7 +1054,7 @@ def results(name: str, panel: Panel, primary: Sequence[str] = ()) -> pd.DataFram
                     "loss": loss,
                     "model": first,
                     "reference": second,
-                    **vars(compare(class_mean(each), horizon, days, ratios)),
+                    **vars(compare(class_mean(each), horizon, days, ratios, level)),
                     "assets": each.shape[1],
                     "assets_better": int((each.mean() < 0).sum()),
                 }
@@ -1115,8 +1145,8 @@ def robustness(
 def doubts(tests: Sequence[Comparison], sign: int, p_value: float) -> list[str]:
     """Why the inference on a class cannot be trusted. No rule depends on which model is better.
 
-    ``sign`` and ``p_value`` are the answer of the main test. The control test is only asked to
-    confirm a gap that the main test finds.
+    ``sign`` and ``p_value`` are the answer of the main test. The control test and the comparison at
+    the same level are only asked to confirm a gap that the main test finds.
     """
     found = []
     if min(test.dates for test in tests) < FEWEST_DATES:
@@ -1125,6 +1155,8 @@ def doubts(tests: Sequence[Comparison], sign: int, p_value: float) -> list[str]:
         found.append("the forecasts stay apart for too long")
     if p_value < LEVEL and any(test.second != sign for test in tests):
         found.append("the control test does not confirm the gap")
+    if p_value < LEVEL and any(test.level not in (None, sign) for test in tests):
+        found.append("the gap needs a constant distance between the forecasts")
     return found
 
 
@@ -1544,6 +1576,9 @@ def report(
                 .map({-1: "better", 0: "unclear", 1: "worse"})
                 .fillna("not used"),
                 "Memory": rows["memory"].map("{:.2f}".format).where(rows["memory"].notna(), ""),
+                "Same level": rows["level"]
+                .map({-1: "better", 0: "unclear", 1: "worse"})
+                .fillna("not used"),
                 "Assets better": rows["assets_better"].astype(str)
                 + " of "
                 + rows["assets"].astype(str),

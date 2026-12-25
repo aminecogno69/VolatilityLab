@@ -564,12 +564,14 @@ def lasting(remains: float, seed: int = 0) -> np.ndarray:
     return found
 
 
-def answer(study, panel, control: int | None = None) -> dict:
+def answer(study, panel, control: int | None = None, level: int | None = None) -> dict:
     """Answer of the main analysis for stocks at one session."""
     name = study.CLASSES[0]
     table = study.results(name, panel, study.ANALYSES)
     if control is not None:
         table["second"] = control
+    if level is not None:
+        table["level"] = level
     checks = study.robustness(name, panel, None, study.MAIN)
     return study.answers(table, checks, study.MAIN)[name, 1]
 
@@ -590,12 +592,19 @@ def test_an_answer_needs_an_inference_that_can_be_trusted(study, monkeypatch, ga
         found = answer(study, usual, control)
         assert found["answer"] == "inference not reliable"
         assert found["doubts"] == "the control test does not confirm the gap"
+    # The gap only comes from a constant distance between the two forecasts, or the reverse.
+    for level in (0, -sign):
+        found = answer(study, usual, level=level)
+        assert found["answer"] == "inference not reliable"
+        assert found["doubts"] == "the gap needs a constant distance between the forecasts"
     monkeypatch.setattr(study, "FEWEST_DATES", 601)
     assert answer(study, usual)["doubts"] == "too few dates"
 
 
 def test_a_silent_control_test_says_nothing_about_a_gap_that_is_not_clear(study) -> None:
     found = answer(study, panel_of(study, 0.00001, {}, lasting(0.5)), 0)
+    assert (found["answer"], found["doubts"]) == ("not established", "")
+    found = answer(study, panel_of(study, 0.00001, {}, lasting(0.5)), level=1)
     assert (found["answer"], found["doubts"]) == ("not established", "")
 
 
@@ -620,6 +629,46 @@ def test_the_memory_of_a_ratio_does_not_read_its_level_or_its_sign(study) -> Non
 def test_two_assets_that_cancel_each_other_still_have_a_memory(study) -> None:
     slow = np.repeat([-0.3, 0.3], 300)
     assert study.memory(pd.DataFrame({"A": slow, "B": -slow})) > study.LASTING
+
+
+def test_a_gap_at_the_same_level_does_not_read_the_level_of_the_first_model(study) -> None:
+    rng = np.random.default_rng(0)
+    days = pd.bdate_range("2018-01-01", periods=400)
+    found = {
+        str(n): {study.MAIN: invented(study, rng, days, first, 0.02)}
+        for n, first in enumerate((0, 150))
+    }
+    pair = (study.INTRADAY, study.GARCH)
+    for horizon in study.HORIZONS:
+        key = (study.MAIN, "rv5_ss", horizon)
+        gap = study.gaps(found, *key, study.SAME_LEVEL, *pair)
+        usual = study.gaps(found, *key, "qlike", *pair)
+        for symbol, scenarios in found.items():
+            scores = scenarios[study.MAIN]
+            forecasts = scores.forecasts[horizon]
+            one, two = forecasts[pair[0]], forecasts[pair[1]]
+            own = scores.measures.index
+            ahead = np.array(
+                [
+                    scores.measures["rv5_ss"].iloc[place + 1 : place + 1 + horizon].mean()
+                    for place in own.get_indexer(forecasts.index)
+                ]
+            )
+            target = ahead * scores.level.loc[forecasts.index, "rv5_ss"]
+            moved = one * (two.prod() ** (1 / len(two)) / one.prod() ** (1 / len(one)))
+            expected = np.log(moved / two) + target / moved - target / two
+            np.testing.assert_allclose(gap[symbol].dropna(), expected)
+            forecasts[study.INTRADAY] *= {"0": 0.5, "1": 1.3}[symbol]
+            scores._values.clear()
+        pd.testing.assert_frame_equal(study.gaps(found, *key, study.SAME_LEVEL, *pair), gap)
+        assert not np.allclose(study.gaps(found, *key, "qlike", *pair), usual, equal_nan=True)
+
+
+def test_the_result_at_the_same_level_is_the_one_of_the_main_test(study) -> None:
+    gap = pd.Series(np.random.default_rng(0).standard_normal(1000) - 0.2)
+    for level, expected in ((gap, -1), (-gap, 1), (gap - gap.mean() + 1e-6, 0)):
+        assert study.compare(gap, 5, level=level).level == expected
+    assert study.compare(gap, 5).level is None
 
 
 def test_the_logarithms_of_the_forecasts_come_from_the_scored_origins(study, asset) -> None:

@@ -104,6 +104,10 @@ def test_a_comparison_at_the_same_level_ignores_a_constant_factor(limits) -> Non
     assert found.difference == pytest.approx(expected.difference)
     assert found.p_value == pytest.approx(expected.p_value)
     assert found.difference < 0
+    # The study computes it in another way.
+    pair = (study.INTRADAY, limits.DAILY)
+    level = study.class_mean(market.gaps(study.MAIN, "rv5_ss", 5, study.SAME_LEVEL, *pair))
+    assert level.mean() == pytest.approx(expected.difference)
 
 
 def test_a_model_made_worse_is_as_good_as_the_other(limits, monkeypatch) -> None:

@@ -40,6 +40,7 @@ from intraday_study import (
     OTHER_INPUTS,
     REFERENCES,
     ROBUST,
+    SAME_LEVEL,
     SQUARED,
     UNRELIABLE,
     WHOLE_DAYS,
@@ -208,13 +209,15 @@ class Market(Panel):
         realized = (total[1 + horizon :] - total[1 : size + 1]) / horizon
         known = self.forecasts[scenario][horizon]
         one, two = known[first], known[second]
+        kept = self.kept[scenario][horizon] > 0
+        if loss == SAME_LEVEL:
+            one = one / np.exp(np.log(one / two).mean(axis=0, where=kept))
         if loss == LOGS:
             found = np.log(one / two)
-        elif loss == "qlike":
+        elif loss in ("qlike", SAME_LEVEL):
             found = np.log(one / two) + realized * (1 / one - 1 / two)
         else:
             found = (realized - one) ** 2 - (realized - two) ** 2
-        kept = self.kept[scenario][horizon] > 0
         return pd.DataFrame(np.where(kept, found, np.nan), self.days[:size])
 
     def by_day(
