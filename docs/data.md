@@ -233,7 +233,10 @@ Everything else is reported in `data.quality` with a warning, and left unchanged
 | `negative_volume` | Volume is negative |
 | `extreme_return` | More than 10%, and 12 robust deviations from the median |
 
-After a missing session, the next return covers several sessions.
+After a missing session, the next return covers several sessions. A session whose close is missing or zero
+is different: it has no return, and neither has the next one. `adjusted_close` keeps the move between the two
+known closes. To keep it in the returns as well, remove the row before the import: the session is then a
+missing one.
 
 For intraday data, `missing_session`, `missing_value`, `nonpositive_price`, `inconsistent_bar` and
 `negative_volume` mean the same, and a bar without a price is left out. It also has six codes of its
@@ -243,7 +246,7 @@ own:
 | --- | --- |
 | `incomplete_session` | The source starts or stops during the session. The session is left out. |
 | `crossing_bar` | A bar mixes two periods, such as the session and the night. The bar is left out. |
-| `longer_bars` | The bars last longer than the others. The session is left out. |
+| `longer_bars` | The bars last longer than the others. The session is left out. It takes at least three bars to see it: two can also be two rare trades. |
 | `long_gap` | No trade for more than an hour, not counting the lunch break |
 | `quiet_edge` | No trade in the first or the last 15 minutes, in a market that closes at night |
 | `flat_session` | The price never moved |

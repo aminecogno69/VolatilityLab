@@ -53,7 +53,7 @@ local maximum: True
 ```
 
 The model does not change when you call `fit`. The answer is a separate object, with its parameters and its
-diagnostics. `local_maximum` says that a last search found nothing better beside the estimate. It does not say
+diagnostics. `local_maximum` says that a last search, started beside the estimate, came back to it. It does not say
 that no better estimate exists: see [Several searches](models.md#several-searches).
 
 ## 3. Forecast

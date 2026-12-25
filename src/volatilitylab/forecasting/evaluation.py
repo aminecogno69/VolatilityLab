@@ -11,8 +11,10 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 
+from volatilitylab.core.callers import FILTERS
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import FittedVolatilityModel, VolatilityModel
+from volatilitylab.core.measures import check_dates
 from volatilitylab.core.returns import annualisation, checked, positive_integer, steps
 from volatilitylab.forecasting.accuracy import (
     CAUTIOUS_DEGREES,
@@ -422,7 +424,7 @@ def _forecasts(
 @contextmanager
 def _collecting(messages: list[str]) -> Iterator[None]:
     """Put the warnings of a model in a list, instead of showing the same one at each estimation."""
-    with warnings.catch_warnings(record=True) as caught:
+    with FILTERS, warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", ModelWarning)
         yield
     for item in caught:
@@ -435,6 +437,7 @@ def _collecting(messages: list[str]) -> Iterator[None]:
 def _measured(proxy: pd.Series, index: pd.Index) -> pd.Series:
     if not isinstance(proxy, pd.Series) or proxy.name is None:
         raise ModelError("the proxy must be a pandas Series with a name, shown in every report")
+    check_dates(proxy, index)
     aligned = proxy.reindex(index).astype(float)
     if not np.isfinite(aligned).all():
         raise ModelError(f"the proxy {proxy.name!r} is missing for some returns")

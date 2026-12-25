@@ -86,11 +86,15 @@ def test_the_measures_have_the_same_mean(script: ModuleType, kind: str, monkeypa
 @pytest.mark.skipif(not (ROOT / "docs").exists(), reason="needs the docs")
 def test_the_page_gives_the_results_of_the_simulation(script: ModuleType) -> None:
     page = (ROOT / "docs/accuracy-tests.md").read_text(encoding="utf-8")
-    _, _, _, _, before, after, real, *_ = tables(page)
+    _, _, _, _, before, after, shared, real, *_ = tables(page)
     found = script.lasting("one model too low", "139 days", "Moderate", 1000, 1)
     row = "Moderate, 139 days", "1,000, 1 day"
     for table, share in ((before, found[0]), (after, found[2] / found[3])):
         assert float(table.loc[row].strip("%")) / 100 == pytest.approx(share, abs=0.002)
+    for measure, name in (("precise", "Precise"), ("squared return", "Squared return")):
+        found = script.sharing(measure, "139 days", 1000, 1)
+        share = float(shared.loc[f"{name}, 139 days", "1,000, 1 day"].strip("%")) / 100
+        assert share == pytest.approx(found[2] / found[3], abs=0.002)
     assert list(real.index) == [
         f"{kind}, {size:,}"
         for kind in (script.ONE, script.TWO, script.CHANGES)

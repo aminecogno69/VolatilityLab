@@ -4,9 +4,14 @@
 
 Each model is estimated on invented markets in three ways: with one search, as ``fit`` does, and
 from many more starts. The first tables compare the log-likelihoods, which are the only thing that
-chooses an estimate. The last one compares the forecasts of the next days, whose true variance is
-known. The best estimate of the three is the best one found: nothing proves that it is the best one.
-docs/models.md explains the results. It takes about two minutes on four cores and downloads
+chooses an estimate. The next one compares the forecasts of the next days, whose true variance is
+known. Another one compares an APARCH whose power is 1 or more with one whose power is free. The
+best estimate of the three is the best one found: nothing proves that it is the best one.
+
+The last table adds one extreme loss to each market. A GARCH(1,1) is a GJR-GARCH whose gamma is 0,
+so a GJR-GARCH that is less likely than the GARCH(1,1) was not estimated well.
+
+docs/models.md explains the results. It takes about four minutes on four cores and downloads
 nothing.
 """
 
@@ -20,15 +25,23 @@ import numpy.typing as npt
 import pandas as pd
 from unexpected_shocks import table
 
-from volatilitylab.core import VolatilityModel
+from volatilitylab.core import ConvergenceError, VolatilityModel
 from volatilitylab.volatility import APARCHModel, EGARCHModel, GARCHModel, GJRGARCHModel, garch
 
 FloatArray = npt.NDArray[np.float64]
 
 SEEDS = range(40)
 SIZE, LATER, BEFORE = 1000, 250, 500  # returns of the estimation, days forecast, days left out
+LOSSES = (10, 15, 20, 30, 50)  # an extreme loss, divided by the standard deviation of the returns
 LOW = 1.0  # an estimate is too low when its log-likelihood is further from the best one found
-MODELS = (GARCHModel(), GARCHModel(distribution="t"), GJRGARCHModel(), EGARCHModel(), APARCHModel())
+MODELS = (
+    GARCHModel(),
+    GARCHModel(distribution="t"),
+    GJRGARCHModel(),
+    EGARCHModel(),
+    APARCHModel(),
+    APARCHModel(free_power=True),
+)
 # Alpha, gamma and beta of a GJR-GARCH, and degrees of freedom of its Student t shocks
 MARKETS = {
     "Stocks": (0.02, 0.12, 0.90, 6),
@@ -73,6 +86,10 @@ MANY = {
         (0.03, -0.9, 0.95, 1.5),
         (0.15, 0.0, 0.70, 1.1),
         (0.05, 0.6, 0.80, 1.1),
+        # Refused, and so not searched, when the power has to be 1 or more
+        (0.05, 0.9, 0.94, 0.5),
+        (0.05, 0.3, 0.94, 0.3),
+        (0.08, 0.0, 0.90, 0.7),
     ],
 }
 # The points where the searches start, and how many times the best estimate is checked
@@ -103,9 +120,9 @@ def draw(name: str, seed: int) -> tuple[pd.Series, FloatArray]:
 
 
 def score(model: VolatilityModel, name: str, seed: int) -> FloatArray:
-    """Log-likelihood, QLIKE lost against the true variance and seconds, for each way."""
+    """Log-likelihood, QLIKE lost against the true variance, seconds and power, for each way."""
     returns, truth = draw(name, seed)
-    results = np.empty((len(WAYS), 3))
+    results = np.empty((len(WAYS), 4))
     for row, (starts, confirmations) in enumerate(WAYS.values()):
         with patch.multiple(garch, _STARTS=starts, CONFIRMATIONS=confirmations):
             begin = time.perf_counter()
@@ -114,12 +131,25 @@ def score(model: VolatilityModel, name: str, seed: int) -> FloatArray:
         forecasts = fit.apply(returns).rolling_forecast(1, LATER + 1).iloc[:-1, 0].to_numpy()
         ratio = truth[SIZE:] / forecasts
         lost = (ratio - np.log(ratio) - 1).mean()
-        results[row] = fit.diagnostics.log_likelihood, lost, seconds
+        power = fit.parameters.get("delta", np.nan)
+        results[row] = fit.diagnostics.log_likelihood, lost, seconds, power
     return results
 
 
+def after_a_crash(loss: int, name: str, seed: int) -> tuple[float, bool]:
+    """How far a GJR-GARCH ends below the GARCH(1,1), and its ``local_maximum``."""
+    returns = draw(name, seed)[0].iloc[:SIZE]
+    day = np.random.default_rng(seed).integers(SIZE // 10, SIZE - SIZE // 10)
+    returns.iloc[day] = -loss * returns.std()
+    try:
+        simple, richer = (model.fit(returns).diagnostics for model in (MODELS[0], MODELS[2]))
+    except ConvergenceError:
+        return np.nan, False
+    return simple.log_likelihood - richer.log_likelihood, richer.local_maximum
+
+
 def main() -> None:
-    """Estimate every model on every market, and print both tables."""
+    """Estimate every model on every market, and print the tables."""
     with ProcessPoolExecutor(initializer=warnings.simplefilter, initargs=("ignore",)) as pool:
         jobs = {
             model.name: [
@@ -128,6 +158,15 @@ def main() -> None:
             for model in MODELS
         }
         scores = {name: np.array([job.result() for job in found]) for name, found in jobs.items()}
+        crashes = {
+            loss: [
+                pool.submit(after_a_crash, loss, name, seed) for name in MARKETS for seed in SEEDS
+            ]
+            for loss in LOSSES
+        }
+        crashed = {
+            loss: np.array([job.result() for job in found]) for loss, found in crashes.items()
+        }
     found, forecasts, low = [], [], np.zeros((len(MARKETS), 2), dtype=int)
     for name, values in scores.items():
         likelihoods, lost, seconds = (values[:, :, column] for column in range(3))
@@ -149,6 +188,29 @@ def main() -> None:
     print(table(["Market", "One search", "`fit`"], lines))
     print("\nQLIKE lost against the true variance, one day ahead\n")
     print(table(["Model", "One search", "`fit`", "Many starts", "Change with `fit`"], forecasts))
+    limited, free = (scores[APARCHModel(free_power=one).name][:, 1] for one in (False, True))
+    print("\nThe power of an APARCH, with `fit`: 1 or more, compared with free\n")
+    lines = []
+    for market, one in [("All", slice(None))] + [
+        (name, slice(first * len(SEEDS), (first + 1) * len(SEEDS)))
+        for first, name in enumerate(MARKETS)
+    ]:
+        change = (limited - free)[one]
+        error = change[:, 1].std(ddof=1) / len(change) ** 0.5
+        below = f"{(free[one][:, 3] < 1).sum()} of {len(change)}"
+        gap = f"{change[:, 0].mean():+.2f}, {change[:, 0].min():.1f}"
+        lines.append([market, below, gap, f"{change[:, 1].mean():+.4f} ± {error:.4f}"])
+    head = ["Market", "Free power below 1", "Log-likelihood, mean and lowest", "QLIKE lost"]
+    print(table(head, lines))
+    print("\nGJR-GARCH less likely than the GARCH(1,1), after one extreme loss\n")
+    lines = []
+    for loss, values in crashed.items():
+        below, peak = values[:, 0], values[:, 1]
+        low = below > LOW
+        cells = [low.sum(), f"{np.nanmax(below):.1f}", (low & (peak > 0)).sum()]
+        lines.append([str(loss), *map(str, cells), str(np.isnan(below).sum())])
+    head = ["Loss, in standard deviations", "Too low", "Largest distance"]
+    print(table([*head, "Too low, and `local_maximum`", "No estimate"], lines))
 
 
 if __name__ == "__main__":

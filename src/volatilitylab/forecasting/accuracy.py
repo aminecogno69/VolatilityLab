@@ -28,6 +28,7 @@ BLOCK_LENGTH, MINIMUM_BLOCKS = 3, 5
 SIGNIFICANCE, CAUTIOUS_DEGREES = 0.05, 8
 FEWEST_FORECASTS = 1000
 MEMORY_PART, MOST_MEMORY = 20, 0.2
+DRAWS = 250  # simulated at the same time, to spare the memory
 
 
 def qlike(realized: Any, forecast: Any) -> Any:
@@ -204,14 +205,15 @@ def subsampling_test(
 
 @dataclass(frozen=True, slots=True)
 class Comparison:
-    """Three tests of the gap between two models, and whether they can be trusted.
+    """Three tests of the gap between two models, and the reasons to doubt them.
 
     ``usual`` and ``cautious`` are Diebold-Mariano tests, the second one with ``degrees=8``, and
     ``blocks`` is the subsampling test. ``memory`` is the autocorrelation of the logarithm of the
     ratio between the two forecasts, after ``lag`` periods, one twentieth of their number.
 
     The criteria can show that an inference is not reliable. They never prove that it is: a gap
-    describes the period studied, and only other periods and other assets can confirm it.
+    describes the period studied, and only other periods and other assets can confirm it. An error
+    that lasts and that both models share is not in this ratio, so no criterion sees it.
     """
 
     usual: DieboldMariano
@@ -347,9 +349,12 @@ def model_confidence_set(
 
     # Without any real gap, the mean and the cosines are draws of the same normal distribution.
     _, scales, axes = np.linalg.svd(cosines / sqrt(used), full_matrices=False)
-    size = (positive_integer("simulations", simulations), used + 1, len(scales))
-    draws = np.random.default_rng(seed).standard_normal(size) @ (scales[:, None] * axes)
-    luck = _gaps(draws[:, 0], draws[:, 1:])
+    generator, parts = np.random.default_rng(seed), []
+    for first in range(0, positive_integer("simulations", simulations), DRAWS):
+        size = (min(DRAWS, simulations - first), used + 1, len(scales))
+        draws = generator.standard_normal(size) @ (scales[:, None] * axes)
+        parts.append(_gaps(draws[:, 0], draws[:, 1:]))
+    luck = np.concatenate(parts)
 
     highest = 0.0
     left = list(range(models))

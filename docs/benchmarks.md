@@ -7,7 +7,7 @@ VolatilityLab, says how to repeat each one, and what you can expect to find.
 
 | Benchmark | Question | Data | Time |
 | --- | --- | --- | --- |
-| [GARCH benchmark](garch-benchmark.md) | Does a more complex model beat GARCH(1,1)? | Daily returns of four stock regions, the euro and the yen | 10 to 45 minutes |
+| [GARCH benchmark](garch-benchmark.md) | Does a more complex model beat GARCH(1,1)? | Daily returns of four stock regions, the euro and the yen | About 45 minutes |
 | [Bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md) | Do 5-minute prices or machine learning beat GARCH(1,1)? | Minute prices of Bitstamp | 20 minutes or more |
 
 The bitcoin benchmark is outside this site and outside the package because its results have another licence, CC
@@ -23,7 +23,7 @@ when a method is wrong. They download nothing. The times are for four cores.
 | `volatility_forecasting/false_alarms.py` | False gaps of the usual test | [Evaluating forecasts](comparison.md#the-tests) | 1 minute |
 | `volatility_forecasting/accuracy_tests.py` | False and real gaps of seven tests | [Statistical tests](accuracy-tests.md#false-gaps) | A few minutes |
 | `volatility_forecasting/lasting_gaps.py` | Wrong answers of `compare` | [Statistical tests](accuracy-tests.md#gaps-that-last) | A few minutes |
-| `volatility_forecasting/likelihood_peaks.py` | Estimates that miss the best peak | [Econometric models](models.md#several-searches) | 2 minutes |
+| `volatility_forecasting/likelihood_peaks.py` | Estimates that miss the best peak | [Econometric models](models.md#several-searches) | 4 minutes |
 | `volatility_forecasting/unexpected_shocks.py` | Cost of a wrong distribution | [Econometric models](models.md#student-t-shocks) | 7 minutes |
 | `volatility_forecasting/known_trees.py` | What the boosted trees learn | [Machine learning](machine-learning.md#how-many-returns-it-needs) | 2 to 3 minutes |
 | `regimes/known_regimes.py` | Regimes found, missed and invented | [Volatility regimes](regimes.md#test-on-markets-whose-regimes-are-known) | 25 minutes |

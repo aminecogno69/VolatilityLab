@@ -375,6 +375,28 @@ def test_sessions_with_longer_bars_are_left_out(stamped: str) -> None:
     assert list(realized_variance(data).index.day) == [1, 3, 4]
 
 
+@pytest.mark.parametrize(
+    ("width", "stamped"),
+    [("90min", "start"), ("2h", "start"), ("130min", "start"), ("65min", "end")],
+)
+def test_a_few_long_bars_are_enough_to_leave_a_session_out(width: str, stamped: str) -> None:
+    """New York is open for 6.5 hours, so it only has four to six of these bars."""
+    days = ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]
+    parts = [night(day, walk(78, seed), "5min") for seed, day in enumerate(days)]
+    count = -(-pd.Timedelta("6.5h") // pd.Timedelta(width))
+    parts[1] = night(days[1], walk(count, 9), width)
+    # Four trades that are far from each other are not long bars.
+    parts[2] = parts[2].iloc[[0, 20, 50, 77]]
+    if stamped == "end":
+        for part, length in zip(parts, ["5min", width, "5min", "5min"], strict=True):
+            part["time"] += pd.Timedelta(length)
+    with pytest.warns(DataQualityWarning, match="longer_bars"):
+        data = load(pd.concat(parts), calendar="XNYS", stamped=stamped)
+    issues = {issue.code: issue.sessions for issue in data.quality.issues}
+    assert issues["longer_bars"] == ("2024-01-03",)
+    assert data.bars["session"].nunique() == 3
+
+
 @pytest.mark.parametrize(("actual", "declared"), [("start", "end"), ("end", "start")])
 def test_the_wrong_side_of_the_bars_is_noticed(actual: str, declared: str) -> None:
     days = ["2024-01-02", "2024-01-03", "2024-01-04"]

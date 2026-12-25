@@ -313,11 +313,21 @@ class MarketData:
 
     @property
     def adjusted_close(self) -> pd.Series:
-        """Close adjusted backwards, equal to the traded close on the last session."""
+        """Close adjusted backwards, equal to the traded close on the last session that has one.
+
+        A session without a close has no adjusted close either. The next one keeps the whole move
+        since the last known close, with the splits and dividends in between.
+        """
         close = self.bars["close"]
-        growth = self._returns().fillna(0.0).cumsum()
-        adjusted: pd.Series = close.iloc[-1] * np.exp(growth - growth.iloc[-1])
-        return adjusted.rename("adjusted_close")
+        shares = self._action("split", close.index, 1.0).cumprod()
+        cash = (shares * self._action("dividend", close.index, 0.0)).cumsum()
+        known = (close > 0).to_numpy()
+        if not known.any():
+            return pd.Series(np.nan, close.index, name="adjusted_close")
+        value, received = (shares * close)[known], cash[known]
+        growth = np.log((value + received.diff()) / value.shift(1)).fillna(0.0).cumsum()
+        adjusted: pd.Series = close[known].iloc[-1] * np.exp(growth - growth.iloc[-1])
+        return adjusted.reindex(close.index).rename("adjusted_close")
 
     def as_of(self, when: TimeLike) -> MarketData:
         """Return the dataset as it was known at ``when`` (timezone-aware)."""

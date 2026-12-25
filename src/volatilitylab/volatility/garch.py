@@ -17,7 +17,9 @@ import numpy as np
 import pandas as pd
 from arch import arch_model
 from arch.univariate import APARCH, EGARCH
+from arch.utility.exceptions import StartingValueWarning
 
+from volatilitylab.core.callers import FILTERS
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
 from volatilitylab.core.mappings import read_only
@@ -31,19 +33,25 @@ MAXIMUM_ITERATIONS = 1000
 SAME_LIKELIHOOD = 0.1
 # Searches that start beside the best estimate, as long as they find a better one.
 CONFIRMATIONS = 3
-LOWEST_POWER = 1.0  # of an APARCH
+LOWEST_POWER = 1.0  # of an APARCH, unless its power is free
 
 Mean = Literal["constant", "zero"]
 Distribution = Literal["normal", "t"]
 Kind = Literal["garch", "egarch", "aparch"]
 
 # A start is alpha, gamma, beta and delta, for returns with a variance of 1. The first search starts
-# where ``arch`` proposes, and the next ones from these points. They were chosen on invented
-# markets: together, they often reach the highest likelihood found from many more points.
+# where ``arch`` proposes, and the next ones from these points. They were chosen by the likelihood
+# only, on invented markets and on bitcoin: together, they often reach the highest one found from
+# many more points. A slow start matters most: without it, the searches often agree on a lower peak.
 _STARTS: Mapping[Kind, tuple[tuple[float, float, float, float], ...]] = {
-    "garch": ((0.03, 0.0, 0.96, 2.0), (0.03, 0.10, 0.90, 2.0)),
-    "egarch": ((0.05, 0.0, 0.98, 2.0), (0.15, -0.08, 0.96, 2.0)),
-    "aparch": ((0.10, 0.0, 0.50, 2.0), (0.05, -0.6, 0.93, 1.2), (0.05, 0.9, 0.94, 1.2)),
+    "garch": ((0.005, 0.0, 0.99, 2.0), (0.03, 0.10, 0.90, 2.0)),
+    "egarch": ((0.02, 0.0, 0.995, 2.0), (0.15, -0.08, 0.96, 2.0)),
+    "aparch": (
+        (0.10, 0.0, 0.50, 2.0),
+        (0.01, 0.0, 0.985, 1.2),
+        (0.05, 0.9, 0.94, 1.2),
+        (0.05, 0.9, 0.94, 0.5),  # for a free power only
+    ),
 }
 # A shock fades within days. It is also the last resort when no estimate is usable.
 _FADING = (0.10, 0.0, 0.50, 2.0)
@@ -58,7 +66,7 @@ class FitDiagnostics:
     The likelihood can have several peaks, so the search starts from several points. ``searches``
     counts those that converged to a usable estimate, and ``agreeing`` those that ended within 0.1
     of the best log-likelihood. ``local_maximum`` tells whether a last search, from a point beside
-    the estimate, found nothing better. None of them proves that no better estimate exists.
+    the estimate, came back to it. None of them proves that no better estimate exists.
     """
 
     persistence: float
@@ -75,17 +83,29 @@ class _StableEGARCH(EGARCH):
     The ``alpha`` add up to 0 or more, so that a larger shock does not lower the variance. The
     ``beta`` add up to ``1 - 1 / returns`` at most: a sample cannot show a longer memory than its
     own length.
+
+    ``arch`` puts an upper limit on the variance of each period, but not on the one of the next
+    period. After an extreme day, the forecast of that day would then change once the next return
+    is known. So the limit only helps the search, while ``searching`` is true.
     """
 
     def __init__(self, lags: tuple[int, int, int], returns: int) -> None:
         super().__init__(*lags)
         self._returns = returns
+        self.searching = False
 
     def constraints(self) -> tuple[np.ndarray, np.ndarray]:
         """Rows and limits, where each row times the parameters must reach its limit."""
         size = [0.0] + [1.0] * self.p + [0.0] * (self.o + self.q)
         memory = [0.0] * (1 + self.p + self.o) + [-1.0] * self.q
         return np.array([size, memory]), np.array([0.0, 1 / self._returns - 1])
+
+    def variance_bounds(self, resids: Any, power: float = 2.0) -> np.ndarray:
+        """Lowest and highest variance of each period."""
+        limits: np.ndarray = super().variance_bounds(resids, power)
+        if not self.searching:
+            limits[:, 1] = inf
+        return limits
 
 
 class _SmoothAPARCH(APARCH):
@@ -111,6 +131,7 @@ class _Specification:
     mean: Mean
     distribution: Distribution
     match_variance: bool = False
+    free_power: bool = False
     scale: float = 1.0
 
     def on(self, returns: pd.Series) -> Any:
@@ -127,7 +148,7 @@ class _Specification:
         )
         if self.kind == "egarch":
             model.volatility = _StableEGARCH(self.lags, len(returns))
-        if self.kind == "aparch":
+        if self.kind == "aparch" and not self.free_power:
             model.volatility = _SmoothAPARCH(p, o, q)
         return model
 
@@ -183,8 +204,9 @@ class GARCHFit:
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
         The parameters stay the same. See ``forecast`` for ``seed`` and ``simulations``. The
-        variance starts from the mean of the first 75 squared returns, so the forecasts of the
-        first 74 dates of the sample also depend on a few later returns.
+        variance starts from a mean of the first 75 squared returns, less their mean, where each
+        one weighs 6% less than the one before. So the forecasts of the first 74 dates of the
+        sample also depend on a few later returns.
         """
         columns = steps(positive_integer("horizon", horizon))
         known, unit = len(self._result.conditional_volatility), self._specification.scale**2
@@ -225,7 +247,7 @@ class GARCHFit:
         # Column vectors hold what is known at each date, and row vectors the simulated shocks.
         dates = len(first) - past
         variances = [first[start : start + dates] for start in range(past + 1)]
-        levels = [level(variance) for variance in variances]
+        levels: list[Any] = [level(variance) for variance in variances]
         # A variance is known one period before the return that it describes.
         residuals = np.asarray(self._result.resid)[len(self._result.resid) - len(first) + 1 :, None]
         shocks = [
@@ -247,6 +269,7 @@ class GARCHFit:
                         following + alpha * (np.abs(z) - gamma * z) ** delta * levels[now - lag]
                     )
             levels.append(following)
+            levels[now - past] = None  # read for the last time, and large
             variance = np.exp(following) if logarithmic else following ** (2 / delta)
             means.append(variance.mean(axis=1))
         return np.stack(means, axis=1)
@@ -380,8 +403,11 @@ class APARCHModel:
     ``volatility[t] ** delta = omega
     + sum(alpha[i] * (abs(shock[t-i]) - gamma[i] * shock[t-i]) ** delta)
     + sum(beta[j] * volatility[t-j] ** delta)``, where the first ``o`` lags have a
-    ``gamma``. A positive ``gamma`` means that losses raise volatility more than gains. The power
-    is 1 or more: below, the likelihood has a peak at almost every return.
+    ``gamma``. A positive ``gamma`` means that losses raise volatility more than gains.
+
+    The power is 1 or more. Below, the likelihood has a peak at almost every return, and the
+    estimate can depend on the computer. ``free_power=True`` allows any power from 0.05 to 4, as in
+    ``arch``.
     """
 
     p: int = 1
@@ -389,6 +415,7 @@ class APARCHModel:
     q: int = 1
     mean: Mean = "constant"
     distribution: Distribution = "normal"
+    free_power: bool = False
 
     def __post_init__(self) -> None:
         if self.p < 1 or not 0 <= self.o <= self.p or self.q < 0:
@@ -398,14 +425,16 @@ class APARCHModel:
     @property
     def name(self) -> str:
         """Name of this configuration."""
-        return _name(f"APARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+        name = _name(f"APARCH({self.p},{self.o},{self.q})", self.mean, self.distribution)
+        return name + (", free power" if self.free_power else "")
 
     def fit(self, returns: pd.Series) -> GARCHFit:
         """Estimate the parameters by maximum likelihood."""
         lags = (self.p, self.o, self.q)
-        return _estimate(
-            returns, _Specification(self.name, "aparch", lags, self.mean, self.distribution)
+        specification = _Specification(
+            self.name, "aparch", lags, self.mean, self.distribution, free_power=self.free_power
         )
+        return _estimate(returns, specification)
 
 
 def _name(base: str, mean: Mean, distribution: Distribution, matched: bool = False) -> str:
@@ -442,9 +471,14 @@ def _estimate(returns: pd.Series, specification: _Specification) -> GARCHFit:
     scale = 1 / sqrt(float(((values - mean) ** 2).mean()))
     specification = replace(specification, scale=scale)
     model = specification.on(values)
+    if kind == "egarch":
+        model.volatility.searching = True
     result, searches, agreeing, confirmed = _most_likely(
         model, specification, mean * scale, len(values)
     )
+    if kind == "egarch":
+        model.volatility.searching = False
+        result = model.fix(result.params)
     raw = _raw(result)
     likelihood = float(result.loglikelihood) + len(values) * log(scale)
     matching: dict[str, float] = {}
@@ -486,7 +520,7 @@ def _most_likely(
     """Search from several starts, and keep the most likely usable estimate.
 
     Only the likelihood of the ``count`` returns given to ``fit`` chooses. The other values are the
-    last three of :class:`FitDiagnostics`.
+    last three of ``FitDiagnostics``.
     """
     constant = -count / 2 * (log(2 * pi) + 1)
     found: list[Any] = []
@@ -494,23 +528,33 @@ def _most_likely(
 
     def search(start: list[float] | None) -> Any:
         """Return a usable estimate, or None."""
-        with warnings.catch_warnings():
+        with FILTERS, warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            result = model.fit(
-                disp="off",
-                show_warning=False,
-                starting_values=start,
-                options={"maxiter": MAXIMUM_ITERATIONS},
-            )
+            # ``arch`` replaces a start that breaks a limit by its own, already searched.
+            warnings.simplefilter("error", StartingValueWarning)
+            try:
+                result = model.fit(
+                    disp="off",
+                    show_warning=False,
+                    starting_values=start,
+                    options={"maxiter": MAXIMUM_ITERATIONS},
+                )
+            except StartingValueWarning:
+                flaws.append("a start is outside the limits of the parameters")
+                return None
         flaw = _flaw(result, _raw(result), specification.kind, constant)
         if flaw is not None:
             flaws.append(flaw)
             return None
         return result
 
-    fading = _start(specification, mean, _FADING)
-    starts = [_start(specification, mean, point) for point in _STARTS[specification.kind]]
-    for start in (None, *starts):
+    fading = _start(specification, mean, count, _FADING)
+    points = [
+        point
+        for point in _STARTS[specification.kind]
+        if specification.free_power or point[-1] >= LOWEST_POWER
+    ]
+    for start in (None, *(_start(specification, mean, count, point) for point in points)):
         result = search(start)
         if result is not None:
             found.append(result)
@@ -531,17 +575,19 @@ def _most_likely(
         # ``arch`` refuses a start on a limit, so this one is 1% closer to a point inside.
         beside = [0.99 * x + 0.01 * y for x, y in zip(best.params, fading, strict=True)]
         result = search(beside)
-        confirmed = (
-            result is not None and result.loglikelihood <= best.loglikelihood + SAME_LIKELIHOOD
-        )
-        if result is None or confirmed:
+        change = -inf if result is None else result.loglikelihood - best.loglikelihood
+        confirmed = abs(change) <= SAME_LIKELIHOOD
+        if change <= SAME_LIKELIHOOD:  # back to the estimate, or a search that ended lower
             break
         found.append(result)
     return close()[0], len(found), len(close()), confirmed
 
 
 def _start(
-    specification: _Specification, mean: float, point: tuple[float, float, float, float]
+    specification: _Specification,
+    mean: float,
+    count: int,
+    point: tuple[float, float, float, float],
 ) -> list[float]:
     """Parameters of returns with a variance of 1, from a point of ``_STARTS``."""
     (alpha, gamma, beta, delta), (p, o, q) = point, specification.lags
@@ -549,6 +595,8 @@ def _start(
     if kind == "garch" and not o:
         alpha += gamma / 2  # as much reaction, without a difference between losses and gains
     beta = beta if q else 0.0
+    if kind == "egarch":
+        beta = min(beta, 1 - 2 / count)  # inside the limit of ``_StableEGARCH``
     omega = max(1 - alpha - beta - (gamma / 2 if kind == "garch" and o else 0.0), 0.01)
     return [
         *([mean] if specification.mean == "constant" else []),
@@ -626,11 +674,13 @@ def _persistence(raw: dict[str, float], kind: Kind) -> float:
     if kind == "garch":
         return sum(alphas) + sum(gammas) / 2 + sum(betas)
     delta = raw["delta"]
-    reactions = (
+    reactions: float = sum(
         alpha * ((1 + gamma) ** delta + (1 - gamma) ** delta) / 2
         for alpha, gamma in zip_longest(alphas, gammas, fillvalue=0.0)
     )
-    return sum(reactions) * _absolute_moment(delta, raw.get("nu")) + sum(betas)
+    if reactions == 0:  # the moment can be infinite
+        return sum(betas)
+    return reactions * _absolute_moment(delta, raw.get("nu")) + sum(betas)
 
 
 def _absolute_moment(power: float, degrees: float | None) -> float:

@@ -94,7 +94,8 @@ Your own model gives another answer when the later returns are removed. See
 
 Most of the time goes to the estimations. A larger `refit_every` makes fewer of them. EGARCH and APARCH also simulate their
 forecasts beyond one step. Make the forecasts once with the longest horizon, then
-[evaluate them several times](comparison.md): this part is fast.
+[evaluate them several times](comparison.md): this part is fast. The estimations of GARCH models take turns when a program
+has several threads, so use several processes to go faster.
 
 ## Data
 

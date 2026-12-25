@@ -45,8 +45,13 @@ class SnapshotStore:
             (work / "manifest.json").write_bytes(content)
             snapshot_id = hashlib.sha256(content).hexdigest()
             target = self.root / snapshot_id
-            if not target.exists():
+            try:
                 work.rename(target)
+            except OSError:  # it exists, or another process has just stored it
+                for path in work.iterdir():
+                    stored = target / path.name
+                    if not stored.is_file() or _sha256(stored) != _sha256(path):
+                        path.replace(stored)
         return snapshot_id
 
     def load(self, snapshot_id: str) -> MarketData:
@@ -56,6 +61,9 @@ class SnapshotStore:
         folder = self.root / snapshot_id
         if not folder.is_dir():
             raise SnapshotError(f"snapshot {snapshot_id} not found in {self.root}")
+        for name in ("manifest.json", *(_table(folder, name).name for name in TABLES)):
+            if not (folder / name).is_file():
+                raise SnapshotError(f"snapshot {snapshot_id}: {name} is missing")
         content = (folder / "manifest.json").read_bytes()
         if hashlib.sha256(content).hexdigest() != snapshot_id:
             raise SnapshotError(f"snapshot {snapshot_id}: the manifest was modified")

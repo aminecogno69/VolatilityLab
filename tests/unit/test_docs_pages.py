@@ -82,3 +82,9 @@ def test_the_limits_quote_the_page_on_the_tests() -> None:
             row = re.search(rf"^\| {name}, {forecasts} .*$", tests, re.MULTILINE)
             assert row
             assert row.group().split("|")[5].strip() == value
+
+    shared = re.search(
+        r"^\| Precise, 139 days +\| (\S+) .*$", tests.split("### Errors that both")[1], re.M
+    )
+    assert shared
+    assert f"halves in 139 days, {shared.group(1)} of its answers" in limits

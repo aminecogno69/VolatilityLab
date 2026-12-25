@@ -149,6 +149,8 @@ def _evaluations(
     """Compare the forecasts with each measure, at each horizon."""
     if not horizons:
         raise ModelError("pass at least one horizon")
+    if isinstance(measures, pd.Series):
+        raise ModelError("measures must be a list, even with one measure: [measure]")
     squares = squared_returns(forecasts.returns)
     for measure in measures or [squares]:
         # The squared returns already have this level: their name must not say otherwise.
@@ -230,7 +232,7 @@ def _assumptions(
         "of the reference. For the MSE, it is in percent of the MSE of the reference.",
         "p comes from a Diebold-Mariano test that two models are equally good. It allows for "
         "horizons that overlap, but not for the number of comparisons. When a gap matters, "
-        "Evaluation.compare tells whether this test can be trusted.",
+        "Evaluation.compare tells when this test is not reliable.",
         f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability.",
     ]
 
