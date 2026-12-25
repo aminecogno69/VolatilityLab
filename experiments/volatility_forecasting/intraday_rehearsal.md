@@ -27,16 +27,17 @@ their merge:
 | Library | SHA-256 of its files | State |
 | --- | --- | --- |
 | [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | Merged in this branch. The whole test suite passes |
-| The same, with the corrections of the last reviews: branch `audit-0.3.0`, commit `09434f2` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | **The one rehearsed.** All tests of the study pass |
+| **[Pull request 35](https://github.com/aminecogno69/VolatilityLab/pull/35), commit `e1bf3a1`**: the same, with the corrections of the last reviews | `1910f748e9a073fbbce31801f31029764cc84c6b62f9f71ca29e1abd8bc57b1f` | **The one expected in 0.3.0.** Tried on a small study, see below |
+| The same at commit `09434f2`, branch `audit-0.3.0` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | Library of the full rehearsal below. Only `regimes/breaks.py` changed since, and the study does not use it |
 | Pull request 33 at commit `13ace07` | `d6ef4e3c259b307fca41ab93f71a864a39e75fed22dd071e061d768f00378c2b` | Replaced. Library of the first rehearsals |
 
-- The first two give the same results to the byte, on a study of 9 small invented assets. Only the line of the
-  report that names the library differs.
+- The first three give the same results to the byte, on a study of 9 small invented assets. Only the line of
+  the report that names the library differs.
 - Pull request 33 changes the estimation of `GARCH(1,1)` and `GJR-GARCH(1,1)`: they start from several points
   and keep the highest likelihood. No forecast score is read. **No rule, threshold, horizon or reference of the
   protocol changes**, and section 4 announces this correction.
-- **Before the run on VOLARE**, the released files must have the second SHA-256. Otherwise, the rehearsal is run
-  again with them, and this table is updated.
+- **Before the run on VOLARE**, the full rehearsal is run once more with the released files, as section 4 of the
+  protocol asks. It was not repeated for `e1bf3a1`, because the files can still change until the release.
 
 `run --library` asks for this SHA-256. From the root of the repository, this prints it:
 
@@ -68,8 +69,8 @@ uv run experiments/volatility_forecasting/intraday_rehearsal.py rehearse ~/volar
 
 ### Results of 2026-12-25
 
-Two worlds, with the library of the branch `audit-0.3.0` (second line of the table above), on four cores. **All
-21 checks pass in both worlds.**
+Two worlds, with the library of commit `09434f2` (third line of the table above), on four cores. **All 21
+checks pass in both worlds.**
 
 | Class | Sessions ahead | Intraday prices help (15 minutes) | They bring nothing (13 minutes) |
 | --- | --- | --- | --- |
