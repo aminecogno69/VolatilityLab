@@ -38,7 +38,9 @@ VOLATILITY, PRICE = 0.015, 60.0  # of a stock, whose prices are in cents
 LOWEST, MEAN, POSITIVE = "lowest value", "mean", "positive weights"
 SMALL = 0.05
 SHARES = {f"mean, below {share:.0%}": share for share in (SMALL, 0.2)}  # of the mean of the window
-RULES = (LOWEST, MEAN, *SHARES, POSITIVE)
+BOTH = f"{POSITIVE}, below {SMALL:.0%}"  # positive weights, then the mean for a small forecast
+RULES = (LOWEST, MEAN, *SHARES, POSITIVE, BOTH)
+VISIBLE = 0.01  # the smallest gain of the simulations of the protocol
 
 
 def positive(squares: FloatArray, products: FloatArray) -> FloatArray:
@@ -90,7 +92,7 @@ def har(measure: FloatArray, rule: str) -> tuple[dict[int, FloatArray], FloatArr
     ends = np.arange(TRAIN, size, study.REFIT_EVERY)
     first, last = ends - TRAIN, ends - max(LAGS)
     normal = squares[last] - squares[first], products[last] - products[first]
-    if rule == POSITIVE:
+    if rule in (POSITIVE, BOTH):
         weights = positive(*normal)
     else:
         weights = np.linalg.solve(normal[0], normal[1][..., None])[..., 0]
@@ -111,8 +113,8 @@ def har(measure: FloatArray, rule: str) -> tuple[dict[int, FloatArray], FloatArr
             raw = step / usual
         if rule == MEAN:
             step = np.where(step < least, usual, step)
-        elif rule in SHARES:
-            step = np.where(step < SHARES[rule] * usual, usual, step)
+        elif rule in SHARES or rule == BOTH:
+            step = np.where(step < SHARES.get(rule, SMALL) * usual, usual, step)
         else:  # with positive weights, the lowest value is only a safety
             step = np.maximum(step, least)
         path[now] = step
@@ -212,8 +214,8 @@ def stocks(seed: int, kind: str, degrees: float) -> dict[str, float]:
             row |= {"forecasts": raw.size, "negative": (raw < 0).sum()}
             row["small"] = ((raw >= 0) & (raw < SMALL)).sum()
             row["stocks"] = (raw < SMALL).any(axis=0).sum()
-        elif rule == POSITIVE:
-            row["least"] = raw.min()
+        effect = loss(theirs[1], later(truth, 1)) / theirs[1].size
+        row[f"{rule}|one"] = effect.max() > VISIBLE
         for horizon in HORIZONS:
             for name, made in (("intraday", ours), ("daily", theirs)):
                 row[f"{rule}|{name}|{horizon}"] = loss(made[horizon], later(truth, horizon)).mean()
@@ -221,7 +223,9 @@ def stocks(seed: int, kind: str, degrees: float) -> dict[str, float]:
         gap = pd.Series((loss(ours[1] * factor, target) - loss(theirs[1], target)).mean(axis=1))
         test = study.compare(gap, 1, gap)
         sign = np.sign(test.difference)
-        row[f"{rule}|answer"] = sign * (test.p_value < study.LEVEL and test.second == sign)
+        answer = sign * (test.p_value < study.LEVEL and test.second == sign)
+        true = row[f"{rule}|intraday|1"] - row[f"{rule}|daily|1"]
+        row |= {f"{rule}|answer": answer, f"{rule}|wrong": answer * true < 0}
     return row
 
 
@@ -230,7 +234,7 @@ WORLDS = (HELP, NOTHING, CHANGES, SLOW)
 
 def forecasts(classes: int, jobs: int | None) -> list[str]:
     """Tables on the forecasts that are negative or almost zero."""
-    counts, losses, answers = [], [], []
+    counts, single, losses, answers = [], [], [], []
     for kind, degrees in product(WORLDS, (6.0, 4.0)):
         with ProcessPoolExecutor(jobs) as pool:
             rows = pd.DataFrame(
@@ -245,8 +249,10 @@ def forecasts(classes: int, jobs: int | None) -> list[str]:
                 "From 0 to 5% of the mean": f"{rows['small'].sum() * rate:.1f}",
                 "Stocks with one": f"{rows['stocks'].mean() / STOCKS:.1%}",
                 "Classes with one": f"{(rows['stocks'] > 0).mean():.0%}",
-                "Lowest with positive weights": f"{rows['least'].min():.1%}",
             }
+        )
+        single.append(
+            label | {rule: f"{rows[f'{rule}|one'].sum()} of {len(rows)}" for rule in RULES}
         )
         for name, horizon in product(("daily", "intraday"), (1, 21)):
             means = {rule: rows[f"{rule}|{name}|{horizon}"].mean() for rule in RULES}
@@ -259,12 +265,12 @@ def forecasts(classes: int, jobs: int | None) -> list[str]:
             label
             | {
                 rule: f"{(rows[f'{rule}|answer'] < 0).mean():.0%}, "
-                f"{(rows[f'{rule}|answer'] > 0).mean():.0%}"
+                f"{(rows[f'{rule}|answer'] > 0).mean():.0%}, {rows[f'{rule}|wrong'].mean():.0%}"
                 for rule in RULES
             }
         )
         print(answers[-1], flush=True)
-    return [study.markdown(pd.DataFrame(table)) for table in (counts, losses, answers)]
+    return [study.markdown(pd.DataFrame(table)) for table in (counts, single, losses, answers)]
 
 
 # How the better model of a pair is made worse, until both have the same expected loss.

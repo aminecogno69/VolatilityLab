@@ -211,8 +211,9 @@ it has no setting. A usual regression can give a negative weight. The model then
 almost zero variance after an extreme day, and HARModel takes the lowest value of the window instead. That is a
 usual choice for a realized variance, but the lowest squared return is almost zero, and QLIKE divides by the
 forecast: one such day then decides the comparison of a whole class. With positive weights, a forecast is a
-constant plus a weighted mean of past variances, so this cannot happen. In the library, the weights of the model
-stay free: only this study changes them.
+constant plus a weighted mean of past variances, so it is never negative. It can still be far too low when the
+constant is zero and the day before was quiet, but this is rare (section 10). In the library, the weights of the
+model stay free: only this study changes them.
 
 **The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
 was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
@@ -644,22 +645,26 @@ first proposal of the same day used the mean of the window instead. It is replac
 that are positive but almost zero.
 
 The rule was chosen on invented markets, where the true variance is known. The criterion, written before the
-comparison, was the lowest loss of the daily HAR against this variance, and never the number of gains found. Among
-fourteen rules, positive weights are the best one, and they have no setting.
-[intraday_limits.md](intraday_limits.md) gives the losses. The table counts, for 60 invented classes of 40 stocks,
-the classes where the main test and the control test find the intraday model better, then worse, than the daily
-HAR one session ahead:
+comparison, was the lowest loss of the daily HAR against this variance, and never the number of gains found.
+Positive weights were the best of fourteen rules, and they have no setting. Out of 480 invented classes of 40
+stocks, one session ahead, a single forecast moves the mean loss by more than 0.010 in 468 classes with the
+lowest value, 35 with the mean of the window and 1 with positive weights. The mean of the window in place of any
+forecast below 5% of it would remove this last one. It is not proposed, because it adds a setting for one class.
+[intraday_limits.md](intraday_limits.md) gives the losses.
 
-| Invented world | Degrees of freedom | Classes with a negative or tiny forecast | Lowest value, as in force | Mean of the window | Positive weights, as proposed |
-| --- | --- | --- | --- | --- | --- |
-| Intraday prices help | 6 | 92% | 10%, 0% | 95%, 0% | 100%, 0% |
-| Intraday prices help | 4 | 100% | 0%, 0% | 80%, 0% | 92%, 0% |
-| Only daily returns matter | 6 | 98% | 5%, 2% | 0%, 50% | 0%, 98% |
-| Only daily returns matter | 4 | 100% | 18%, 0% | 0%, 13% | 0%, 68% |
-| Level that changes every 500 days | 6 | 97% | 3%, 2% | 5%, 8% | 5%, 20% |
-| Level that changes every 500 days | 4 | 100% | 7%, 0% | 3%, 2% | 0%, 23% |
-| Level that moves slowly | 6 | 97% | 3%, 0% | 98%, 0% | 100%, 0% |
-| Level that moves slowly | 4 | 100% | 5%, 0% | 63%, 0% | 88%, 0% |
+The table gives the share of 60 classes where the main test and the control test find the intraday model better,
+then worse, than the daily HAR:
+
+| Invented world | Degrees of freedom | Lowest value, as in force | Mean of the window | Positive weights, as proposed |
+| --- | --- | --- | --- | --- |
+| Intraday prices help | 6 | 10%, 0% | 95%, 0% | 100%, 0% |
+| Intraday prices help | 4 | 0%, 0% | 80%, 0% | 92%, 0% |
+| Only daily returns matter | 6 | 5%, 2% | 0%, 50% | 0%, 98% |
+| Only daily returns matter | 4 | 18%, 0% | 0%, 13% | 0%, 68% |
+| Level that changes every 500 days | 6 | 3%, 2% | 5%, 8% | 5%, 20% |
+| Level that changes every 500 days | 4 | 7%, 0% | 3%, 2% | 0%, 23% |
+| Level that moves slowly | 6 | 3%, 0% | 98%, 0% | 100%, 0% |
+| Level that moves slowly | 4 | 5%, 0% | 63%, 0% | 88%, 0% |
 
 **Second change: a fourth criterion for an inference that is not reliable (section 7).** It was tried on markets
 where every model shares an error that lasts for months. The false gains fall from 29.0% (23.9% to 34.5%) to 1.0%
