@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.optimize
 
 from volatilitylab.core import DataError, ModelError
 from volatilitylab.forecasting import diebold_mariano
@@ -563,12 +564,14 @@ def lasting(remains: float, seed: int = 0) -> np.ndarray:
     return found
 
 
-def answer(study, panel, control: int | None = None) -> dict:
+def answer(study, panel, control: int | None = None, level: int | None = None) -> dict:
     """Answer of the main analysis for stocks at one session."""
     name = study.CLASSES[0]
     table = study.results(name, panel, study.ANALYSES)
     if control is not None:
         table["second"] = control
+    if level is not None:
+        table["level"] = level
     checks = study.robustness(name, panel, None, study.MAIN)
     return study.answers(table, checks, study.MAIN)[name, 1]
 
@@ -589,12 +592,19 @@ def test_an_answer_needs_an_inference_that_can_be_trusted(study, monkeypatch, ga
         found = answer(study, usual, control)
         assert found["answer"] == "inference not reliable"
         assert found["doubts"] == "the control test does not confirm the gap"
+    # The gap only comes from a constant distance between the two forecasts, or the reverse.
+    for level in (0, -sign):
+        found = answer(study, usual, level=level)
+        assert found["answer"] == "inference not reliable"
+        assert found["doubts"] == "the gap needs a constant distance between the forecasts"
     monkeypatch.setattr(study, "FEWEST_DATES", 601)
     assert answer(study, usual)["doubts"] == "too few dates"
 
 
 def test_a_silent_control_test_says_nothing_about_a_gap_that_is_not_clear(study) -> None:
     found = answer(study, panel_of(study, 0.00001, {}, lasting(0.5)), 0)
+    assert (found["answer"], found["doubts"]) == ("not established", "")
+    found = answer(study, panel_of(study, 0.00001, {}, lasting(0.5)), level=1)
     assert (found["answer"], found["doubts"]) == ("not established", "")
 
 
@@ -619,6 +629,46 @@ def test_the_memory_of_a_ratio_does_not_read_its_level_or_its_sign(study) -> Non
 def test_two_assets_that_cancel_each_other_still_have_a_memory(study) -> None:
     slow = np.repeat([-0.3, 0.3], 300)
     assert study.memory(pd.DataFrame({"A": slow, "B": -slow})) > study.LASTING
+
+
+def test_a_gap_at_the_same_level_does_not_read_the_level_of_the_first_model(study) -> None:
+    rng = np.random.default_rng(0)
+    days = pd.bdate_range("2018-01-01", periods=400)
+    found = {
+        str(n): {study.MAIN: invented(study, rng, days, first, 0.02)}
+        for n, first in enumerate((0, 150))
+    }
+    pair = (study.INTRADAY, study.GARCH)
+    for horizon in study.HORIZONS:
+        key = (study.MAIN, "rv5_ss", horizon)
+        gap = study.gaps(found, *key, study.SAME_LEVEL, *pair)
+        usual = study.gaps(found, *key, "qlike", *pair)
+        for symbol, scenarios in found.items():
+            scores = scenarios[study.MAIN]
+            forecasts = scores.forecasts[horizon]
+            one, two = forecasts[pair[0]], forecasts[pair[1]]
+            own = scores.measures.index
+            ahead = np.array(
+                [
+                    scores.measures["rv5_ss"].iloc[place + 1 : place + 1 + horizon].mean()
+                    for place in own.get_indexer(forecasts.index)
+                ]
+            )
+            target = ahead * scores.level.loc[forecasts.index, "rv5_ss"]
+            moved = one * (two.prod() ** (1 / len(two)) / one.prod() ** (1 / len(one)))
+            expected = np.log(moved / two) + target / moved - target / two
+            np.testing.assert_allclose(gap[symbol].dropna(), expected)
+            forecasts[study.INTRADAY] *= {"0": 0.5, "1": 1.3}[symbol]
+            scores._values.clear()
+        pd.testing.assert_frame_equal(study.gaps(found, *key, study.SAME_LEVEL, *pair), gap)
+        assert not np.allclose(study.gaps(found, *key, "qlike", *pair), usual, equal_nan=True)
+
+
+def test_the_result_at_the_same_level_is_the_one_of_the_main_test(study) -> None:
+    gap = pd.Series(np.random.default_rng(0).standard_normal(1000) - 0.2)
+    for level, expected in ((gap, -1), (-gap, 1), (gap - gap.mean() + 1e-6, 0)):
+        assert study.compare(gap, 5, level=level).level == expected
+    assert study.compare(gap, 5).level is None
 
 
 def test_the_logarithms_of_the_forecasts_come_from_the_scored_origins(study, asset) -> None:
@@ -755,7 +805,7 @@ def test_only_the_estimation_changes_with_a_model_that_reads_two_series(study, m
     returns, raw = study.session_returns(table), table["rv5_ss"]
     other = raw * np.linspace(1, 3, len(raw))
     fitted = study.TwoSeriesHAR(other, raw).fit(returns)
-    known = study.HARModel(other).fit(returns)
+    known = study.PositiveHAR(other).fit(returns)
     assert dict(fitted.parameters) == dict(known.parameters)
     expected = known.parameters["const"] + known.parameters["scale"] * sum(
         known.parameters[f"beta[{lag}]"] * raw.iloc[-lag:].mean() for lag in (1, 5, 22)
@@ -800,6 +850,64 @@ def test_every_pair_of_answers_has_one_conclusion(study, main, filtered) -> None
     assert rules[study.conclusion(*sides)]
 
 
+def negative_day() -> tuple[pd.Series, pd.Series]:
+    """Returns whose HAR on squares expects a negative variance after the last, extreme day."""
+    rng = np.random.default_rng(0)
+    returns = pd.Series(
+        0.01 * rng.standard_normal(300), pd.bdate_range("2020-01-01", periods=300), name="return"
+    )
+    returns.iloc[50::25] = 0.05  # each large day is followed by a quiet one
+    returns.iloc[51::25] = 0.0001
+    later = pd.concat([returns, pd.Series([0.3], [returns.index[-1] + pd.offsets.BDay()])])
+    return returns, later
+
+
+def test_the_weights_of_every_har_are_positive_so_no_forecast_is_negative(study) -> None:
+    returns, later = negative_day()
+    squares = study.readable(later**2).rename("squared return")
+    usual = study.HARModel(squares).fit(returns)
+    fitted = study.PositiveHAR(squares).fit(returns)
+    floor = usual.parameters["floor"]
+    assert usual.apply(later).forecast(1).variance.iloc[0] == floor  # the defect
+    names = ("const", "beta[1]", "beta[5]", "beta[22]")
+    assert min(usual.parameters[name] for name in names) < 0
+    assert min(fitted.parameters[name] for name in names) == 0
+    assert fitted.apply(later).forecast(1).variance.iloc[0] > 0.1 * (returns**2).mean()
+    # The solution of another algorithm, on the same regression.
+    values = squares.loc[returns.index].to_numpy() / float((returns**2).mean())
+    past = [[1, *(values[t - lag : t].mean() for lag in (1, 5, 22))] for t in range(22, 300)]
+    expected = scipy.optimize.lsq_linear(past, values[22:], (0, np.inf), tol=1e-14).x
+    ours = np.array([fitted.parameters[name] for name in names])
+    ours[0] /= (returns**2).mean()
+    np.testing.assert_allclose(ours, expected, atol=1e-6)
+    assert fitted.diagnostics.persistence == pytest.approx(expected[1:].sum())
+    assert 0 <= fitted.diagnostics.r_squared <= usual.diagnostics.r_squared
+    assert fitted.model == usual.model
+    assert fitted.parameters["scale"] == usual.parameters["scale"]
+
+
+def test_a_har_whose_weights_are_already_positive_does_not_change(study, make) -> None:
+    table = make()
+    returns = study.session_returns(table)
+    measure = study.readable(table["rv5_ss"])
+    usual, fitted = (one(measure).fit(returns) for one in (study.HARModel, study.PositiveHAR))
+    assert min(usual.parameters.values()) >= 0
+    for name, value in usual.parameters.items():
+        assert fitted.parameters[name] == pytest.approx(value, rel=1e-9)
+    assert fitted.diagnostics.r_squared == pytest.approx(usual.diagnostics.r_squared)
+    pd.testing.assert_frame_equal(fitted.rolling_forecast(21, 9), usual.rolling_forecast(21, 9))
+
+
+def test_every_har_of_the_study_has_positive_weights(study, make) -> None:
+    table = make()
+    models = [one for one in study.models(table) if one.name.startswith("HAR")]
+    assert len(models) == 5
+    assert all(isinstance(one, study.PositiveHAR) for one in models)
+    two = study.TwoSeriesHAR(table["rv5_ss"], table["rv5"]).fit(study.session_returns(table))
+    alone = study.PositiveHAR(study.readable(table["rv5_ss"])).fit(study.session_returns(table))
+    assert dict(two.parameters) == dict(alone.parameters)
+
+
 def test_a_gap_that_moves_a_lot_is_fragile_even_with_the_same_answer(study) -> None:
     usual = side(study, "improves, robust")
     moved = side(study, "improves, robust", second=(-0.3, -0.35, -0.25))
@@ -817,12 +925,15 @@ def frozen(study) -> list[str]:
 
 
 def test_the_protocol_names_its_former_versions_and_they_did_not_change() -> None:
-    old = FOLDER / "intraday_protocol_2026-12-24.md"
-    first = "2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711"
-    assert hashlib.sha256(old.read_bytes()).hexdigest() == first
     text = PROTOCOL.read_text()
-    assert old.name in text
-    assert first in text
+    for day, digest in (
+        ("2026-12-24", "2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711"),
+        ("2026-12-25", "9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523"),
+    ):
+        old = FOLDER / f"intraday_protocol_{day}.md"
+        assert hashlib.sha256(old.read_bytes()).hexdigest() == digest
+        assert old.name in text
+        assert digest in text
 
 
 def test_the_study_runs_from_the_archives_to_the_report(study, private: Path, capsys) -> None:

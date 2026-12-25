@@ -1,10 +1,14 @@
 # Does Intraday Information Improve Volatility Forecasting Across Asset Classes?
 
-Protocol, version of 2026-12-25, frozen with the agreement of its owner. No model has been run on VOLARE
-data. It corrects three figures of the first frozen version, of 2026-12-24, and none of its rules, settings
-or criteria: section 10 says why. That version stays in
-[intraday_protocol_2026-12-24.md](intraday_protocol_2026-12-24.md), with the SHA-256
-`2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711`.
+**Proposal, not frozen. The protocol in force is the version of 2026-12-25.** No model has been run on VOLARE
+data. This proposal changes two things: the weights of every HAR model are never negative (section 4), and a
+fourth criterion compares the forecasts at the same level (section 7). Section 10 says why. The former versions
+stay as they were:
+
+| Version | SHA-256 |
+| --- | --- |
+| [2026-12-25](intraday_protocol_2026-12-25.md) | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` |
+| [2026-12-24](intraday_protocol_2026-12-24.md) | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` |
 
 `intraday_study.py run` asks for the SHA-256 of this file and writes it in the report. From now on, a
 change needs a new version of this file, with the reason and the results already seen, in section 10.
@@ -201,6 +205,16 @@ between assets, only gaps between two models on the same asset and date.
 The parameters of the models are those of VolatilityLab, and no setting is chosen on this data. A
 squared return, a range or a realized variance of zero is replaced by 1e-12 when a model reads it.
 
+**The weights of a HAR model are never negative.** The constant and the three weights of every HAR model are the
+best ones for least squares among those that are zero or more. The rule is the same for every HAR model, and
+it has no setting. A usual regression can give a negative weight. The model then expects a negative or an
+almost zero variance after an extreme day, and HARModel takes the lowest value of the window instead. That is a
+usual choice for a realized variance, but the lowest squared return is almost zero, and QLIKE divides by the
+forecast: one such day then decides the comparison of a whole class. With positive weights, a forecast is a
+constant plus a weighted mean of past variances, so it is never negative. It can still be far too low when the
+constant is zero and the day before was quiet, but this is rare (section 10). In the library, the weights of the
+model stay free: only this study changes them.
+
 **The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
 was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
 peak. A reference that is badly estimated is easier to beat. On the invented archives, this touches 21
@@ -351,7 +365,7 @@ together with the method of Holm at 5%. A class without enough data counts as 1.
 **Two analyses, one conclusion.** The answer below is computed twice, with the suspect days and without
 them, each with its own checks and its own family of nine p-values.
 
-**When the inference is not reliable.** Three criteria, chosen on invented data. None depends on which
+**When the inference is not reliable.** Four criteria, chosen on invented data. None depends on which
 model is better, and one is enough, in one analysis, for one reference:
 
 | Criterion | Rule | Reason |
@@ -359,6 +373,7 @@ model is better, and one is enough, in one analysis, for one reference:
 | Too few dates | The series of the class has fewer than `FEWEST_DATES` dates | Both tests need a long sample |
 | The forecasts stay apart for too long | The logarithm of the ratio of the two forecasts, minus its mean for each asset, has an autocorrelation above `LASTING` at the lag `n / MEMORY_LAG`: about 98 sessions for stocks and 170 for the other classes. Products and squares are added over all assets. No target is read | The sample then holds few independent gaps, and both tests are wrong together |
 | The two tests contradict each other | The main test finds a clear gap against both references after Holm, and the control test does not confirm it | With extreme days, only their agreement protects |
+| The gap needs a constant distance between the forecasts | The main test finds a clear gap against both references after Holm. The forecasts of the intraday model are then multiplied by one number for each asset, so that the logarithm of their ratio to the reference is 0 on average over its scored origins. The main test must find a gap in the same direction again, at 5% without Holm | When all models share an error that lasts for months, a model that is always a little lower wins for months, then loses for months. `LASTING` cannot see it, because a shared error is not in the ratio |
 
 The report says which criterion applies. **These criteria can show that an inference is not reliable.
 They never prove that it is: a gap describes the period studied.** Such an answer is neither a gain,
@@ -368,7 +383,7 @@ The rules are tried in this order, and the first that applies gives the answer:
 
 | Order | Answer of one analysis | Condition |
 | --- | --- | --- |
-| 1 | Inference not reliable | One of the three criteria |
+| 1 | Inference not reliable | One of the four criteria |
 | 2 | Not established | Corrected p of 5% or more, or the two references disagree on the sign. It is not a proof of equality: read the interval |
 | 3 | Worse | Loss against both references |
 | 4 | Improves, robust | Gain against both, and every deciding check of section 8 passes |
@@ -565,6 +580,13 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 
 - **5% is not guaranteed.** The worst simulated scenario gives a false gain in 6.4% of the markets (4.4% to
   8.9%, section 7). The simulations only show the situations that were tried.
+- **Slow errors that all models share escape `LASTING`.** It reads the ratio of two forecasts, and a shared error
+  is not in it. When the intraday forecast is also always 10% below the daily HAR, and the shared error halves
+  in 277 days, a false gain appears in up to 29.0% of 300 markets with the first three criteria, and in 1.0% of
+  the same markets with the fourth one. [intraday_limits.md](intraday_limits.md) gives the tables. A distance
+  that is not constant can still escape it.
+- **The fourth criterion has a price.** A gain that only comes from a better mean level is refused, even if it is
+  real. The study asks whether intraday prices help to follow the variance, not whether they set its mean.
 - **A gap describes the period studied.** Two models that are equal in the long run can differ for years
   when the volatility changes its level. The criteria catch many of these cases, not all, and never prove
   that an inference is reliable.
@@ -612,3 +634,44 @@ of 112 days.
   request 33. With it, they are 0.140, 0.060 and 0.127. All are 0.16 or less.
 - **No effect on a decision.** These figures describe bitcoin, which is not in the study. Nothing reads
   them. The rule that chose 0.3 only used invented markets (section 7).
+
+**Proposed on 2026-12-25, after a rehearsal on invented archives. Results already seen: none on VOLARE.** Two
+changes. The owner of the study can accept both, the first one alone, or none.
+
+**First change: the weights of every HAR model are never negative (section 4).** In a rehearsal, one forecast of
+one stock, out of 77,053 for 39 stocks, moved the mean gap of the equities with the daily HAR from about -0.1 to
+-9,664, one session ahead. The model expected a negative variance, and took the lowest value of its window. A
+first proposal of the same day used the mean of the window instead. It is replaced, because it leaves forecasts
+that are positive but almost zero.
+
+The rule was chosen on invented markets, where the true variance is known. The criterion, written before the
+comparison, was the lowest loss of the daily HAR against this variance, and never the number of gains found.
+Positive weights were the best of fourteen rules, and they have no setting. Out of 480 invented classes of 40
+stocks, one session ahead, a single forecast moves the mean loss by more than 0.010 in 468 classes with the
+lowest value, 35 with the mean of the window and 1 with positive weights. The mean of the window in place of any
+forecast below 5% of it would remove this last one. It is not proposed, because it adds a setting for one class.
+[intraday_limits.md](intraday_limits.md) gives the losses.
+
+The table gives the share of 60 classes where the main test and the control test find the intraday model better,
+then worse, than the daily HAR:
+
+| Invented world | Degrees of freedom | Lowest value, as in force | Mean of the window | Positive weights, as proposed |
+| --- | --- | --- | --- | --- |
+| Intraday prices help | 6 | 10%, 0% | 95%, 0% | 100%, 0% |
+| Intraday prices help | 4 | 0%, 0% | 80%, 0% | 92%, 0% |
+| Only daily returns matter | 6 | 5%, 2% | 0%, 50% | 0%, 98% |
+| Only daily returns matter | 4 | 18%, 0% | 0%, 13% | 0%, 68% |
+| Level that changes every 500 days | 6 | 3%, 2% | 5%, 8% | 5%, 20% |
+| Level that changes every 500 days | 4 | 7%, 0% | 3%, 2% | 0%, 23% |
+| Level that moves slowly | 6 | 3%, 0% | 98%, 0% | 100%, 0% |
+| Level that moves slowly | 4 | 5%, 0% | 63%, 0% | 88%, 0% |
+
+**Second change: a fourth criterion for an inference that is not reliable (section 7).** It was tried on markets
+where every model shares an error that lasts for months. The false gains fall from 29.0% (23.9% to 34.5%) to 1.0%
+(0.2% to 2.9%) in the worst case, out of 300 markets. A real gain of 0.025 is found in 67.7% of the cells instead
+of 68.1%, and in 41.0% instead of 43.9% when half of the errors last. The criterion has no setting, and it can
+only turn an answer into "not reliable".
+
+**What must be done again before a freeze.** The tables of section 7 come from the three former criteria. The
+fourth one can only lower their false gains, and their power a little. The 60 situations must be run again to give
+the exact figures, and the whole study must be rehearsed once with the released library.

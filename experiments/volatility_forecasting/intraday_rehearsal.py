@@ -293,6 +293,7 @@ def expected(results: pd.DataFrame, checks: pd.DataFrame, protocol: str) -> dict
                 rows["dates"].min() < setting("FEWEST_DATES")
                 or rows["memory"].max() > setting("LASTING")
                 or (clear and (rows["second"] != sign).any())
+                or (clear and (rows["level"] != sign).any())
             ):
                 answer = "inference not reliable"
             elif not clear:
