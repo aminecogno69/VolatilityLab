@@ -391,10 +391,10 @@ Do intraday prices or machine learning forecast the volatility of bitcoin better
   factor that gives it the same level. Each forecast has its own factor: the ratio of the two means
   over the returns that its models could use. Later prices never change it.
 - **Scores:** QLIKE and MSE, the lower the better.
-- **Tests:** Diebold-Mariano, and a {level:.0%} model confidence set, which contains the best model
-  nine times out of ten. Both measure the noise of a gap with cosines, fewer for a long horizon
-  because its forecasts overlap. The p-values come from a Student t distribution with one degree of
-  freedom per cosine.
+- **Tests:** Diebold-Mariano, and a {level:.0%} model confidence set, made to contain the best model
+  nine times out of ten. It does so less often with returns as extreme as these. Both measure the
+  noise of a gap with cosines, fewer for a long horizon because its forecasts overlap. The p-values
+  come from a Student t distribution with one degree of freedom per cosine.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 

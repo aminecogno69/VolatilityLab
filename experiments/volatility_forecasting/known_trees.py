@@ -4,8 +4,9 @@
 
 Every market is invented by a GJR-GARCH(1,1), so the best possible forecast is known, and a
 GARCH(1,1) cannot reach it. The script prints how much worse the forecasts of the next day are for
-the GARCH, for the trees that correct it, and for a model with the right formula. docs/models.md
-explains the results. It takes two or three minutes on four cores and downloads nothing.
+the GARCH, for the trees that correct it, and for a model with the right formula.
+docs/machine-learning.md explains the results. It takes two or three minutes on four cores and
+downloads nothing.
 """
 
 import os
@@ -35,7 +36,7 @@ MODELS = {
 
 
 def draw(size: int, seed: int) -> tuple[pd.Series, FloatArray]:
-    """Returns of the market of docs/models.md, and the variance of the day after each of them."""
+    """Returns of the market of the page, and the variance of the day after each of them."""
     rng, values, variance = np.random.default_rng(seed), np.empty(size), np.full(size + 1, 1e-4)
     for day, shock in enumerate(rng.standard_normal(size)):
         values[day] = shock * variance[day] ** 0.5

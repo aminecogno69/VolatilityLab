@@ -55,17 +55,17 @@ def write_dashboard(
         source: Where the data comes from, and under which conditions.
         limits: What a reader must not conclude. The page shows them first, and cannot be made
             without them.
-        forecasts: Forecasts to compare, from :func:`volatilitylab.forecasting.walk_forward`.
+        forecasts: Forecasts to compare, from ``volatilitylab.forecasting.walk_forward``.
         reference: Model that the others are compared with, the first one by default.
         horizons: Numbers of periods to compare.
         measures: Variances measured after the fact, squared returns by default. Each one is a
-            proxy of :meth:`volatilitylab.forecasting.RollingForecasts.evaluate`.
+            proxy of ``volatilitylab.forecasting.RollingForecasts.evaluate``.
         rescale: Give the measures the level of the squared returns, as ``evaluate`` does. Each
             forecast has its own factor, which only uses the returns known on its date.
         regimes: Volatility regimes to show. They are estimated on the returns of ``forecasts``,
             with the same dates and samples, so each date only uses the returns known then. The
             page can also show the probabilities given every return, and hides them at first.
-        results: Scores of a benchmark, as :func:`score_table` gives them. The columns before
+        results: Scores of a benchmark, as ``score_table`` gives them. The columns before
             ``model`` are the settings, such as the asset. ``score`` and ``difference``, the gap
             with the reference, are required: only the reference has no difference. ``p_value``,
             ``confidence``, ``forecasts``, ``first`` and ``last`` are shown when they exist.
@@ -127,9 +127,9 @@ def score_table(
 ) -> pd.DataFrame:
     """Compare every model with a reference, with one row per setting and model.
 
-    The arguments are those of :func:`write_dashboard`. ``p_value`` comes from a Diebold-Mariano
+    The arguments are those of ``write_dashboard``. ``p_value`` comes from a Diebold-Mariano
     test, and ``confidence`` from a model confidence set. To gather several assets in one
-    benchmark, add a column before the others and join the tables with :func:`pandas.concat`.
+    benchmark, add a column before the others and join the tables with ``pandas.concat``.
     """
     reference = _reference(forecasts, reference)
     rows = [
@@ -149,6 +149,8 @@ def _evaluations(
     """Compare the forecasts with each measure, at each horizon."""
     if not horizons:
         raise ModelError("pass at least one horizon")
+    if isinstance(measures, pd.Series):
+        raise ModelError("measures must be a list, even with one measure: [measure]")
     squares = squared_returns(forecasts.returns)
     for measure in measures or [squares]:
         # The squared returns already have this level: their name must not say otherwise.
@@ -230,7 +232,7 @@ def _assumptions(
         "of the reference. For the MSE, it is in percent of the MSE of the reference.",
         "p comes from a Diebold-Mariano test that two models are equally good. It allows for "
         "horizons that overlap, but not for the number of comparisons. When a gap matters, "
-        "Evaluation.compare tells whether this test can be trusted.",
+        "Evaluation.compare tells when this test is not reliable.",
         f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability.",
     ]
 
