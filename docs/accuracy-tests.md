@@ -1,4 +1,4 @@
-# Which test of accuracy to trust
+# Statistical tests: which one to trust
 
 `diebold_mariano` tells whether the gap between two models can be luck. Like every such test, it makes
 assumptions, and volatility breaks some of them. This page measures how often it is wrong on invented
@@ -41,7 +41,8 @@ inference is not reliable when:**
 the period studied. Take invented markets whose volatility gets a new level every two years, and usual models
 that are equally good in the long run. When `compare` gives an answer there, it is a false gap in 31% to 51%
 of cases, and in up to 75% for the worst pair. Nothing in the sample can show it, because the sample holds too
-few of these changes. So before you say that a model is better in general, look for the same gap in other
+few of these changes. Errors that last also escape the second criterion when
+[both models share them](#errors-that-both-models-share). So before you say that a model is better in general, look for the same gap in other
 periods and on other assets.
 
 This caution has a cost. With a real gap of three standard errors, the usual test finds it in 85% of cases,
@@ -71,7 +72,7 @@ sample, the usual corrections fail as well
 
 | Name            | What it does                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------ |
-| Cosines         | `diebold_mariano`, described in [Comparing models](comparison.md#the-tests)                 |
+| Cosines         | `diebold_mariano`, described in [Evaluating forecasts](comparison.md#the-tests)            |
 | 8 cosines       | `diebold_mariano(..., degrees=8)`: only the eight slowest waves measure the noise            |
 | Subsampling     | `subsampling_test`: the whole sample against each of its blocks, without any variance       |
 | Bartlett        | the usual kernel, `1.3 * n ** 0.5` lags, critical value of Kiefer and Vogelsang (2005)       |
@@ -221,6 +222,35 @@ An answer is still weak when they let such a case pass. This is the share of fal
 
 Counted over all the markets, the false gaps are at most 6.6%, but only because there are few answers. With errors
 that last for months, do not trust an answer from one sample, even a long one.
+
+### Errors that both models share
+
+The second criterion looks at the ratio between the two forecasts. **An error that both models share is not in
+this ratio, so the criterion cannot see it.** Two GARCH models, for example, are both too low for months after
+the level of volatility has moved. During that time, the higher of the two looks better, even if it is worse the
+rest of the time.
+
+The same script gives the two forecasters one common error, whose logarithm has a standard deviation of 0.35. One
+is about 25% lower than the other, and both have the same expected loss. The criteria refuse at most 1.2% of the
+cases as soon as there are 1,000 forecasts, whatever the time that the common error lasts. This is the share of
+false gaps among the markets where `compare` gives an answer:
+
+| Measure, shared error halves in | 1,000, 1 day | 2,000, 1 day | 4,000, 1 day | 1,000, 21 days | 2,000, 21 days | 4,000, 21 days |
+| ------------------------------- | ------------ | ------------ | ------------ | -------------- | -------------- | -------------- |
+| Precise, 7 days                 | 4.5%         | 3.2%         | 2.9%         | 4.5%           | 2.9%           | 2.4%           |
+| Precise, 23 days                | 8.9%         | 6.8%         | 5.2%         | 8.9%           | 5.4%           | 4.9%           |
+| Precise, 69 days                | 26.9%        | 16.9%        | 10.9%        | 22.3%          | 14.4%          | 8.2%           |
+| Precise, 139 days               | 48.7%        | 31.8%        | 19.4%        | 39.3%          | 24.0%          | 15.5%          |
+| Precise, 231 days               | 61.4%        | 47.0%        | 31.9%        | 50.1%          | 37.2%          | 27.4%          |
+| Squared return, 7 days          | 1.9%         | 1.3%         | 1.2%         | 1.8%           | 1.6%           | 1.6%           |
+| Squared return, 23 days         | 2.7%         | 2.5%         | 1.5%         | 3.2%           | 1.9%           | 2.2%           |
+| Squared return, 69 days         | 13.7%        | 8.0%         | 5.6%         | 8.1%           | 5.5%           | 3.3%           |
+| Squared return, 139 days        | 28.7%        | 21.9%        | 10.0%        | 17.4%          | 12.4%          | 8.5%           |
+| Squared return, 231 days        | 40.5%        | 33.2%        | 25.6%        | 29.4%          | 24.7%          | 19.4%          |
+
+`compare` answers often here, for 52% to 93% of the markets, so many false gaps get through. We did not add a
+criterion against it. The common error is not known, and the noise of the measure hides its trace in the losses.
+The remedy is the same as above: look for the same gap in other periods and on other assets.
 
 ### Usual models
 

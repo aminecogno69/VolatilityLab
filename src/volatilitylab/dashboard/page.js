@@ -757,4 +757,5 @@ page.append(
     el("footer", null, `Made with volatilitylab ${data.version}. This page works offline: it loads nothing and sends nothing.`),
   ].flat().filter(Boolean),
 );
+charts.forEach((chart) => chart.draw()); // the observer only draws at the first frame
 document.documentElement.dataset.state = "drawn";

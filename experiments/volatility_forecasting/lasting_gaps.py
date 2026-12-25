@@ -3,8 +3,9 @@
     uv run experiments/volatility_forecasting/lasting_gaps.py
 
 It invents markets where two forecasters are equally good in the long run. The first part makes
-their errors last for a week to a year. The second one compares real kinds of models, on markets
-with one level of volatility, with two speeds, or with a level that changes. It prints how often the
+their errors last for a week to a year. The second one gives both of them the same error, which the
+ratio of the forecasts cannot show. The third one compares real kinds of models, on markets with
+one level of volatility, with two speeds, or with a level that changes. It prints how often the
 three tests of VolatilityLab agree on a gap that does not exist, before and after the criteria of
 `Evaluation.compare`, and how often an answer of `compare` is such a gap. docs/accuracy-tests.md
 explains the results. It takes a few minutes and downloads nothing.
@@ -26,6 +27,10 @@ Shares = tuple[float, ...]
 MARKETS, REAL_MARKETS = 2000, 1000
 SIZES, HORIZONS = (500, 1000, 2000, 4000), (1, 21)
 PAIRS = {"one model too low": LOW, "errors of the same size": SAME}
+# Own errors of two forecasters that also share one, with this standard deviation. The first is too
+# low and the second too high, and the expected QLIKE of both is the same.
+SHARED, SHARING = 0.35, ((-0.08375, 0.1), (0.22414, 0.1))
+MEASURES = {"precise": PRICES, "squared return": 1}
 FEWEST, PART, MOST = 1000, 20, 0.2  # the criteria of Evaluation.compare
 # Share of the markets with an answer, below which we do not say how often an answer is wrong.
 ENOUGH = 0.02
@@ -79,6 +84,18 @@ def lasting(pair: str, halving: str, shocks: str, size: int, horizon: int) -> Sh
     rng = np.random.default_rng([size, horizon, *case, list(SURPRISES).index(shocks), 20])
     chosen = {"shocks": shocks, "halving": halving, "markets": MARKETS, "prices": PRICES}
     measured, (first, second) = simulate(rng, PAIRS[pair], size, horizon, **chosen)
+    return shares(judged(np.log(first / second), 1 / first - 1 / second, measured, horizon))
+
+
+def sharing(measure: str, halving: str, size: int, horizon: int) -> Shares:
+    """Results for two forecasters that share an error, whose own errors halve in a week."""
+    case = list(MEASURES).index(measure), list(REMAINS).index(halving)
+    rng = np.random.default_rng([size, horizon, *case, 22])
+    chosen = {"markets": MARKETS, "prices": MEASURES[measure]}
+    measured, known = simulate(rng, SHARING, size, horizon, **chosen)
+    remains, fresh = REMAINS[halving], rng.standard_normal((size, MARKETS))
+    fresh[1:] *= np.sqrt(1 - remains**2)
+    first, second = known * np.exp(SHARED * scipy.signal.lfilter([1], [1, -remains], fresh, axis=0))
     return shares(judged(np.log(first / second), 1 / first - 1 / second, measured, horizon))
 
 
@@ -189,10 +206,13 @@ def main() -> None:
         for halving in REMAINS
         for setting in settings
     ]
+    shared = list(product(MEASURES, REMAINS, settings))
     with ProcessPoolExecutor() as pool:
         real = {kind: pool.submit(real_models, kind) for kind in (ONE, TWO, CHANGES)}
         found = dict(zip(jobs, pool.map(lasting, *zip(*jobs, strict=True)), strict=True))
         models = {kind: job.result() for kind, job in real.items()}
+        both = [pool.submit(sharing, *names, *setting) for *names, setting in shared]
+        common = dict(zip(shared, [job.result() for job in both], strict=True))
     head = [f"{size:,}, {ahead_of(horizon)}" for size, horizon in settings]
     for (place, title), pair in product(
         (
@@ -210,6 +230,14 @@ def main() -> None:
             values = shown[place] if place < len(shown) else among(shown[2], shown[3])
             rows[f"{shocks}, {halving}"] = values.tolist()
         print(table(["Surprises, errors halve in", *head], rows))
+    for title, place in (("The criteria refuse", 1), ("A false gap, among the answers", 4)):
+        print(f"\n{title}: errors that both models share\n")
+        rows = {}
+        for measure, halving in product(MEASURES, REMAINS):
+            shown = np.array([common[measure, halving, one] for one in settings]).T
+            values = shown[place] if place < len(shown) else among(shown[2], shown[3])
+            rows[f"{measure.capitalize()}, {halving}"] = values.tolist()
+        print(table(["Measure, shared error halves in", *head], rows))
     print("\nReal kinds of models\n")
     rows = {}
     for kind, by_size in models.items():

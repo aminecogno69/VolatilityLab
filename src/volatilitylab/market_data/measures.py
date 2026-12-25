@@ -39,7 +39,7 @@ class RealizedMeasures:
         license_note: str = "not declared",
         ingested_at: pd.Timestamp | None = None,
     ) -> RealizedMeasures:
-        """Read measures from a CSV file. See :meth:`from_frame` for the options."""
+        """Read measures from a CSV file. See ``from_frame`` for the options."""
         file = Path(path)
         return cls.from_frame(
             pd.read_csv(file),
@@ -62,7 +62,7 @@ class RealizedMeasures:
         license_note: str = "not declared",
         ingested_at: pd.Timestamp | None = None,
     ) -> RealizedMeasures:
-        """Read measures from a Parquet file. See :meth:`from_frame` for the options."""
+        """Read measures from a Parquet file. See ``from_frame`` for the options."""
         file = Path(path)
         frame = pd.read_parquet(file)
         if not isinstance(frame.index, pd.RangeIndex):

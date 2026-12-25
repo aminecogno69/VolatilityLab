@@ -21,22 +21,23 @@ and its SHA-256 again.
 
 ## Library
 
-**The study will use VolatilityLab 0.3.0, not released yet.** Its files are ready on two branches that wait for
-their merge:
+**The study will use VolatilityLab 0.3.0, not released yet.** Its files are on `main`, and this branch holds them:
 
 | Library | SHA-256 of its files | State |
 | --- | --- | --- |
-| [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | Merged in this branch. The whole test suite passes |
-| The same, with the corrections of the last reviews: branch `audit-0.3.0`, commit `09434f2` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | **The one rehearsed.** All tests of the study pass |
+| **`main` at commit `367577d`**, with pull requests 32, 33 and 35 | `7de4a52d9e811b2db216b7f1aed7866938fee9e35897551fd092bd8464134600` | **The latest one.** The whole test suite of this branch passes, 1,079 tests |
+| Pull request 33, last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | On `main` |
+| Pull request 35 at commit `09434f2` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | Library of the full rehearsal below |
 | Pull request 33 at commit `13ace07` | `d6ef4e3c259b307fca41ab93f71a864a39e75fed22dd071e061d768f00378c2b` | Replaced. Library of the first rehearsals |
 
-- The first two give the same results to the byte, on a study of 9 small invented assets. Only the line of the
-  report that names the library differs.
-- Pull request 33 changes the estimation of `GARCH(1,1)` and `GJR-GARCH(1,1)`: they start from several points
-  and keep the highest likelihood. No forecast score is read. **No rule, threshold, horizon or reference of the
-  protocol changes**, and section 4 announces this correction.
-- **Before the run on VOLARE**, the released files must have the second SHA-256. Otherwise, the rehearsal is run
-  again with them, and this table is updated.
+- The first three give the same results to the byte, on a study of 9 small invented assets. Only the line of
+  the report that names the library differs.
+- [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33) changes the estimation of `GARCH(1,1)`
+  and `GJR-GARCH(1,1)`: they start from several points and keep the highest likelihood. No forecast score is
+  read. **No rule, threshold, horizon or reference of the protocol changes**, and section 4 announces this
+  correction.
+- **Before the run on VOLARE**, the full rehearsal is run once more with the released files, as section 4 of the
+  protocol asks.
 
 `run --library` asks for this SHA-256. From the root of the repository, this prints it:
 
@@ -68,8 +69,8 @@ uv run experiments/volatility_forecasting/intraday_rehearsal.py rehearse ~/volar
 
 ### Results of 2026-12-25
 
-Two worlds, with the library of the branch `audit-0.3.0` (second line of the table above), on four cores. **All
-21 checks pass in both worlds.**
+Two worlds, with the library of commit `09434f2` (third line of the table above), on four cores. **All 21
+checks pass in both worlds.**
 
 | Class | Sessions ahead | Intraday prices help (15 minutes) | They bring nothing (13 minutes) |
 | --- | --- | --- | --- |

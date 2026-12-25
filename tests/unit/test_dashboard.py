@@ -316,6 +316,7 @@ def test_results_that_would_mislead_are_refused(
         ({"reference": "GARCH(1,1)"}, "no model named"),
         ({"horizons": ()}, "at least one horizon"),
         ({"horizons": (6,)}, "only cover 5 periods"),
+        ({"measures": pd.Series([1.0], name="one")}, "must be a list"),
     ],
 )
 def test_a_page_without_its_context_is_refused(

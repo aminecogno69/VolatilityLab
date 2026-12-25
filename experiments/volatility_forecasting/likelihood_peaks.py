@@ -11,7 +11,7 @@ best estimate of the three is the best one found: nothing proves that it is the 
 The last table adds one extreme loss to each market. A GARCH(1,1) is a GJR-GARCH whose gamma is 0,
 so a GJR-GARCH that is less likely than the GARCH(1,1) was not estimated well.
 
-docs/models.md explains the results. It takes about four minutes on four cores and downloads
+docs/models.md explains the results. It takes four to eight minutes on four cores and downloads
 nothing.
 """
 
