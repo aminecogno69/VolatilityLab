@@ -93,7 +93,7 @@ def diebold_mariano(
 
     The test needs gaps that do not last too long, and with a finite variance. When the gaps keep
     the same sign for months, try ``degrees=8``. When returns are very extreme, try
-    :func:`subsampling_test`.
+    ``subsampling_test``.
 
     Args:
         first_losses: Losses of the first model, in time order.
@@ -167,7 +167,7 @@ def subsampling_test(
     so it can be infinite. This is the test of Frederiksen, Matsui and Pedersen (2026), with blocks
     twice as long.
 
-    It is safer than :func:`diebold_mariano` when returns are extreme, and it misses more real
+    It is safer than ``diebold_mariano`` when returns are extreme, and it misses more real
     gaps. With ``mse``, it finds almost none. When the variance is measured precisely and the gaps
     last for months, it finds false gaps as often as the usual test: ``degrees=8`` is safer there.
 
@@ -175,7 +175,7 @@ def subsampling_test(
         first_losses: Losses of the first model, in time order.
         second_losses: Losses of the second model, on the same periods.
         horizon: Number of periods covered by each forecast. The losses must then be the shares
-            of each period, as in :meth:`Evaluation.losses`, and not overlap.
+            of each period, as in ``Evaluation.losses``, and not overlap.
         first: Name of the first model.
         second: Name of the second model.
         loss: Name of the loss.
@@ -314,7 +314,7 @@ def model_confidence_set(
     """Find the models that could be the best one, as Hansen, Lunde and Nason (2011).
 
     While the largest gap between two models is too large to be luck, the worse one leaves.
-    Gaps are measured as in :func:`diebold_mariano`. What luck can do is simulated from the
+    Gaps are measured as in ``diebold_mariano``. What luck can do is simulated from the
     same cosines, because a bootstrap excludes good models too often when horizons overlap.
     Models with the same losses stay or leave together.
 
@@ -325,7 +325,7 @@ def model_confidence_set(
         loss: Name of the loss.
         seed: Seed of the simulation.
         simulations: Number of simulated samples.
-        degrees: Largest number of cosines, as in :func:`diebold_mariano`.
+        degrees: Largest number of cosines, as in ``diebold_mariano``.
 
     Raises:
         ModelError: The losses cannot be compared, or there are too few of them.

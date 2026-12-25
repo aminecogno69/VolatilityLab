@@ -52,7 +52,7 @@ DEFAULT_DELAY = pd.Timedelta(hours=1)
 class MarketData:
     """Daily bars, splits and dividends of one instrument.
 
-    Prices are kept as traded. Corrections are added as new rows, so :meth:`as_of` can
+    Prices are kept as traded. Corrections are added as new rows, so ``as_of`` can
     rebuild what was known at any date.
     """
 
@@ -80,7 +80,7 @@ class MarketData:
         license_note: str = "not declared",
         ingested_at: pd.Timestamp | None = None,
     ) -> MarketData:
-        """Read daily bars from a CSV file. See :meth:`from_frame` for the options."""
+        """Read daily bars from a CSV file. See ``from_frame`` for the options."""
         file = Path(path)
         content = file.read_bytes()
         return cls.from_frame(
@@ -114,7 +114,7 @@ class MarketData:
         license_note: str = "not declared",
         ingested_at: pd.Timestamp | None = None,
     ) -> MarketData:
-        """Read daily bars from a Parquet file. See :meth:`from_frame` for the options."""
+        """Read daily bars from a Parquet file. See ``from_frame`` for the options."""
         file = Path(path)
         frame = pd.read_parquet(file)
         if not isinstance(frame.index, pd.RangeIndex):

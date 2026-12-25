@@ -131,8 +131,8 @@ class Evaluation:
     def compare(self, first: str, second: str) -> Comparison:
         """Say whether two models have a different QLIKE, or that the data cannot tell.
 
-        It asks :meth:`diebold_mariano`, the same test with ``degrees=8``, and
-        :meth:`subsampling_test`. Statistical inference is not reliable when there are fewer than
+        It asks ``diebold_mariano``, the same test with ``degrees=8``, and
+        ``subsampling_test``. Statistical inference is not reliable when there are fewer than
         1,000 forecasts, when the gap between the two forecasts lasts too long for this number, or
         when one test finds a gap at 5% and another does not.
 
@@ -172,7 +172,7 @@ class Evaluation:
     def subsampling_test(self, first: str, second: str, loss: Loss = "qlike") -> SubsamplingTest:
         """Test whether two models have the same expected loss, even with extreme returns.
 
-        This second opinion on :meth:`diebold_mariano` gives fewer false gaps when returns are
+        This second opinion on ``diebold_mariano`` gives fewer false gaps when returns are
         extreme, but misses more real ones. It uses the losses of each period.
         """
         self._check_names(first, second)
@@ -194,7 +194,7 @@ class Evaluation:
     ) -> ModelConfidenceSet:
         """Find the models that could be the best one.
 
-        ``degrees`` has the same role as in :meth:`diebold_mariano`.
+        ``degrees`` has the same role as in ``diebold_mariano``.
         """
         return model_confidence_set(
             self.losses(loss), horizon=self.horizon, level=level, loss=loss, degrees=degrees

@@ -203,7 +203,7 @@ class GARCHFit:
     ) -> pd.DataFrame:
         """Forecast from each of the last ``dates`` dates, with one column per step.
 
-        The parameters stay the same. See :meth:`forecast` for ``seed`` and ``simulations``. The
+        The parameters stay the same. See ``forecast`` for ``seed`` and ``simulations``. The
         variance starts from a mean of the first 75 squared returns, less their mean, where each
         one weighs 6% less than the one before. So the forecasts of the first 74 dates of the
         sample also depend on a few later returns.
@@ -333,7 +333,7 @@ class GJRGARCHModel:
 
     It adds ``sum(gamma[k] * shock[t-k] ** 2)`` to the GARCH variance, only after negative
     shocks. A positive ``gamma`` means that losses raise volatility more than gains.
-    ``match_variance`` is the option of :class:`GARCHModel`.
+    ``match_variance`` is the option of ``GARCHModel``.
     """
 
     p: int = 1
@@ -520,7 +520,7 @@ def _most_likely(
     """Search from several starts, and keep the most likely usable estimate.
 
     Only the likelihood of the ``count`` returns given to ``fit`` chooses. The other values are the
-    last three of :class:`FitDiagnostics`.
+    last three of ``FitDiagnostics``.
     """
     constant = -count / 2 * (log(2 * pi) + 1)
     found: list[Any] = []

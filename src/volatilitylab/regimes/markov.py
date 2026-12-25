@@ -91,7 +91,7 @@ class RegimeFit:
         """Probability of each regime at each date, given the returns up to this date.
 
         The parameters are estimated on the whole sample, so they use later returns. See
-        :meth:`RegimeModel.known_probabilities` for what could be known at the time.
+        ``RegimeModel.known_probabilities`` for what could be known at the time.
         """
         return self._table(self._found.now)
 
@@ -280,7 +280,7 @@ class RegimeModel:
         """Probability of each regime at each date, as it could be known on that date.
 
         The parameters are estimated again every ``refit_every`` periods, on returns that are
-        already known. The settings are those of :func:`volatilitylab.forecasting.walk_forward`,
+        already known. The settings are those of ``volatilitylab.forecasting.walk_forward``,
         and the first row comes after ``train_size`` returns.
         """
         values = checked(returns, positive_integer("train_size", train_size))

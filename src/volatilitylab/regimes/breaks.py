@@ -256,7 +256,7 @@ class _Periods(NamedTuple):
 
 
 class _Peak(NamedTuple):
-    """Most likely parameters for some breaks. See :func:`_point` for ``point``."""
+    """Most likely parameters for some breaks. See ``_point`` for ``point``."""
 
     breaks: tuple[int, ...]
     point: FloatArray
