@@ -8,6 +8,9 @@ uv run experiments/volatility_forecasting/intraday_limits.py forecasts
 uv run experiments/volatility_forecasting/intraday_limits.py errors
 ```
 
+The tables come from the branch `intraday-study`. On the branch of the proposal, the study already asks for the
+comparison at the same level, so the columns before and after it are almost equal there.
+
 The page keeps four things apart: what was run, what was checked in a second way, what is only a hypothesis, and
 what is proposed. The two limits are described in [intraday_rehearsal.md](intraday_rehearsal.md).
 
