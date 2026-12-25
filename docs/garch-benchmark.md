@@ -121,7 +121,7 @@ most for each model, both beat GARCH(1,1) in both versions.
 ## Protocol
 
 - **Models:** GARCH(1,1), GJR-GARCH(1,1,1), EGARCH(1,1,1), APARCH(1,1,1), EWMA with a decay of 0.94,
-  and the historical volatility of the last 21 sessions. [Volatility models](models.md) gives their
+  and the historical volatility of the last 21 sessions. [Econometric models](models.md) gives their
   formulas.
 - **Forecasts:** mean variance of the next 1, 5 and 21 sessions, made every session with only the
   returns known that day.
@@ -132,7 +132,7 @@ most for each model, both beat GARCH(1,1) in both versions.
   The [power of APARCH](models.md#the-power-of-an-aparch) is now at least 1. No score of this page chose
   any of them.
 - **What happened** is measured with squared returns, because these sources have no high and no low.
-- **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Comparing models](comparison.md), then
+- **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Evaluating forecasts](comparison.md), then
   the three tests of `compare`.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** volatilitylab 0.3.0. The report gives the other versions.
