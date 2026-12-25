@@ -1,4 +1,4 @@
-# Which test of accuracy to trust
+# Statistical tests: which one to trust
 
 `diebold_mariano` tells whether the gap between two models can be luck. Like every such test, it makes
 assumptions, and volatility breaks some of them. This page measures how often it is wrong on invented
@@ -71,7 +71,7 @@ sample, the usual corrections fail as well
 
 | Name            | What it does                                                                               |
 | --------------- | ------------------------------------------------------------------------------------------ |
-| Cosines         | `diebold_mariano`, described in [Comparing models](comparison.md#the-tests)                 |
+| Cosines         | `diebold_mariano`, described in [Evaluating forecasts](comparison.md#the-tests)            |
 | 8 cosines       | `diebold_mariano(..., degrees=8)`: only the eight slowest waves measure the noise            |
 | Subsampling     | `subsampling_test`: the whole sample against each of its blocks, without any variance       |
 | Bartlett        | the usual kernel, `1.3 * n ** 0.5` lags, critical value of Kiefer and Vogelsang (2005)       |

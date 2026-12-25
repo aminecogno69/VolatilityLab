@@ -1,4 +1,4 @@
-# Volatility models
+# Econometric models
 
 Every model follows the same steps: `model.fit(returns)` gives an immutable result, and
 `result.forecast(horizon)` gives a `VarianceForecast`.
@@ -215,87 +215,9 @@ is right, and when its forecasts are better.
 
 ## Boosted trees
 
-`BoostedModel(base, horizon=1)` corrects the forecasts of another model with machine learning. It
-needs scikit-learn: `pip install "volatilitylab[ml]"`.
-
-Each forecast of the base model is multiplied by a factor. Small decision trees learn it, one after
-the other: each tree asks one question about what was known that day, such as "is the return of the
-last week below -1?", and applies a tenth of the correction that it finds. They read:
-
-| Input | Meaning |
-| --- | --- |
-| `volatility[k]` | Measured volatility of the last `k` days, divided by the forecast volatility |
-| `return[k]` | Return of the last `k` days, in units of the forecast volatility over `k` days |
-| `level` | Forecast volatility, divided by the volatility of the estimation sample |
-
-In this simulated market, a loss raises volatility more than a gain. A GARCH model cannot see it, but
-the trees find it:
-
-```python
-import numpy as np
-import pandas as pd
-
-from volatilitylab.forecasting import BoostedModel
-from volatilitylab.volatility import GARCHModel
-
-rng = np.random.default_rng(1)
-values, variance = [], 1e-4
-for _ in range(4000):
-    values.append(rng.standard_normal() * variance**0.5)
-    variance = 2e-6 + (0.03 + 0.10 * (values[-1] < 0)) * values[-1] ** 2 + 0.90 * variance
-returns = pd.Series(values, pd.date_range("2010-01-01", periods=4000))
-
-fit = BoostedModel(GARCHModel()).fit(returns)
-print(fit.diagnostics.trees)
-print(fit.effect("return[5]", at=[-2, -1, 0, 1, 2]).round(2))
-```
-
-`effect` gives the factor for some values of one input, the others being equal. After a week of losses
-the forecast is raised, and after a week of gains it is lowered:
-
-```text
-{'1': 23}
-return[5]
--2.0    1.09
--1.0    1.00
- 0.0    1.00
- 1.0    0.90
- 2.0    0.83
-Name: factor, dtype: float64
-```
-
-- **Number of trees.** It is the one that does best on dates left out of the estimation. The sample is
-  cut into five blocks, and each block is forecast by trees that saw neither its dates nor those whose
-  future overlaps with it. When no tree helps, the forecasts are exactly those of the base model.
-- **Horizon.** The next day, the rest of the week and the rest of the month have their own trees. Give
-  the longest horizon that you need when you create the model.
-- **Measure.** The trees learn to forecast squared returns. A less noisy measure, such as
-  `measure=realized_variance(intraday)`, teaches them more. A `HARModel` lends its own measure and
-  lags.
-- **Level.** A measure can miss more of the variance on calm days than on others. So a line, estimated
-  on the squared returns, brings the forecasts back to their level after the trees.
-
-A model with the right formula does better. `uv run experiments/volatility_forecasting/known_trees.py`
-invents 200 markets like this one in two or three minutes. It gives the QLIKE that each model loses against
-the best possible forecast of the next day, with its standard error, and the share of the loss of the GARCH
-model that the two others remove:
-
-| Returns | GARCH           | GARCH + trees   | GJR-GARCH       | Removed by trees | Removed by GJR-GARCH |
-| ------- | --------------- | --------------- | --------------- | ---------------- | -------------------- |
-| 1,000   | 0.0165 ± 0.0004 | 0.0146 ± 0.0005 | 0.0055 ± 0.0004 | 11% ± 2          | 67% ± 2              |
-| 4,000   | 0.0128 ± 0.0001 | 0.0067 ± 0.0001 | 0.0012 ± 0.0001 | 48% ± 1          | 91% ± 1              |
-
-So the trees need many returns. After 1,000 of them, they learn little.
-
-Real markets have no known formula, and studies disagree.
-[Christensen, Siggaard and Veliyev (2023)](https://arxiv.org/abs/2601.13014) find that machine learning
-beats HAR on the stocks of the Dow Jones index. [Branco, Rubesam and Zevallos
-(2024)](https://ideas.repec.org/a/eee/empfin/v78y2024ics0927539824000598.html) find no general gain
-from nonlinear models on ten stock indices.
-[Audrino and Bühlmann (2009)](https://stat.ethz.ch/Manuscripts/buhlmann/splinevola-jrssb.pdf), who boost
-a GARCH model in a similar way, measure gains of 1% to 6% on the S&P 500 and on US Treasury bonds. So
-compare the model with its base, with [`walk_forward`](comparison.md), before you use it. One
-estimation takes about a second.
+`BoostedModel(base, horizon=1)`, in `volatilitylab.forecasting`, multiplies the forecasts of another model by a
+factor that small decision trees learn. [Machine learning](machine-learning.md) explains what they read, what they
+learn, and when they help.
 
 ## Estimation
 
@@ -385,7 +307,7 @@ With every model, Student t shocks assume a tail. When the true one is different
 [the wrong level](regimes.md#limits). So compare both kinds of shocks with `walk_forward`.
 
 `conditional_variance` of a GARCH fit uses parameters estimated on the whole sample, so it says
-nothing about the quality of the forecasts. [Comparing models](comparison.md) does.
+nothing about the quality of the forecasts. [Evaluating forecasts](comparison.md) does.
 
 ## Reusing a fit
 

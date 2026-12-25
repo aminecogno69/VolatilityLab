@@ -1,24 +1,70 @@
 [project]
 site_name = "VolatilityLab"
 site_description = "Reproducible volatility research in Python"
+extra_css = ["assets/extra.css"]
 site_url = "https://aminecogno69.github.io/VolatilityLab/"
 repo_url = "https://github.com/aminecogno69/VolatilityLab"
 nav = [
     { "Home" = "index.md" },
-    { "Data and time" = "data.md" },
-    { "Volatility models" = "models.md" },
-    { "Volatility regimes" = "regimes.md" },
-    { "Volatility breaks" = "breaks.md" },
-    { "Comparing models" = "comparison.md" },
-    { "Which test to trust" = "accuracy-tests.md" },
-    { "Research dashboard" = "dashboard.md" },
-    { "GARCH benchmark" = "garch-benchmark.md" },
-    { "Architecture" = "architecture.md" },
-    { "API" = "api.md" },
+    { "Getting started" = [
+        { "Installation" = "installation.md" },
+        { "Quickstart" = "quickstart.md" },
+        { "Core concepts" = "concepts.md" },
+    ] },
+    { "Data and models" = [
+        { "Importing data" = "data.md" },
+        { "Econometric models" = "models.md" },
+        { "Machine learning" = "machine-learning.md" },
+        { "Volatility regimes" = "regimes.md" },
+        { "Volatility breaks" = "breaks.md" },
+        { "Your own model" = "custom-models.md" },
+    ] },
+    { "Evaluation" = [
+        { "Evaluating forecasts" = "comparison.md" },
+        { "Statistical tests" = "accuracy-tests.md" },
+        { "Scientific limits" = "limitations.md" },
+        { "Research dashboard" = "dashboard.md" },
+    ] },
+    { "Benchmarks" = [
+        { "Reproducible benchmarks" = "benchmarks.md" },
+        { "GARCH benchmark" = "garch-benchmark.md" },
+    ] },
+    { "Reference" = [
+        { "API overview" = "api.md" },
+        { "market_data" = "api-market-data.md" },
+        { "volatility" = "api-volatility.md" },
+        { "regimes" = "api-regimes.md" },
+        { "forecasting" = "api-forecasting.md" },
+        { "dashboard" = "api-dashboard.md" },
+        { "core" = "api-core.md" },
+        { "References and citation" = "references.md" },
+        { "FAQ" = "faq.md" },
+        { "Architecture" = "architecture.md" },
+    ] },
 ]
 
 [project.theme]
 font = false # the fonts of the reader, so no page asks Google for a file
+features = [
+    "content.code.copy",
+    "navigation.footer",
+    "navigation.sections",
+    "navigation.top",
+    "search.highlight",
+    "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Light mode"
 
 [project.plugins.mkdocstrings.handlers.python]
 paths = ["src"]
@@ -26,3 +72,10 @@ paths = ["src"]
 [project.plugins.mkdocstrings.handlers.python.options]
 show_source = false
 docstring_style = "google"
+docstring_section_style = "list"
+merge_init_into_class = true
+show_root_toc_entry = false
+separate_signature = true
+show_signature_annotations = true
+line_length = 80
+summary = { classes = true, functions = true }

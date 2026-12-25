@@ -1,4 +1,4 @@
-"""The study of docs/models.md on boosted trees and markets whose formula is known."""
+"""The study of docs/machine-learning.md on markets whose formula is known."""
 
 import importlib.util
 from pathlib import Path

@@ -1,4 +1,4 @@
-# Comparing models
+# Evaluating forecasts
 
 `walk_forward` asks every model for forecasts at the same dates, with only the returns known at each
 date. `evaluate` then compares them with what happened.
@@ -32,7 +32,7 @@ Statistical inference is not reliable: only 2 of 3 tests find a gap at 5%.
 ```
 
 `compare` asks three tests whether the gap between two models can be luck. Its answer is a gap, no gap, or
-that statistical inference is not reliable, and it says why. [Which test to trust](accuracy-tests.md)
+that statistical inference is not reliable, and it says why. [Statistical tests](accuracy-tests.md)
 explains its criteria.
 
 The report gives the dates, the horizon, the proxy and the estimation settings with the scores. Quote
@@ -163,7 +163,7 @@ still finds a gap. The columns give the number of forecasts and the horizon:
 
 With normal shocks, the test stays close to 5% here. In the first line, a more common choice, the
 Bartlett kernel with `horizon - 1` lags and a normal distribution, finds a gap in 7% to 12% of cases.
-But the test has two weak points. [Which test to trust](accuracy-tests.md) compares it with six others, and
+But the test has two weak points. [Statistical tests](accuracy-tests.md) compares it with six others, and
 gives a rule for the gaps that matter. `result.compare(first, second)` applies this rule.
 
 **Extreme returns.** The test needs losses with a finite variance. Here, the extreme shocks follow a
