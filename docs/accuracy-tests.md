@@ -91,7 +91,7 @@ and the self-normalized statistic is the one of
 
 - **One loss per day.** Each forecast shares its loss between the days that it covers. With QLIKE and the
   squared error, the sum of the gaps stays exactly the same, but the overlap of the horizons disappears.
-  [Britten-Jones, Neuberger and Nolte (2011)](https://wrap.warwick.ac.uk/2935/) do the same with
+  [Britten-Jones, Neuberger and Nolte (2011)](https://doi.org/10.1111/j.1468-5957.2011.02244.x) do the same with
   regressions. Without this change, the test finds a false gap in more than 25% of cases for 21 days, with
   extreme returns and a model that is too low.
 - **Longer blocks.** They have `3 * n ** 0.5` days instead of half of that, for the reasons given
