@@ -4,8 +4,9 @@
 
 Invents classes of 40 stocks with extreme days and prices in cents, and compares two HAR models one
 session ahead: on realized variances, and on squared returns. A forecast below every value of its
-window becomes the lowest value, as in HARModel, or the mean of the window, as the study does. The
-tests are those of the study. The regression is written here again, because it must be fast.
+window becomes the lowest value, as in HARModel, or the mean of the window, the rule proposed
+first. The tests are those of the study. The regression is written here again, because it must be
+fast. intraday_limits.py compares more rules, against the true variance.
 """
 
 import argparse

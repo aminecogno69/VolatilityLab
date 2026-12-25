@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import scipy.optimize
 
 from volatilitylab.core import DataError, ModelError
 from volatilitylab.forecasting import diebold_mariano
@@ -755,7 +756,7 @@ def test_only_the_estimation_changes_with_a_model_that_reads_two_series(study, m
     returns, raw = study.session_returns(table), table["rv5_ss"]
     other = raw * np.linspace(1, 3, len(raw))
     fitted = study.TwoSeriesHAR(other, raw).fit(returns)
-    known = study.GuardedHAR(other).fit(returns)
+    known = study.PositiveHAR(other).fit(returns)
     assert dict(fitted.parameters) == dict(known.parameters)
     expected = known.parameters["const"] + known.parameters["scale"] * sum(
         known.parameters[f"beta[{lag}]"] * raw.iloc[-lag:].mean() for lag in (1, 5, 22)
@@ -812,29 +813,50 @@ def negative_day() -> tuple[pd.Series, pd.Series]:
     return returns, later
 
 
-def test_a_negative_forecast_becomes_the_mean_of_the_window(study) -> None:
+def test_the_weights_of_every_har_are_positive_so_no_forecast_is_negative(study) -> None:
     returns, later = negative_day()
     squares = study.readable(later**2).rename("squared return")
-    fitted = study.HARModel(squares).fit(returns)
-    guarded = study.GuardedHAR(squares).fit(returns)
-    floor = fitted.parameters["floor"]
-    assert fitted.apply(later).forecast(1).variance.iloc[0] == floor  # the defect
-    assert guarded.apply(later).forecast(1).variance.iloc[0] == pytest.approx((returns**2).mean())
-    # Every other forecast is the one of the library.
-    ours, theirs = guarded.rolling_forecast(1, 200)[1], fitted.rolling_forecast(1, 200)[1]
-    normal = theirs > floor
-    assert 0 < (~normal).sum() < 10
-    pd.testing.assert_series_equal(ours[normal], theirs[normal])
-    assert guarded.model == fitted.model
+    usual = study.HARModel(squares).fit(returns)
+    fitted = study.PositiveHAR(squares).fit(returns)
+    floor = usual.parameters["floor"]
+    assert usual.apply(later).forecast(1).variance.iloc[0] == floor  # the defect
+    names = ("const", "beta[1]", "beta[5]", "beta[22]")
+    assert min(usual.parameters[name] for name in names) < 0
+    assert min(fitted.parameters[name] for name in names) == 0
+    assert fitted.apply(later).forecast(1).variance.iloc[0] > 0.1 * (returns**2).mean()
+    # The solution of another algorithm, on the same regression.
+    values = squares.loc[returns.index].to_numpy() / float((returns**2).mean())
+    past = [[1, *(values[t - lag : t].mean() for lag in (1, 5, 22))] for t in range(22, 300)]
+    expected = scipy.optimize.lsq_linear(past, values[22:], (0, np.inf), tol=1e-14).x
+    ours = np.array([fitted.parameters[name] for name in names])
+    ours[0] /= (returns**2).mean()
+    np.testing.assert_allclose(ours, expected, atol=1e-6)
+    assert fitted.diagnostics.persistence == pytest.approx(expected[1:].sum())
+    assert 0 <= fitted.diagnostics.r_squared <= usual.diagnostics.r_squared
+    assert fitted.model == usual.model
+    assert fitted.parameters["scale"] == usual.parameters["scale"]
 
 
-def test_every_har_of_the_study_is_guarded(study, make) -> None:
-    models = [one for one in study.models(make()) if one.name.startswith("HAR")]
-    assert len(models) == 5
-    assert all(isinstance(one, study.GuardedHAR) for one in models)
+def test_a_har_whose_weights_are_already_positive_does_not_change(study, make) -> None:
     table = make()
+    returns = study.session_returns(table)
+    measure = study.readable(table["rv5_ss"])
+    usual, fitted = (one(measure).fit(returns) for one in (study.HARModel, study.PositiveHAR))
+    assert min(usual.parameters.values()) >= 0
+    for name, value in usual.parameters.items():
+        assert fitted.parameters[name] == pytest.approx(value, rel=1e-9)
+    assert fitted.diagnostics.r_squared == pytest.approx(usual.diagnostics.r_squared)
+    pd.testing.assert_frame_equal(fitted.rolling_forecast(21, 9), usual.rolling_forecast(21, 9))
+
+
+def test_every_har_of_the_study_has_positive_weights(study, make) -> None:
+    table = make()
+    models = [one for one in study.models(table) if one.name.startswith("HAR")]
+    assert len(models) == 5
+    assert all(isinstance(one, study.PositiveHAR) for one in models)
     two = study.TwoSeriesHAR(table["rv5_ss"], table["rv5"]).fit(study.session_returns(table))
-    assert isinstance(two, study.GuardedFit)
+    alone = study.PositiveHAR(study.readable(table["rv5_ss"])).fit(study.session_returns(table))
+    assert dict(two.parameters) == dict(alone.parameters)
 
 
 def test_a_gap_that_moves_a_lot_is_fragile_even_with_the_same_answer(study) -> None:

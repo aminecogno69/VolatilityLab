@@ -204,14 +204,14 @@ between assets, only gaps between two models on the same asset and date.
 The parameters of the models are those of VolatilityLab, and no setting is chosen on this data. A
 squared return, a range or a realized variance of zero is replaced by 1e-12 when a model reads it.
 
-**A negative forecast becomes the mean of the window.** A HAR model is a regression, so it can expect a
-negative variance after an extreme day. When a step of its forecast is below every value of its estimation
-window, it takes the mean of this window. The rule is the same for every HAR model, and it has no setting.
-HARModel takes the lowest value of the window instead. That is a usual choice for a realized variance, but
-the lowest squared return is almost zero, and QLIKE divides by the forecast: one such day then decides the
-comparison of a whole class.
-[Bollerslev, Patton and Quaedvlieg (2016)](https://doi.org/10.1016/j.jeconom.2015.10.007) also filter the
-forecasts of all their models.
+**The weights of a HAR model are never negative.** The constant and the three weights of every HAR model are the
+best ones for least squares among those that are zero or more. The rule is the same for every HAR model, and
+it has no setting. A usual regression can give a negative weight. The model then expects a negative or an
+almost zero variance after an extreme day, and HARModel takes the lowest value of the window instead. That is a
+usual choice for a realized variance, but the lowest squared return is almost zero, and QLIKE divides by the
+forecast: one such day then decides the comparison of a whole class. With positive weights, a forecast is a
+constant plus a weighted mean of past variances, so this cannot happen. In the library, the weights of the model
+stay free: only this study changes them.
 
 **The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
 was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
