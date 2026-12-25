@@ -5,9 +5,13 @@
 Each model is estimated on invented markets in three ways: with one search, as ``fit`` does, and
 from many more starts. The first tables compare the log-likelihoods, which are the only thing that
 chooses an estimate. The next one compares the forecasts of the next days, whose true variance is
-known. The last one compares an APARCH whose power is 1 or more with one whose power is free. The
+known. Another one compares an APARCH whose power is 1 or more with one whose power is free. The
 best estimate of the three is the best one found: nothing proves that it is the best one.
-docs/models.md explains the results. It takes about three minutes on four cores and downloads
+
+The last table adds one extreme loss to each market. A GARCH(1,1) is a GJR-GARCH whose gamma is 0,
+so a GJR-GARCH that is less likely than the GARCH(1,1) was not estimated well.
+
+docs/models.md explains the results. It takes about four minutes on four cores and downloads
 nothing.
 """
 
@@ -21,13 +25,14 @@ import numpy.typing as npt
 import pandas as pd
 from unexpected_shocks import table
 
-from volatilitylab.core import VolatilityModel
+from volatilitylab.core import ConvergenceError, VolatilityModel
 from volatilitylab.volatility import APARCHModel, EGARCHModel, GARCHModel, GJRGARCHModel, garch
 
 FloatArray = npt.NDArray[np.float64]
 
 SEEDS = range(40)
 SIZE, LATER, BEFORE = 1000, 250, 500  # returns of the estimation, days forecast, days left out
+LOSSES = (10, 15, 20, 30, 50)  # an extreme loss, divided by the standard deviation of the returns
 LOW = 1.0  # an estimate is too low when its log-likelihood is further from the best one found
 MODELS = (
     GARCHModel(),
@@ -131,6 +136,18 @@ def score(model: VolatilityModel, name: str, seed: int) -> FloatArray:
     return results
 
 
+def after_a_crash(loss: int, name: str, seed: int) -> tuple[float, bool]:
+    """How far a GJR-GARCH ends below the GARCH(1,1), and its ``local_maximum``."""
+    returns = draw(name, seed)[0].iloc[:SIZE]
+    day = np.random.default_rng(seed).integers(SIZE // 10, SIZE - SIZE // 10)
+    returns.iloc[day] = -loss * returns.std()
+    try:
+        simple, richer = (model.fit(returns).diagnostics for model in (MODELS[0], MODELS[2]))
+    except ConvergenceError:
+        return np.nan, False
+    return simple.log_likelihood - richer.log_likelihood, richer.local_maximum
+
+
 def main() -> None:
     """Estimate every model on every market, and print the tables."""
     with ProcessPoolExecutor(initializer=warnings.simplefilter, initargs=("ignore",)) as pool:
@@ -141,6 +158,15 @@ def main() -> None:
             for model in MODELS
         }
         scores = {name: np.array([job.result() for job in found]) for name, found in jobs.items()}
+        crashes = {
+            loss: [
+                pool.submit(after_a_crash, loss, name, seed) for name in MARKETS for seed in SEEDS
+            ]
+            for loss in LOSSES
+        }
+        crashed = {
+            loss: np.array([job.result() for job in found]) for loss, found in crashes.items()
+        }
     found, forecasts, low = [], [], np.zeros((len(MARKETS), 2), dtype=int)
     for name, values in scores.items():
         likelihoods, lost, seconds = (values[:, :, column] for column in range(3))
@@ -176,6 +202,15 @@ def main() -> None:
         lines.append([market, below, gap, f"{change[:, 1].mean():+.4f} ± {error:.4f}"])
     head = ["Market", "Free power below 1", "Log-likelihood, mean and lowest", "QLIKE lost"]
     print(table(head, lines))
+    print("\nGJR-GARCH less likely than the GARCH(1,1), after one extreme loss\n")
+    lines = []
+    for loss, values in crashed.items():
+        below, peak = values[:, 0], values[:, 1]
+        low = below > LOW
+        cells = [low.sum(), f"{np.nanmax(below):.1f}", (low & (peak > 0)).sum()]
+        lines.append([str(loss), *map(str, cells), str(np.isnan(below).sum())])
+    head = ["Loss, in standard deviations", "Too low", "Largest distance"]
+    print(table([*head, "Too low, and `local_maximum`", "No estimate"], lines))
 
 
 if __name__ == "__main__":

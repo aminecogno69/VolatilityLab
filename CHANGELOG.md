@@ -58,10 +58,14 @@ that say when they cannot answer.
 - The GARCH models search from several points and keep the most likely estimate found. Until now they
   kept the first usable one, which could be far from the best: in one window of the GARCH benchmark, the
   log-likelihood of an APARCH was 396 too low. `diagnostics` now says how many searches converged, how
-  many agree, and whether the estimate is a local maximum. Nothing proves that it is the global one.
+  many agree, and whether a last search came back to the estimate. Nothing proves that it is the global
+  maximum. After an extreme day, the estimate can still be poor: the page about the models says how to
+  see it.
 - The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
   The power is now 1 or more by default. `APARCHModel(free_power=True)` gives back the powers of 0.2.0,
   from 0.05 to 4.
+- The forecasts of an EGARCH after an extreme day no longer change when later returns are known. `arch`
+  limits a variance once it belongs to the past, but not the next one.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get
   the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
   early.

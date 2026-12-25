@@ -75,7 +75,7 @@ On the euro and the yen, each cell covers 4 comparisons:
 - These results come from the usual test alone. [Which test to trust](accuracy-tests.md) shows that a p-value
   just below 5% is weak evidence when returns are extreme, or when the forecasts of two models stay apart for
   months. The script now also asks the three tests of `compare`, so the next run of this benchmark will
-  say which gaps can be trusted.
+  say which gaps are not reliable.
 - A larger gap can still be luck. On the yen, EWMA is ahead by 0.033 with the last 1,000 returns, but
   the p-value is 0.267, and GARCH(1,1) is ahead with every past return.
 

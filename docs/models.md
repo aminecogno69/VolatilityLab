@@ -133,7 +133,7 @@ are fifteen times larger, on one day in 1,000.
 | Normal               | 3,000   | 0.0010 ± 0.0001 | 0.0010 ± 0.0001 | 0.0010 ± 0.0001    |
 | Student t, 5 degrees | 1,000   | 0.0102 ± 0.0009 | 0.0072 ± 0.0006 | 0.0076 ± 0.0006    |
 | Student t, 5 degrees | 3,000   | 0.0037 ± 0.0004 | 0.0024 ± 0.0002 | 0.0026 ± 0.0002    |
-| Student t, 3 degrees | 1,000   | 0.0444 ± 0.0097 | 0.0143 ± 0.0010 | 0.0191 ± 0.0016    |
+| Student t, 3 degrees | 1,000   | 0.0458 ± 0.0099 | 0.0143 ± 0.0010 | 0.0191 ± 0.0016    |
 | Student t, 3 degrees | 3,000   | 0.0220 ± 0.0032 | 0.0060 ± 0.0004 | 0.0133 ± 0.0020    |
 | Laplace              | 1,000   | 0.0101 ± 0.0013 | 0.0176 ± 0.0012 | 0.0079 ± 0.0007    |
 | Laplace              | 3,000   | 0.0027 ± 0.0002 | 0.0131 ± 0.0007 | 0.0024 ± 0.0002    |
@@ -155,8 +155,9 @@ are fifteen times larger, on one day in 1,000.
   loss goes from 0.0200 to 0.0267 one day ahead, and from 0.050 to 0.071 over 21 days, although the
   mean of the forecasts comes closer to the truth: 6% too low instead of 14% one day ahead, and 9% instead of
   23% over 21 days. Read `parameters["factor"]`: far from 1, it may come from one day.
-- **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead or
-  over 21 days.
+- **With a matched variance, Student t shocks never do worse than normal ones here**, one day ahead. Over
+  21 days there is one exception, with 3 degrees of freedom and 3,000 returns: 0.039 against 0.036, which is
+  less than the noise.
 
 Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
 with [`walk_forward`](comparison.md).
@@ -360,8 +361,8 @@ and goes on if it finds better.
 `diagnostics` tells apart three things that are easy to confuse:
 
 - **The search converged.** `searches` counts those that did, with a usable estimate.
-- **The estimate is a local maximum.** `local_maximum` is true when the last search found nothing better
-  beside it. This is a numerical check, not a proof.
+- **The estimate is a local maximum.** `local_maximum` is true when the last search, which starts beside the
+  estimate, comes back to it. This is a numerical check, not a proof.
 - **It is the best estimate found.** `agreeing` counts the searches that ended within 0.1 of it. When
   only one did, the other searches ended lower, and one more could end higher.
 
@@ -389,8 +390,9 @@ from 280 samples, and the time is a multiple of the time of one search.
   variance then hardly reacts to the returns, and only drifts from its first value to its long-run level. It
   can be the most likely estimate when volatility rose or fell during the whole sample. Read `alpha`: near
   0, the model follows a trend, and a shock changes its forecasts very little.
-- **What remains comes from markets that hardly react or change slowly.** Of these 1,680 estimates, 13 are
-  too low, and 7 of them have a free power. None comes from the markets that react like stocks.
+- **What remains here comes from markets that hardly react or change slowly.** Of these 1,680 estimates, 13
+  are too low, and 7 of them have a free power. None comes from the markets that react like stocks. These
+  markets have no extreme day, which is [another difficulty](#one-extreme-day).
 - **It takes more time**: about four times longer, and five to seven times for an APARCH. A larger
   `refit_every` makes fewer estimations.
 - **Another computer can still give another estimate.** We estimated the five models on 105 samples each,
@@ -398,14 +400,38 @@ from 280 samples, and the time is a multiple of the time of one search.
   of the next day changed by more than 1%. It changed by 14%, with a GARCH(1,1) on returns whose variance
   is constant.
 
-`uv run experiments/volatility_forecasting/likelihood_peaks.py` prints these results in about three
-minutes on four cores.
+### One extreme day
+
+One loss far beyond the others makes the likelihood harder to climb. A GARCH(1,1) is a GJR-GARCH whose
+`gamma` is 0, so the most likely GJR-GARCH is never less likely than the most likely GARCH(1,1). We put one extreme
+loss in each of the 280 samples of the table above, on a random day. The estimate of the GJR-GARCH is then too low
+when its log-likelihood is more than 1 below the one of the GARCH(1,1):
+
+| Loss, in standard deviations | Too low | Largest gap | Too low, with `local_maximum` | No estimate |
+| ---------------------------- | ------- | ----------- | ----------------------------- | ----------- |
+| 10                           | 1       | 4.5         | 1                             | 0           |
+| 15                           | 17      | 24.2        | 17                            | 0           |
+| 20                           | 27      | 61.1        | 19                            | 2           |
+| 30                           | 54      | 96.9        | 33                            | 11          |
+| 50                           | 104     | 162.7       | 32                            | 19          |
+
+Such days are rare, but they exist: a fall of 20% in a market that usually moves by 1% a day. So `searches`,
+`agreeing` and `local_maximum` can all look good while the estimate is far from the best one. **When the sample has
+a day beyond about ten standard deviations, estimate the simpler model too, and compare
+`diagnostics.log_likelihood`.** If the richer model is below, its estimate is wrong. Keep the day all the same:
+it happened, and dropping it would hide a risk.
+
+`uv run experiments/volatility_forecasting/likelihood_peaks.py` prints the results of this section and of the
+one before in about four minutes on four cores.
 
 ### Limits
 
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.
 The simulation still gives a number, only because it never draws the most extreme shocks.
+
+An EGARCH reacts to the exponential of a shock. So its forecast after an extreme day can be absurdly high,
+and nothing limits it. Look at the forecasts that follow the largest returns before you use them.
 
 With every model, Student t shocks assume a tail. When the true one is different, the variance can be at
 [the wrong level](regimes.md#limits). So compare both kinds of shocks with `walk_forward`.
@@ -420,8 +446,9 @@ new day is known. `result.rolling_forecast(horizon, dates)` gives the forecasts 
 last `dates` dates, one per row, and each row only uses the returns up to its date. When the
 forecasts are simulated, every date uses the same shocks, so two rows only differ by what was known.
 
-The first 74 dates of a GARCH model are an exception. Its variance starts from the mean of the first 75
-squared returns, so these rows depend on a few later returns. `walk_forward` never uses them.
+The first 74 dates of a GARCH model are an exception. Its variance starts from a weighted mean of the first
+75 squared returns, once their mean is removed, where each one weighs 6% less than the one before. So these
+rows depend on a few later returns. `walk_forward` never uses them.
 
 ## Checks
 
