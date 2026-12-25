@@ -396,7 +396,8 @@ def estimated(rng: np.random.Generator, name: str, case: Estimated) -> simulatio
             table[model] = one
         table[GARCH] = moved(table[DAILY], usual, other, NOISY, 0.45)
         forecasts[horizon] = {model: one.reshape(-1, *shape[1:]) for model, one in table.items()}
-    return {target: one[TRAIN:] for target, one in measures.items()}, forecasts
+    # The first row is the first origin: its forecast covers the next sessions.
+    return {target: one[TRAIN - 1 : -1] for target, one in measures.items()}, forecasts
 
 
 def same_level(market: simulation.Market, horizon: int, reference: str) -> study.Comparison:

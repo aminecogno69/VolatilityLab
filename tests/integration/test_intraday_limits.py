@@ -123,3 +123,32 @@ def test_a_model_made_worse_is_as_good_as_the_other(limits, monkeypatch) -> None
         assert np.allclose(limits.moved(ours[5], usual, noise, way, 0.0), ours[5])
         made = limits.moved(ours[5], usual, noise, way, 0.5)
         assert limits.loss(made, target).mean() > before
+
+
+def test_each_estimated_forecast_meets_the_sessions_that_follow_its_origin(
+    limits, monkeypatch
+) -> None:
+    import intraday_study as study
+
+    def perfect(measure: np.ndarray, rule: str) -> tuple[dict[int, np.ndarray], np.ndarray]:
+        ends = len(measure) - TRAIN
+        made = {h: np.full((ends, measure.shape[1]), np.nan) for h in limits.HORIZONS}
+        for horizon, table in made.items():
+            known = limits.later(measure, horizon)
+            table[: len(known)] = known
+        return made, np.empty(0)
+
+    monkeypatch.setattr(limits, "har", perfect)
+    monkeypatch.setattr(
+        limits, "handicaps", lambda kind: {("noisier", h): (True, 0.0) for h in (1, 5, 21)}
+    )
+    monkeypatch.setattr(limits.simulation, "BATCH", 2)
+    monkeypatch.setattr(limits.simulation, "SIZES", {"Exchange rates": (3, 60)})
+    case = limits.Estimated((), equal=(1,), kind=limits.SLOW, way=limits.NOISY)
+    measures, forecasts = case.build(np.random.default_rng(0), "Exchange rates", 0.5)
+    target = measures["rv5_ss"]
+    for horizon, models in forecasts.items():
+        made = models[study.INTRADAY]
+        assert len(made) == len(target) - horizon
+        ahead = [target[n + 1 : n + 1 + horizon].mean(axis=0) for n in range(len(made))]
+        np.testing.assert_allclose(made, ahead)
