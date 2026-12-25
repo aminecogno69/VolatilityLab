@@ -6,7 +6,7 @@ import pytest
 from scipy import stats
 from scipy.optimize import approx_fprime
 
-from volatilitylab.core import ConvergenceError, ModelError
+from volatilitylab.core import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.forecasting import walk_forward
 from volatilitylab.regimes import BreakModel, breaks, simulate_breaks
 from volatilitylab.volatility import GARCHModel
@@ -66,7 +66,7 @@ def test_without_a_break_it_is_a_garch(calm) -> None:
 
 def test_the_likelihood_is_the_one_of_a_plain_loop(market, fit) -> None:
     given = fit.parameters
-    levels = [given[f"level[{i}]"] / given[f"factor[{i}]"] for i in fit.periods.index]
+    levels = [given[f"level[{i}]"] for i in fit.periods.index]
     limits = [*fit.breaks["date"], pd.Timestamp.max]
     total, period, ahead = 0.0, 0, 1.0
     scale = (1 - 2 / given["nu"]) ** 0.5
@@ -166,7 +166,12 @@ def test_a_period_reports_the_variance_of_its_returns(market, fit) -> None:
     period = np.repeat(fit.periods.index, fit.periods["returns"])
     expected = squares.groupby(period).mean().to_numpy()
     assert fit.periods["variance"].to_numpy() == pytest.approx(expected)
-    assert list(fit.periods["level"]) == [fit.parameters[f"level[{i}]"] for i in (1, 2, 3)]
+    given = fit.parameters
+    rest = 1 - given["alpha"] - given["beta"]
+    for i, level in fit.periods["level"].items():
+        factor = given[f"factor[{i}]"]
+        long_run = rest / (1 - factor * given["alpha"] - given["beta"])
+        assert level == pytest.approx(factor * given[f"level[{i}]"] * long_run)
 
 
 def test_the_unit_of_the_returns_does_not_matter(market, fit) -> None:
@@ -178,16 +183,17 @@ def test_the_unit_of_the_returns_does_not_matter(market, fit) -> None:
 
 
 def test_the_forecast_goes_back_to_the_last_level(market, fit) -> None:
-    given, level = fit.parameters, fit.parameters["level[3]"]
+    given, level = fit.parameters, fit.periods.loc[3, "level"]
+    alpha = given["alpha"] * given["factor[3]"]
     last = (market["return"].iloc[-1] - given["mu"]) ** 2
     first = (
-        (1 - given["alpha"] - given["beta"]) * level
-        + given["alpha"] * last * given["factor[3]"]
+        (1 - alpha - given["beta"]) * level
+        + alpha * last
         + given["beta"] * fit.conditional_variance.iloc[-1]
     )
     forecast = fit.forecast(2000)
     assert forecast.variance.iloc[0] == pytest.approx(first)
-    second = level + (given["alpha"] + given["beta"]) * (first - level)
+    second = level + (alpha + given["beta"]) * (first - level)
     assert forecast.variance.iloc[1] == pytest.approx(second)
     assert forecast.variance.iloc[-1] == pytest.approx(level, rel=1e-3)
     rolling = fit.rolling_forecast(5, dates=10)
@@ -195,6 +201,45 @@ def test_the_forecast_goes_back_to_the_last_level(market, fit) -> None:
     assert rolling[1].iloc[:-1].to_numpy() == pytest.approx(
         fit.conditional_variance.iloc[-9:].to_numpy()
     )
+
+
+@pytest.fixture(scope="module")
+def surprising() -> pd.Series:
+    """A GARCH without a break, with Laplace shocks: a Student t distribution has the wrong tail."""
+    shocks = np.random.default_rng(4).laplace(scale=0.5**0.5, size=3000)
+    values, variance = [], 1e-4
+    for shock in shocks:
+        values.append(variance**0.5 * shock)
+        variance = 2e-6 + 0.08 * values[-1] ** 2 + 0.90 * variance
+    return pd.Series(values[500:], pd.bdate_range("2010-01-01", periods=2500))
+
+
+def test_each_step_is_the_mean_of_the_step_before(surprising) -> None:
+    """The variance is linear in the last squared shock, so one step can be fed with its mean."""
+    fit = BreakModel().fit(surprising)
+    assert fit.parameters["factor[1]"] < 0.95
+    longer = surprising.copy()
+    for step in fit.forecast(5).variance:
+        assert fit.apply(longer).forecast(1).variance.iloc[0] == pytest.approx(step)
+        longer[longer.index[-1] + pd.offsets.BDay()] = fit.parameters["mu"] + step**0.5
+
+
+def test_without_a_break_the_forecasts_are_those_of_a_matched_garch(surprising) -> None:
+    ours = BreakModel().fit(surprising).forecast(250).variance
+    garch = GARCHModel(distribution="t", match_variance=True).fit(surprising)
+    assert ours.to_numpy() == pytest.approx(garch.forecast(250).variance.to_numpy(), rel=0.03)
+
+
+def test_a_variance_that_never_stops_growing_has_no_level() -> None:
+    """One extreme day raises the mean of the squared shocks, and so the persistence."""
+    broken = simulate_breaks(1000, [1e-4], nu=6, seed=2)["return"]
+    broken.iloc[700] = 0.5
+    with pytest.warns(ModelWarning, match="long horizons"):
+        fit = BreakModel(minimum=500).fit(broken)
+    given = fit.parameters
+    assert given["factor[1]"] * given["alpha"] + given["beta"] > 1
+    assert fit.periods.loc[1, "level"] == np.inf
+    assert fit.forecast(500).variance.is_monotonic_increasing
 
 
 def test_apply_reads_other_returns(market) -> None:
@@ -208,7 +253,7 @@ def test_apply_reads_other_returns(market) -> None:
         longer.conditional_variance.iloc[:2200], fit.conditional_variance
     )
     assert longer.forecast(3000).variance.iloc[-1] == pytest.approx(
-        fit.parameters["level[2]"], rel=1e-3
+        fit.periods.loc[2, "level"], rel=1e-3
     )
     with pytest.raises(ModelError, match="labels"):
         fit.apply(returns.reset_index(drop=True))

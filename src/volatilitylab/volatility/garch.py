@@ -19,6 +19,7 @@ from arch import arch_model
 from arch.univariate import APARCH, EGARCH
 from arch.utility.exceptions import StartingValueWarning
 
+from volatilitylab.core.callers import FILTERS
 from volatilitylab.core.errors import ConvergenceError, ModelError, ModelWarning
 from volatilitylab.core.forecasts import VarianceForecast
 from volatilitylab.core.mappings import read_only
@@ -527,7 +528,7 @@ def _most_likely(
 
     def search(start: list[float] | None) -> Any:
         """Return a usable estimate, or None."""
-        with warnings.catch_warnings():
+        with FILTERS, warnings.catch_warnings():
             warnings.simplefilter("ignore")
             # ``arch`` replaces a start that breaks a limit by its own, already searched.
             warnings.simplefilter("error", StartingValueWarning)

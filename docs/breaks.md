@@ -31,7 +31,7 @@ break
             start        end  returns  variance     level
 period                                                   
 1      2000-01-03 2004-10-05     1242  0.000080  0.000092
-2      2004-10-06 2009-07-31     1258  0.000596  0.000526
+2      2004-10-06 2009-07-31     1258  0.000596  0.000560
 0.994 without the break
 0.975 with it
 ```
@@ -42,8 +42,8 @@ period
   several breaks, it can be high for each of them although all of them together bring little. So first look at
   the total gain, `diagnostics.bic_without_breaks - diagnostics.bic`. Under 5, the breaks are
   [doubtful](#does-it-see-breaks-that-do-not-exist).
-- `variance` is the variance of the returns of the period, and `level` the one that the GARCH goes back
-  to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
+- `variance` is the variance of the returns of the period, and `level` the one that the GARCH, and so its
+  forecasts, go back to. The true levels are 0.0001 and 0.0004, and the true persistence is 0.98.
 
 ## Break or regime?
 
@@ -85,17 +85,23 @@ h[t+1] = 1 - alpha - beta + (alpha * z[t]² + beta) * h[t]
 - `level` is the long-run variance of the period between two breaks, and `h` moves around 1. Everything
   else stays the same in every period.
 - The shocks `z` follow a Student t distribution with variance 1, so an extreme day is not a break.
-- `BreakModel(mean="zero")` leaves the mean out.
-- A `factor` for each period multiplies its variances, so that its squared shocks have a mean of 1. A
-  Student t distribution with the wrong tail would put the level too high or too low.
+- `mu` is the mean of the returns. It is not estimated with the rest, so the most volatile periods decide it.
+  When the volatility changes a lot, for example tenfold, `BreakModel(mean="zero")` is safer.
+- **The factor.** A Student t distribution with the wrong tail puts the level too high or too low. So each
+  period has a `factor`, the mean of its squared shocks, which multiplies its variances. The shocks of the
+  forecasts have this mean too, so the persistence becomes `factor * alpha + beta`. From 1, the forecasts grow
+  without end, and a `ModelWarning` says so.
+- `parameters["level[1]"]` and `parameters["factor[1]"]` are those of these formulas, for the first period.
+  `periods["level"]` holds both: it is the variance that the forecasts go to, and it is infinite when they
+  grow without end.
 
 ## How the breaks are found
 
 - **Search.** Dynamic programming, as in [Bai and Perron
   (2003)](https://econpapers.repec.org/RePEc:jae:japmet:v:18:y:2003:i:1:p:1-22), reads every date and
   gives the best breaks for each number of breaks. It is approximate, because a GARCH remembers the
-  previous period. So each break is then moved to the date with the highest likelihood, with every
-  parameter estimated again.
+  previous period. So each break is then moved to the date with the highest likelihood, and the levels,
+  `alpha`, `beta` and `nu` are estimated again.
 - **Number of breaks.** The one with the lowest BIC, after [Yao
   (1988)](https://econpapers.repec.org/RePEc:eee:stapro:v:6:y:1988:i:3:p:181-189). A break costs two
   parameters: its date and its new level. If the answer has `maximum` breaks, 8 by default, there may be

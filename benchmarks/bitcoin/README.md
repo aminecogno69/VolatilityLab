@@ -89,7 +89,7 @@ second one.
   Subsampling, a test
   [made for them](https://arxiv.org/abs/2605.16866), confirms the gains of HAR-RV and of HAR on daily
   range since September 2020, for the next day and for the next 5 days. It does not confirm those of
-  the trees, and there are too few forecasts to use it over the next 21 days.
+  the trees. It was not used over the next 21 days.
 - The gain of HAR-RV is stable since then. For the next day, its QLIKE is the lower one in each year
   from 2021 to 2026. From 2016 to 2020, it is in 2 years of 5.
 - When the models are estimated on every past return, HAR-RV beats GARCH(1,1) at the three horizons
@@ -114,8 +114,9 @@ clear, and their sign changes from one line to the other.](choices.png)
 
 - **Since September 2020,** HAR-RV has a clear gain for the next day and for the next 5 days whatever the
   choice. Over the next 21 days, it only has one when the models are estimated on every past return.
-- **Before,** the answer depends on the choice. HAR-RV is behind GARCH(1,1) when squared returns measure
-  what happened, and ahead when the 5-minute variance does. Neither gap is clear.
+- **Before,** the answer depends on the choice. For the next day and for the next 5 days, HAR-RV is behind
+  GARCH(1,1) when squared returns measure what happened, and ahead when the 5-minute variance does, with a
+  factor that only knows earlier prices. Neither gap is clear.
 - **Lags of 1, 7 and 30 days** suit a market that never closes. Since September 2020, HAR-RV is better
   with them than with the usual lags, by 0.007 the next day and by 0.005 over the next 5 days. Before,
   they make no clear difference.

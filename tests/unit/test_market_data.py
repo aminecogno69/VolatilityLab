@@ -97,6 +97,27 @@ def test_split_and_dividend_give_total_returns() -> None:
     np.testing.assert_allclose(np.diff(np.log(data.adjusted_close)), data.returns, atol=1e-12)
 
 
+@pytest.mark.parametrize("missing", [np.nan, 0.0])
+def test_the_adjusted_close_keeps_the_move_over_a_missing_close(missing: float) -> None:
+    """A split and a dividend during the halt are part of the move."""
+    days = pd.bdate_range("2024-01-02", periods=6).strftime("%Y-%m-%d")
+    closes = dict(zip(days, [100.0, 101.0, missing, missing, 39.4, 40.4], strict=True))
+    columns = {"Stock Splits": [0, 0, 2.0, 0, 0, 0], "Dividends": [0, 0, 0, 1.0, 0, 0]}
+    with pytest.warns(DataQualityWarning):
+        adjusted = load(bars(closes, **columns)).adjusted_close
+    assert adjusted.isna().tolist() == [False, False, True, True, False, False]
+    assert adjusted.iloc[-1] == 40.4
+    assert adjusted.iloc[4] / adjusted.iloc[1] == pytest.approx(2 * (39.4 + 1) / 101)
+    assert adjusted.iloc[1] / adjusted.iloc[0] == pytest.approx(1.01)
+
+
+def test_without_a_last_close_the_others_keep_their_adjusted_close() -> None:
+    with pytest.warns(DataQualityWarning):
+        adjusted = load(bars({**WEEK, "2024-01-05": np.nan})).adjusted_close
+    assert adjusted.iloc[:3].tolist() == pytest.approx([100.0, 101.0, 99.0])
+    assert np.isnan(adjusted.iloc[3])
+
+
 def test_split_is_unknown_before_its_ex_date() -> None:
     closes = {"2024-01-02": 100.0, "2024-01-03": 51.0}
     data = load(bars(closes, **{"Stock Splits": [0, 2.0]}))
@@ -355,3 +376,18 @@ def test_manifest_records_provenance(tmp_path: Path) -> None:
     manifest = json.loads((tmp_path / identifier / "manifest.json").read_text())
     assert manifest["provenance"]["license_note"] == "test data"
     assert manifest["quality"]["rows"] == 4
+
+
+@pytest.mark.parametrize("name", ["manifest.json", "bars.parquet", "actions.parquet"])
+def test_a_damaged_snapshot_is_reported_then_repaired(tmp_path: Path, name: str) -> None:
+    data, store = load(bars(WEEK)), SnapshotStore(tmp_path)
+    folder = tmp_path / store.save(data)
+    (folder / name).unlink()
+    with pytest.raises(SnapshotError, match=f"{name} is missing"):
+        store.load(folder.name)
+    assert store.save(data) == folder.name
+    pd.testing.assert_frame_equal(store.load(folder.name).bars, data.bars)
+    (folder / name).write_bytes(b"cut")
+    store.save(data)
+    pd.testing.assert_frame_equal(store.load(folder.name).bars, data.bars)
+    assert [path.name for path in tmp_path.iterdir()] == [folder.name]

@@ -1,5 +1,6 @@
 import math
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -783,6 +784,44 @@ def test_a_rescaled_proxy_has_the_level_of_squared_returns() -> None:
     corrected = rescaled(proxy, returns)
     assert corrected.name == "half a day, multiplied by 1.250"
     np.testing.assert_allclose(corrected, returns**2, rtol=1e-12)
+    # Days that only one of the two has say nothing about the factor.
+    returns.iloc[-20:] *= 10
+    corrected = rescaled(proxy.iloc[:-20], returns)
+    np.testing.assert_allclose(corrected, returns.iloc[:-20] ** 2, rtol=1e-12)
+    with pytest.raises(ModelError, match="no date in common"):
+        rescaled(proxy.iloc[:-20], returns.iloc[-20:])
+
+
+@pytest.mark.parametrize("aware", ["the returns", "measured"])
+def test_dates_with_and_without_a_timezone_are_not_mixed(aware: str) -> None:
+    returns = series()
+    measure = (returns**2).rename("measured")
+    if aware == "measured":
+        measure = measure.tz_localize("UTC")
+    else:
+        returns = returns.tz_localize("UTC")
+    message = f"the dates of {aware} have a timezone"
+    with pytest.raises(ModelError, match=message):
+        rescaled(measure, returns)
+    forecasts = walk_forward([Stub()], returns, train_size=50)
+    with pytest.raises(ModelError, match=message):
+        forecasts.evaluate(measure)
+    with pytest.raises(ModelError, match="two values for the same date"):
+        forecasts.evaluate(pd.concat([returns**2] * 2).rename("measured"))
+
+
+def test_threads_leave_the_warnings_of_the_program_as_they_were() -> None:
+    returns, before = series(400), list(warnings.filters)
+    models = [GARCHModel(), GJRGARCHModel(), GARCHModel(mean="zero"), EWMA()]
+
+    def study(model) -> pd.DataFrame:
+        return walk_forward([model], returns, train_size=300, refit_every=25).variance
+
+    with ThreadPoolExecutor(4) as threads:
+        together = list(threads.map(study, models))
+    assert warnings.filters == before
+    for one, model in zip(together, models, strict=True):
+        pd.testing.assert_frame_equal(one, study(model))
 
 
 def judged(first, second, realized) -> Comparison:

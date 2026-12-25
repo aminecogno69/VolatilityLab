@@ -56,7 +56,7 @@ class RegimeDiagnostics:
     ``bic`` compares numbers of regimes on the same returns, the lower the better, and
     ``constant_bic`` is the one of a constant variance with the same kind of shocks.
     ``persistence`` is the share of the gap with the long-run variance that remains one period
-    later.
+    later, without its sign: when regimes last less than two periods, the gap also changes side.
     """
 
     persistence: float
