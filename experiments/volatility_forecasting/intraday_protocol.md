@@ -1,6 +1,10 @@
 # Does Intraday Information Improve Volatility Forecasting Across Asset Classes?
 
-Protocol, frozen on 2026-12-24 with the agreement of its owner. No model has been run on VOLARE data.
+Protocol, version of 2026-12-25, frozen with the agreement of its owner. No model has been run on VOLARE
+data. It corrects three figures of the first frozen version, of 2026-12-24, and none of its rules, settings
+or criteria: section 10 says why. That version stays in
+[intraday_protocol_2026-12-24.md](intraday_protocol_2026-12-24.md), with the SHA-256
+`2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711`.
 
 `intraday_study.py run` asks for the SHA-256 of this file and writes it in the report. From now on, a
 change needs a new version of this file, with the reason and the results already seen, in section 10.
@@ -202,10 +206,16 @@ was found in its estimation of GARCH models: the search for the highest likeliho
 peak. A reference that is badly estimated is easier to beat. On the invented archives, this touches 21
 of the 3,374 estimations of `GARCH(1,1)`. The correction is
 [pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), made for all users of the library.
-With it, the gaps that decide move by 0.0006 at most. With a longer search, from seven points, they move by
-0.0015 at most. No conclusion changes in either case, but real prices may be more sensitive, and even the
-correction does not guarantee the highest peak. The study takes the corrected library, and nothing else in
-this protocol changes. The simulations of section 7 do not estimate the models, so they stay valid.
+With it, as it was on 2026-12-24 (commit `13ace07`), the gaps that decide move by 0.0006 at most. With a
+longer search, from seven points, they move by 0.0015 at most. No conclusion changes in either case, but
+real prices may be more sensitive, and even the correction does not guarantee the highest peak. The study
+takes the corrected library, and nothing else in this protocol changes. The simulations of section 7 do not
+estimate the models, so they stay valid.
+
+**One exact library.** The study uses VolatilityLab 0.3.0 with this correction. Its version number does not
+change while it is prepared, so `run` also asks for the SHA-256 of its files, and writes it in the report.
+[intraday_rehearsal.md](intraday_rehearsal.md) gives this SHA-256, with the commit. It is written there
+before the run on VOLARE, after a rehearsal on invented archives with the same files.
 
 ## 5. Design
 
@@ -275,10 +285,12 @@ divided by the squared mean variance of the first 1000 sessions of the asset.
   2018, because the first forecast needs 1,000 days. With the squared error, the same
   forecasts show no clear gain. The literature mostly finds gains. So a gain is expected here, and the
   protocol is made to contradict it.
-- On the same bitcoin forecasts, the autocorrelation that `LASTING` limits was measured on 2026-12-23,
-  without reading any loss: 0.26 to 0.29 against the daily HAR, 0.14 or less against GARCH(1,1). So
-  0.3 accepts this series, and 0.2 would not. This was known when 0.3 was chosen. The choice followed a
-  rule on invented markets, written before its calculation (section 7).
+- On the same bitcoin forecasts, the autocorrelation that `LASTING` limits is 0.13 to 0.22 against the
+  daily HAR and 0.16 or less against GARCH(1,1). No loss was read. So 0.3 accepts this series at the
+  three horizons, and 0.2 would refuse it one day ahead. When 0.3 was chosen, on 2026-12-23, other values
+  were known, from a wrong calculation: 0.26 to 0.29, and 0.14 or less (section 10). With them too, 0.3
+  accepts this series. The choice followed a rule on invented markets, written before its calculation
+  (section 7).
 
 ## 7. Tests and answers
 
@@ -436,7 +448,7 @@ criterion on extreme days was tried and dropped.
 | Situation | Plausible? | Why |
 | --- | --- | --- |
 | Usual case of the simulations: shocks with a Student t of 6 degrees of freedom, seen by the realized variance too | Yes | GARCH(1,1) gives 5.1 for the S&P 500 and 7.5 for the FTSE ([Gundersen et al., 2023](https://arxiv.org/abs/2306.15438)). The logarithm of the variance then moves by 0.63 a day, near the 0.6 of [Gatheral, Jaisson and Rosenbaum (2014)](https://arxiv.org/abs/1410.3394) |
-| Level that changes, one model better for months | Yes | On bitcoin, the ratio of the forecasts of HAR on realized variance and on squared returns still has an autocorrelation of 0.25 after 126 days |
+| Level that changes, one model better for months | Yes | On bitcoin, the ratio of the forecasts of HAR on realized variance and on squared returns still has an autocorrelation of 0.20 after 126 days |
 | Errors that halve in 139 or 277 days | Cannot be excluded | This is why `LASTING` exists |
 | Extreme days: 3.2 degrees of freedom | On bitcoin, yes. Probably too many for these classes | Value estimated on the bitcoin benchmark |
 | Model 27% too low during the whole sample | Hardly | It is estimated again every 21 sessions |
@@ -577,3 +589,26 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 | 2026-12-23 | Requested by the owner after reading: three periods for an error, hour of availability, published corrections, horizons on the original calendar, possible zeros, proof that the sum is kept (class weights now follow the origin), exact meaning of the control test, ordered and exclusive conclusions, three diagnostics that do not decide, simulations of the whole procedure, date of the bitcoin benchmark. A deciding check without data now fails | None on VOLARE |
 | 2026-12-23 | Requested by the owner: a conclusion for an inference that is not reliable, with three criteria (`FEWEST_DATES`, `MEMORY_LAG`, `LASTING`). A gain without the control test is no longer "fragile" but "not reliable", and a loss needs the control test too. The invented markets were corrected: a surprise of the day now moves the realized variance as well as the return. Every simulation was run again, with 60 situations | None on VOLARE. The memory of the bitcoin forecasts, without their losses (section 6) |
 | 2026-12-24 | Approved by the owner: `LASTING` at 0.3 here and 0.2 in the library, the design and the decision rules. Last requests before freezing, all in the text: 0.3 and 0.2 compared at the same correlation, worst scenario with its interval, and the two clocks of section 3 told apart. Corrected on the way: a rounding in the power table (21.5%, not 21.4%), and the comparison of the usual test with the main one, now at the same correlation. Added: the wait for the corrected estimation of GARCH models (section 4), and a limit on the last decimals. No rule, setting or calculation changed. New tests check that a session is never read before its own close. Every simulation was run again with the frozen code and gives the same tables | None on VOLARE |
+| 2026-12-25 | Second frozen version, asked by the owner. It corrects three figures measured on bitcoin, see below. Also written: the commit on which the effect of the corrected estimation was measured, and the exact library of the study (section 4). No rule, setting, threshold or criterion changed, and `LASTING` stays at 0.3 | None on VOLARE |
+
+**The three corrections of 2026-12-25.** They are autocorrelations of the logarithm of the ratio of two
+forecasts of bitcoin, one of them by the HAR model on realized variance. The dates divided by 20 give a lag
+of 112 days.
+
+| Figure | Section | Version of 2026-12-24 | This version | By horizon: 1, 5 and 21 days |
+| --- | --- | --- | --- | --- |
+| Against the daily HAR, after 112 days | 6 | 0.26 to 0.29 | 0.13 to 0.22 | 0.264, 0.288, 0.290 become 0.216, 0.198, 0.132 |
+| Against GARCH(1,1), after 112 days | 6 | 0.14 or less | 0.16 or less | 0.140, 0.055, -0.008 become 0.164, 0.060, 0.082 |
+| Against the daily HAR, after 126 days | 7 | 0.25 | 0.20 | One day ahead. The two other horizons give 0.19 and 0.13 |
+
+- **Origin of the error.** The models were estimated on every past day, which is the default of
+  `walk_forward`. The study and the bitcoin benchmark use the last 1,000 days. The mistake was in a separate
+  calculation on bitcoin, never in the code of the study.
+- **Independent check.** `bitcoin_memory.py` starts again from the prices of each minute, without
+  VolatilityLab. With the last 1,000 days it gives 0.216, 0.198 and 0.133 against the daily HAR, 0.144, 0.061
+  and 0.107 against GARCH(1,1), and 0.202 after 126 days. With every past day, it finds the wrong figures
+  again: 0.265, 0.288 and 0.290, then 0.133, 0.047 and -0.013, and 0.251.
+- **GARCH(1,1) depends on its estimation.** The values of this version come from the library before pull
+  request 33. With it, they are 0.140, 0.060 and 0.127. All are 0.16 or less.
+- **No effect on a decision.** These figures describe bitcoin, which is not in the study. Nothing reads
+  them. The rule that chose 0.3 only used invented markets (section 7).

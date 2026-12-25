@@ -783,9 +783,23 @@ def digest(study) -> str:
     return hashlib.sha256(study.PROTOCOL.read_bytes()).hexdigest()
 
 
+def frozen(study) -> list[str]:
+    """The options that fix the protocol and the library of a run."""
+    return ["--protocol", digest(study), "--library", study.library()]
+
+
+def test_the_protocol_names_its_former_versions_and_they_did_not_change() -> None:
+    old = FOLDER / "intraday_protocol_2026-12-24.md"
+    first = "2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711"
+    assert hashlib.sha256(old.read_bytes()).hexdigest() == first
+    text = PROTOCOL.read_text()
+    assert old.name in text
+    assert first in text
+
+
 def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) -> None:
     folder, output = private / "archives", private / "output"
-    arguments = ["run", str(folder), "--output", str(output), "--protocol", digest(study)]
+    arguments = ["run", str(folder), "--output", str(output), *frozen(study)]
     study.main([*arguments, "--jobs", "1"])
     results = pd.read_csv(output / "results.csv")
     assert set(results["class"]) == {
@@ -801,6 +815,7 @@ def test_the_study_runs_from_the_archives_to_the_report(study, private: Path) ->
     assert len(verdicts) == 9  # three classes, three horizons: the single future is not a class
     report = (output / "report.md").read_text()
     assert digest(study) in report
+    assert study.library() in report
     assert "Equity index future" in report
     assert "## Suspect days, kept and left out" in report
     assert "## Where the suspect days act" in report
@@ -849,8 +864,29 @@ def test_every_exclusion_is_written_with_its_reason(study, private: Path) -> Non
 def test_the_models_wait_for_the_frozen_protocol(study, private: Path) -> None:
     arguments = ["run", str(private / "archives"), "--output", str(private / "output")]
     with pytest.raises(SystemExit, match="protocol"):
-        study.main([*arguments, "--protocol", "0" * 64])
-    assert not (private / "output/results.csv").exists()
+        study.main([*arguments, "--protocol", "0" * 64, "--library", study.library()])
+    assert not (private / "output").exists()
+
+
+def test_the_models_wait_for_the_library_of_the_study(study, private: Path) -> None:
+    arguments = ["run", str(private / "archives"), "--output", str(private / "output")]
+    with pytest.raises(SystemExit, match="library"):
+        study.main([*arguments, "--protocol", digest(study), "--library", "0" * 64])
+    assert not (private / "output").exists()
+
+
+def test_the_library_is_known_by_all_its_files(study, tmp_path: Path) -> None:
+    (tmp_path / "inner").mkdir()
+    for name, text in (("inner/two.py", "2"), ("one.py", "1"), ("notes.txt", "not code")):
+        (tmp_path / name).write_text(text)
+    listing = "".join(
+        f"{hashlib.sha256(text.encode()).hexdigest()}  {name}\n"
+        for name, text in (("inner/two.py", "2"), ("one.py", "1"))
+    )
+    first = study.library(tmp_path)
+    assert first == hashlib.sha256(listing.encode()).hexdigest()  # what shasum gives, see the doc
+    (tmp_path / "inner/two.py").write_text("3")
+    assert study.library(tmp_path) != first
 
 
 def test_a_threshold_changed_after_the_protocol_stops_everything(
@@ -859,7 +895,7 @@ def test_a_threshold_changed_after_the_protocol_stops_everything(
     import intraday_quality as quality
 
     monkeypatch.setattr(quality, "GRIDS", 4.0)
-    for command in (["check"], ["run", "--protocol", digest(study)]):
+    for command in (["check"], ["run", *frozen(study)]):
         with pytest.raises(SystemExit, match="GRIDS"):
             study.main([*command, str(private / "archives"), "--output", str(private / "output")])
     assert not (private / "output").exists()

@@ -3,13 +3,13 @@
     uv run experiments/volatility_forecasting/intraday_study.py synthetic FOLDER
     uv run experiments/volatility_forecasting/intraday_study.py check FOLDER --output PRIVATE
     uv run experiments/volatility_forecasting/intraday_study.py run FOLDER --output PRIVATE \
-        --protocol SHA256
+        --protocol SHA256 --library SHA256
 
 ``synthetic`` invents archives with the layout of VOLARE. ``check`` verifies the checksums and the
 quality of the archives, without any model. ``run`` compares the models as intraday_protocol.md
-says, and asks for the SHA-256 of that file, so the protocol cannot change unnoticed. FOLDER holds
-the archives and their SHA256SUMS. PRIVATE must be outside every Git repository: its quality files
-describe single days of the data.
+says, and asks for the SHA-256 of that file and the one of the library, so neither can change
+unnoticed. intraday_rehearsal.md gives both. FOLDER holds the archives and their SHA256SUMS. PRIVATE
+must be outside every Git repository: its quality files describe single days of the data.
 """
 
 import argparse
@@ -31,6 +31,7 @@ import pandas as pd
 import scipy.stats
 from garch_benchmark import software
 
+import volatilitylab
 from volatilitylab.core import DataError, ModelError, ModelWarning, VolatilityModel
 from volatilitylab.forecasting import diebold_mariano, qlike, walk_forward
 from volatilitylab.volatility import EWMA, GARCHModel, GJRGARCHModel, HARModel
@@ -135,6 +136,20 @@ def check_settings(protocol: str) -> None:
     wrong = [name for name in sorted({*written, *used}) if written.get(name) != used.get(name)]
     if wrong:
         raise DataError(f"the code and the protocol differ on {', '.join(wrong)}")
+
+
+def library(folder: Path | None = None) -> str:
+    """SHA-256 of the list of the files of VolatilityLab, each with its own SHA-256.
+
+    A version number does not change while a version is prepared. This does, with any file.
+    """
+    folder = folder or Path(volatilitylab.__file__).parent
+    files = {path.relative_to(folder).as_posix(): path for path in folder.rglob("*.py")}
+    lines = (
+        f"{hashlib.sha256(files[name].read_bytes()).hexdigest()}  {name}\n"
+        for name in sorted(files)
+    )
+    return hashlib.sha256("".join(lines).encode()).hexdigest()
 
 
 def asset_class(kind: str, symbol: str) -> str:
@@ -1581,6 +1596,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
         command.add_argument("--corrections", type=Path, help="published values of proved errors")
         command.add_argument("--splits", type=Path, help="confirmed splits")
     command.add_argument("--protocol", required=True, help="SHA-256 of intraday_protocol.md")
+    command.add_argument("--library", required=True, help="SHA-256 of the files of VolatilityLab")
     command.add_argument("--jobs", type=int)
     options = parser.parse_args(arguments)
 
@@ -1596,6 +1612,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
             raise DataError(f"{options.output} already holds results, choose another folder")
         if options.command == "run" and options.protocol != protocol:
             raise DataError(f"the protocol has the SHA-256 {protocol}, not the one you gave")
+        if options.command == "run" and options.library != library():
+            raise DataError(f"the library has the SHA-256 {library()}, not the one you gave")
         checksums = options.checksums or options.folder / "SHA256SUMS"
         assets, expected = load(options.folder, checksums)
         confirmed(assets, options.reviews, options.splits, options.corrections)
@@ -1607,6 +1625,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
             decisions = [path for path in given if path]
             origin = {
                 "Protocol": protocol,
+                "Library": library(),
                 "Archives": ", ".join(f"{name} ({one[:12]})" for name, one in expected.items()),
                 "Decisions": ", ".join(
                     f"{path.name} ({hashlib.sha256(path.read_bytes()).hexdigest()[:12]})"
