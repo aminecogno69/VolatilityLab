@@ -36,6 +36,7 @@ not mean that its authors know or approve this project.
 ## Measures of the variance
 
 - **Daily range**, `range_variance`. Parkinson, M. (1980). The extreme value method for estimating the variance of the rate of return. *Journal of Business*, 53(1), 61-65. [doi](https://doi.org/10.1086/296071)
+- **Limits of a range**, `range_variance`. Martens, M. and van Dijk, D. (2007). Measuring volatility with the realized range. *Journal of Econometrics*, 138(1), 181-207. [doi](https://doi.org/10.1016/j.jeconom.2006.05.019)
 - **Realized variance**, `realized_variance`. Andersen, T. G., Bollerslev, T., Diebold, F. X. and Labys, P. (2003). Modeling and forecasting realized volatility. *Econometrica*, 71(2), 579-625. [doi](https://doi.org/10.1111/1468-0262.00418)
 - **Noise of squared returns**, `squared_returns`. Andersen, T. G. and Bollerslev, T. (1998). Answering the skeptics: yes, standard volatility models do provide accurate forecasts. *International Economic Review*, 39(4), 885-905. [doi](https://doi.org/10.2307/2527343)
 - **Choice of 5 minutes**, `step="5min"`. Liu, L. Y., Patton, A. J. and Sheppard, K. (2015). Does anything beat 5-minute RV? A comparison of realized measures across multiple asset classes. *Journal of Econometrics*, 187(1), 293-311. [doi](https://doi.org/10.1016/j.jeconom.2015.02.008)
@@ -73,6 +74,7 @@ not mean that its authors know or approve this project.
 - **Estimated models**, `expanding=False`. Giacomini, R. and White, H. (2006). Tests of conditional predictive ability. *Econometrica*, 74(6), 1545-1578. [doi](https://doi.org/10.1111/j.1468-0262.2006.00718.x)
 - **Small samples**, not used, and why. Harvey, D., Leybourne, S. and Newbold, P. (1997). Testing the equality of prediction mean squared errors. *International Journal of Forecasting*, 13(2), 281-291. [doi](https://doi.org/10.1016/S0169-2070%2896%2900719-4)
 - **Extreme returns**, `subsampling_test`. Frederiksen, J. F., Matsui, M. and Pedersen, R. S. (2026). Heavy tails and predictive ability testing. Preprint. [arXiv](https://arxiv.org/abs/2605.16866)
+- **Subsampling**, `subsampling_test`. Politis, D. N. and Romano, J. P. (1994). Large sample confidence regions based on subsamples under minimal assumptions. *Annals of Statistics*, 22(4), 2031-2050. [doi](https://doi.org/10.1214/aos/1176325770)
 - **Overlapping horizons**, `subsampling_test`. Britten-Jones, M., Neuberger, A. and Nolte, I. (2011). Improved inference in regression with overlapping observations. *Journal of Business Finance & Accounting*, 38(5-6), 657-683. [doi](https://doi.org/10.1111/j.1468-5957.2011.02244.x)
 - **Confidence set**, `model_confidence_set`. Hansen, P. R., Lunde, A. and Nason, J. M. (2011). The model confidence set. *Econometrica*, 79(2), 453-497. [doi](https://doi.org/10.3982/ECTA5771)
 - **Many comparisons**, GARCH benchmark. Holm, S. (1979). A simple sequentially rejective multiple test procedure. *Scandinavian Journal of Statistics*, 6(2), 65-70.
