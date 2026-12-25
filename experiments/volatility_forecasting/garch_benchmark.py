@@ -211,13 +211,17 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
   fails, the model keeps its previous parameters, and the notes of the asset say how often.
 - **What happened** is measured with {measures}.
 - **Score:** QLIKE, the lower the better. `results.csv` also has the MSE.
-- **Tests:** Diebold-Mariano against {reference}, and a {level:.0%} model confidence set. This set
-  contains the best model nine times out of ten.
+- **Tests:** Diebold-Mariano against {reference}, and a {level:.0%} model confidence set. It is
+  made to contain the best model nine times out of ten, and does so less often with extreme returns.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 
-One setting was chosen after a first run on the open data: the limits of the EGARCH search, which
-had no usable estimate for US stocks from 1990 to 1994. The others were not tuned.
+Two things changed after earlier runs on the open data. The limits of the EGARCH search were chosen
+because it had no usable estimate for US stocks from 1990 to 1994. The estimation now searches from
+several points, because one search could end on a poor estimate. The power of an APARCH is now 1 or
+more, because rounding could choose a lower one. The points were chosen by the likelihood on
+invented markets and on bitcoin, never by a score of this benchmark. The other settings were not
+tuned.
 
 ## Summary
 
@@ -229,7 +233,7 @@ the set allows for the number of models.
 
 {summaries}
 
-## What can be trusted
+## Which gaps are not reliable
 
 The tables above come from the usual test. Here, a gap counts only when three tests agree on it,
 with QLIKE. `+2 -1 ?1` means better than {reference} twice, worse once, and one answer that is not
@@ -564,7 +568,7 @@ def software() -> str:
 
 def compare_all(runs: list[tuple[Asset, bool]]) -> list[tuple[pd.DataFrame, list[str]]]:
     """Run :func:`compare` in parallel. A run that fails has an empty table."""
-    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in a few minutes", flush=True)
+    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in about 45 minutes", flush=True)
     began, outcomes = time.perf_counter(), {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as pool:
         tasks = {pool.submit(compare, *run): place for place, run in enumerate(runs)}

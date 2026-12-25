@@ -55,6 +55,17 @@ that say when they cannot answer.
   looks beyond one step. `walk_forward` now refuses a model that does so, at every step.
 - The GARCH models no longer depend on the unit of the returns. Their estimates were often wrong on a
   market that moves by 0.02% a day or less.
+- The GARCH models search from several points and keep the most likely estimate found. Until now they
+  kept the first usable one, which could be far from the best: in one window of the GARCH benchmark, the
+  log-likelihood of an APARCH was 396 too low. `diagnostics` now says how many searches converged, how
+  many agree, and whether a last search came back to the estimate. Nothing proves that it is the global
+  maximum. After an extreme day, the estimate can still be poor: the page about the models says how to
+  see it.
+- The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
+  The power is now 1 or more by default. `APARCHModel(free_power=True)` gives back the powers of 0.2.0,
+  from 0.05 to 4.
+- The forecasts of an EGARCH after an extreme day no longer change when later returns are known. `arch`
+  limits a variance once it belongs to the past, but not the next one.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get
   the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
   early.
@@ -68,7 +79,11 @@ that say when they cannot answer.
 No public name of 0.1 or 0.2 is gone, and their snapshots can still be read. A few results and refusals
 change:
 
-- The estimates of the GARCH models move a little, because the optimiser now works in another unit.
+- The estimates of the GARCH models can change, because the optimiser works in another unit and searches
+  from several points. Most of them hardly move, and a few change a lot. The forecasts are not better on
+  average. An estimation takes about four times longer, and five times for an APARCH.
+- An APARCH whose most likely power is below 1 now has a power of 1, and a lower likelihood. Use
+  `APARCHModel(free_power=True)` for the powers that 0.2.0 allowed.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.
 - On the calendars `24/7` and `24/5`, daily bars dated at midnight give a warning without `stamped`,

@@ -4,7 +4,7 @@
 
 It prints how often four methods see a break in markets that have none, how many of the true breaks
 the model finds and how precise their dates are, and how good its forecasts of the variance are.
-docs/breaks.md explains the results. It takes about twenty minutes on four cores and downloads
+docs/breaks.md explains the results. It takes about half an hour on four cores and downloads
 nothing.
 """
 
