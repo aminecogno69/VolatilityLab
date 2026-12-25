@@ -19,7 +19,8 @@ Every public name is in one of six modules. What is not listed here can change w
   [Core concepts](concepts.md#returns-and-variance).
 - **Immutable objects.** No method changes the object that it is called on. It returns a new one.
 - **Errors.** Every error raised on purpose is a `VolatilityLabError`: a `DataError` for the data, a `ModelError` for a model,
-  a `SnapshotError` for a stored study.
+  a `SnapshotError` for a stored study. The only exception is a missing extra, which raises an `ImportError` with the command
+  to install it.
 - **Random draws.** What is random takes a `seed` or has a fixed one, so two calls give the same answer.
 - **Versions.** Until 1.0, a minor version can change the API. The
   [changelog](https://github.com/aminecogno69/VolatilityLab/blob/main/CHANGELOG.md) lists each change.

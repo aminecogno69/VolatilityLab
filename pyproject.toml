@@ -75,6 +75,7 @@ include = [
     "/scripts",
     "/experiments",
     "/docs",
+    "/zensical.toml",
     "/README.md",
     "/CHANGELOG.md",
     "/CITATION.cff",
