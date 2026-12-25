@@ -7,7 +7,7 @@ VolatilityLab, says how to repeat each one, and what you can expect to find.
 
 | Benchmark | Question | Data | Time |
 | --- | --- | --- | --- |
-| [GARCH benchmark](garch-benchmark.md) | Does a more complex model beat GARCH(1,1)? | Daily returns of four stock regions, the euro and the yen | About 45 minutes |
+| [GARCH benchmark](garch-benchmark.md) | Does a more complex model beat GARCH(1,1)? | Daily returns of four stock regions, the euro and the yen | About 15 minutes |
 | [Bitcoin benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/benchmarks/bitcoin/README.md) | Do 5-minute prices or machine learning beat GARCH(1,1)? | Minute prices of Bitstamp | 20 minutes or more |
 
 The bitcoin benchmark is outside this site and outside the package because its results have another licence, CC

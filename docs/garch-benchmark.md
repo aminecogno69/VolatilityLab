@@ -21,8 +21,8 @@ mostly on the few most volatile periods, so it separates the models less well.
 These counts come from the usual test alone. Of the 12 gains of GJR-GARCH with QLIKE, 8 also pass
 [two more cautious tests](#which-gaps-can-be-trusted).
 
-The gains are modest. The largest one in the figure is 0.031. A perfect forecast would lose as much
-if its volatility were always 14% too high.
+The gains are modest. The largest one in the figure is 0.035. A perfect forecast would lose as much
+if its volatility were always 15% too high.
 
 [Hansen and Lunde (2005)](https://econpapers.repec.org/RePEc:jae:japmet:v:20:y:2005:i:7:p:873-889)
 compared 330 models and found the same split: nothing beat GARCH(1,1) on an exchange rate, while
@@ -33,14 +33,14 @@ models that react more to losses did on the IBM stock.
 Gap of QLIKE with GARCH(1,1), for models estimated on the last 1,000 returns. Negative is better, and
 bold gaps are significant at 5%.
 
-| Asset               | GJR-GARCH  | EGARCH     | APARCH     | EWMA       | Historical |
-| ------------------- | ---------- | ---------- | ---------- | ---------- | ---------- |
-| US stocks           | **-0.031** | -0.016     | **-0.030** | **+0.033** | **+0.085** |
-| European stocks     | -0.011     | +0.001     | -0.008     | +0.012     | **+0.062** |
-| Japanese stocks     | **-0.014** | **-0.012** | +0.002     | **+0.033** | **+0.076** |
-| Asia-Pacific stocks | **-0.014** | -0.001     | -0.009     | **+0.019** | **+0.075** |
-| Euro                | +0.002     | +0.005     | +0.005     | +0.007     | **+0.055** |
-| Yen                 | -0.025     | +0.012     | -0.000     | -0.033     | +0.017     |
+| Asset               | GJR-GARCH  | EGARCH | APARCH     | EWMA       | Historical |
+| ------------------- | ---------- | ------ | ---------- | ---------- | ---------- |
+| US stocks           | **-0.031** | -0.016 | **-0.035** | **+0.034** | **+0.085** |
+| European stocks     | -0.010     | -0.000 | -0.009     | +0.013     | **+0.063** |
+| Japanese stocks     | **-0.014** | +0.005 | **-0.017** | **+0.033** | **+0.076** |
+| Asia-Pacific stocks | **-0.014** | -0.001 | **-0.015** | **+0.019** | **+0.075** |
+| Euro                | +0.002     | +0.005 | +0.005     | +0.007     | **+0.055** |
+| Yen                 | -0.002     | +0.013 | +0.001     | -0.031     | +0.019     |
 
 ## By horizon
 
@@ -51,7 +51,7 @@ GARCH(1,1), at 1, 5 and 21 sessions. On stocks, each cell covers 8 comparisons:
 | ---------- | -------- | -------- | --------- | ------ | ------ | ------- |
 | GJR-GARCH  | +7       | +5       | 0         | +3     | +1     | +1      |
 | EGARCH     | +4       | +3       | 0         | +1     | 0      | +1      |
-| APARCH     | +5       | +3       | 0         | +4     | +5     | +2      |
+| APARCH     | +7       | +4       | 0         | +4     | +5     | +2      |
 | EWMA       | -7       | -8       | -5        | -3     | -3     | -1      |
 | Historical | -8       | -8       | -8        | -6     | -6     | -4      |
 
@@ -61,7 +61,7 @@ On the euro and the yen, each cell covers 4 comparisons:
 | ---------- | -------- | -------- | --------- | ------ | ------ | ------- |
 | GJR-GARCH  | 0        | 0        | 0         | 0      | 0      | 0       |
 | EGARCH     | 0        | 0        | 0         | 0      | 0      | 0       |
-| APARCH     | 0        | 0        | 0         | 0      | 0      | 0       |
+| APARCH     | 0        | 0        | -1        | 0      | 0      | 0       |
 | EWMA       | -1       | -1       | -1        | -1     | -1     | -1      |
 | Historical | -3       | -3       | -3        | -4     | -3     | -2      |
 
@@ -78,8 +78,9 @@ QLIKE on the six assets:
 | ---------- | ---- | --------- | ---------- | ----------- |
 | GJR-GARCH  | gain | 5 of 7    | 3 of 5     | 0 of 0      |
 | EGARCH     | gain | 3 of 4    | 2 of 3     | 0 of 0      |
-| APARCH     | gain | 3 of 5    | 2 of 3     | 0 of 0      |
-| EWMA       | loss | 7 of 8    | 5 of 9     | 3 of 6      |
+| APARCH     | gain | 4 of 7    | 3 of 4     | 0 of 0      |
+| APARCH     | loss | 0 of 0    | 0 of 0     | 0 of 1      |
+| EWMA       | loss | 7 of 8    | 6 of 9     | 3 of 6      |
 | Historical | loss | 11 of 11  | 11 of 11   | 11 of 11    |
 
 The gains that remain are on the stocks of the US, Japan and Asia-Pacific. In Europe, no gain passes
@@ -92,14 +93,30 @@ the three tests. The other gaps are not proved false: the data cannot tell.
   comparisons, 9 gains remain, all of them on stocks, one session ahead.
 - The comparisons are not separate proofs. The two estimations use the same returns, and stock markets
   often move together.
-- The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 31 of 32
+- The gain of GJR-GARCH on stocks is stable. One session ahead, its QLIKE is the lower one in 29 of 32
   cases when the years are split into four periods.
-- A larger gap can still be luck. On the yen, EWMA is ahead by 0.033 with the last 1,000 returns, but
-  the p-value is 0.267, and GARCH(1,1) is ahead with every past return.
+- A larger gap can still be luck. On the yen, EWMA is ahead by 0.031 with the last 1,000 returns, but
+  the p-value is 0.303, and GARCH(1,1) is ahead with every past return.
 
 The [report](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/published/report.md)
 also gives the p-values, the results of each period, and the set of models that could be the best one
 for each asset.
+
+## One estimate can decide
+
+On Japanese stocks, one session ahead and with the last 1,000 returns, APARCH now beats GARCH(1,1) and
+EGARCH no longer does. It was the other way round in the
+[results of version 0.2.0](https://github.com/aminecogno69/VolatilityLab/blob/v0.2.0/docs/garch-benchmark.md).
+Most of both changes comes from one estimate, made on 22 July 2024, two weeks before the crash of
+5 August 2024:
+
+- **EGARCH:** several searches found slightly more likely parameters. For the day of the crash, they
+  forecast a volatility of 1.1%, instead of 1.9%.
+- **APARCH:** a power of at least 1 gives less likely parameters. They forecast 1.9%, instead of 1.2%.
+
+So a more likely estimate is not always a better forecast, and a few days can decide a comparison over
+25 years. All of these days stay in the results. As a check only, without the five dates that moved
+most for each model, both beat GARCH(1,1) in both versions.
 
 ## Protocol
 
@@ -168,9 +185,9 @@ From a clone of the repository:
 uv run experiments/volatility_forecasting/garch_benchmark.py
 ```
 
-It downloads the files, runs for about 45 minutes on a laptop, and writes the same report and table.
-The files are updated regularly, so small differences are normal. The report gives the SHA-256 of the ones used
-here, and the published
+It downloads the files, runs for about 15 minutes on a recent laptop, and writes the same report and
+table. The files are updated regularly, so small differences are normal. The report gives the SHA-256 of
+the ones used here, and the published
 [results.csv](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/published/results.csv)
 holds every score. `garch_benchmark_page.py`, in the same folder, draws the figure and prints the
 tables from it.

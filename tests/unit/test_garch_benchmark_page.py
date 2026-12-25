@@ -168,6 +168,16 @@ def test_ewma_on_the_yen() -> None:
     assert long["difference"] > 0
 
 
+def test_japan_and_its_decisive_estimate() -> None:
+    rows = gaps(asset="Japan", estimation="rolling", loss="qlike", horizon=1).set_index("model")
+    aparch, egarch = rows.loc[MODELS["APARCH"]], rows.loc[MODELS["EGARCH"]]
+    assert aparch["better"]
+    assert aparch["answer"] == "gap"
+    assert egarch["answer"] == "no gap"
+    assert not egarch["better"]
+    assert "APARCH now beats GARCH(1,1) and EGARCH no longer does" in TEXT
+
+
 def test_figure_shows_these_results() -> None:
     content = hashlib.sha256(RESULTS.read_bytes()).hexdigest()
     assert content.encode() in (ROOT / "docs/assets/garch-benchmark.png").read_bytes()

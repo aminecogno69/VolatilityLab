@@ -61,6 +61,8 @@ that say when they cannot answer.
   many agree, and whether a last search came back to the estimate. Nothing proves that it is the global
   maximum. After an extreme day, the estimate can still be poor: the page about the models says how to
   see it.
+- The published results of the GARCH benchmark come from these new estimates. GJR-GARCH keeps the same
+  gains on stocks. On Japanese stocks, one session ahead, EGARCH loses its gain and APARCH gets one.
 - The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
   The power is now 1 or more by default. `APARCHModel(free_power=True)` gives back the powers of 0.2.0,
   from 0.05 to 4.
