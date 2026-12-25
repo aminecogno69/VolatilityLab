@@ -5,7 +5,8 @@
 The criterion ``LASTING`` of the protocol reads the ratio of two forecasts. An error that both
 models share disappears from this ratio. When one model is also always a little lower than the
 other one, it wins for months, then loses for months. This script invents such markets and runs the
-whole procedure of the study on them, like intraday_false_alarms.py. The intraday model beats
+whole procedure of the study on them, like intraday_false_alarms.py: with the three criteria of the
+second version of the protocol, then with the comparison at the same level. The intraday model beats
 GARCH(1,1) and is exactly as good as the daily HAR, so every gain is false.
 intraday_rehearsal.md gives the results. It takes about 10 minutes on four cores and downloads
 nothing.
@@ -70,12 +71,14 @@ def summary(line: tuple[float, float, str, float], rows: pd.DataFrame) -> dict[s
     ratio, common, halving, correlation = line
     cells = [f"{name}, {horizon}" for name in CLASSES for horizon in HORIZONS]
     memory = rows[[f"memory|{cell}" for cell in cells]].to_numpy()
+    found = simulation.criteria(rows)
     return {
         "Intraday forecast": "the same level" if ratio == 1 else f"{1 - ratio:.0%} lower",
         "Shared error": f"{common:.2f}, halves in {halving}",
         "Correlation": f"{correlation}",
         "Main test alone": simulation.steps(rows)["Main test"].split(",")[0],
-        "False gain in any cell": simulation.ends(rows)["Gain"],
+        "False gain in any cell, three criteria": found["Gain, three criteria"],
+        "False gain in any cell, four criteria": found["Gain, four criteria"],
         "Seen by `LASTING`": f"{(memory > LASTING).mean():.0%}",
     }
 

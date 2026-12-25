@@ -479,7 +479,7 @@ def usual(found: Market, horizon: int, reference: str) -> tuple[int, float]:
 
 
 def former(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
-    """Answers with the three criteria of the protocol of 2026-12-25, without the fourth one."""
+    """Answers with the three criteria of version 2 of the protocol, without the fourth one."""
     return verdicts(table.assign(level=None), checks)
 
 
@@ -654,7 +654,7 @@ TABLES = {
     "criteria": (
         "Before and after the fourth criterion",
         "Share of the same markets with a gain, or a loss, in at least one of the nine cells: "
-        "with the three criteria of the protocol of 2026-12-25, then with the comparison at the "
+        "with the three criteria of version 2 of the protocol, then with the comparison at the "
         "same level. Then the mean share of the nine cells that end in a gain, before and after, "
         "and the share of the cells that only the fourth criterion refuses.",
     ),
