@@ -4,8 +4,8 @@
 
 Every market is invented, so the best possible forecast is known. For each distribution of the
 shocks, the script prints how much worse the forecasts of three models are, and their level: 1.10
-means that they are 10% too high on average. docs/models.md explains the results. It takes about a
-minute on four cores and downloads nothing.
+means that they are 10% too high on average. docs/models.md explains the results. It takes about
+seven minutes on four cores and downloads nothing.
 """
 
 import warnings

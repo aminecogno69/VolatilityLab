@@ -204,7 +204,7 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0181 ± 0.0014 | 0.0504 ± 0.0029 | 0.0395 ± 0.0038 | 0.1141 ± 0.0073 |
+| GARCH(1,1)               | last 1,000   | 0.0181 ± 0.0014 | 0.0504 ± 0.0029 | 0.0394 ± 0.0038 | 0.1141 ± 0.0073 |
 | GARCH(1,1)-t             | last 1,000   | 0.0147 ± 0.0012 | 0.0470 ± 0.0028 | 0.0360 ± 0.0032 | 0.1009 ± 0.0062 |
 | GARCH(1,1)               | every return | 0.0147 ± 0.0014 | 0.0567 ± 0.0032 | 0.0430 ± 0.0040 | 0.1195 ± 0.0077 |
 | GARCH(1,1)-t             | every return | 0.0123 ± 0.0012 | 0.0541 ± 0.0032 | 0.0406 ± 0.0034 | 0.1077 ± 0.0067 |
@@ -214,7 +214,7 @@ One day ahead:
 
 | Model                    | Estimated on | No break        | Doubled before  | Halved before   | Doubles after   |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0902 ± 0.0058 | 0.0812 ± 0.0067 | 0.2264 ± 0.0159 |
+| GARCH(1,1)               | last 1,000   | 0.0355 ± 0.0031 | 0.0902 ± 0.0058 | 0.0809 ± 0.0067 | 0.2264 ± 0.0159 |
 | GARCH(1,1)-t             | last 1,000   | 0.0317 ± 0.0029 | 0.0843 ± 0.0051 | 0.0863 ± 0.0070 | 0.2003 ± 0.0137 |
 | GARCH(1,1)               | every return | 0.0289 ± 0.0029 | 0.1018 ± 0.0066 | 0.0895 ± 0.0072 | 0.2406 ± 0.0173 |
 | GARCH(1,1)-t             | every return | 0.0269 ± 0.0027 | 0.0978 ± 0.0064 | 0.0993 ± 0.0077 | 0.2176 ± 0.0153 |
@@ -225,9 +225,9 @@ possible forecast knows the three parts of the volatility on each day.
 
 | Model                    | Estimated on | 1 day           | 21 days         | 63 days         |
 | ------------------------ | ------------ | --------------- | --------------- | --------------- |
-| GARCH(1,1)               | last 1,000   | 0.1306 ± 0.0029 | 0.0800 ± 0.0028 | 0.0701 ± 0.0036 |
+| GARCH(1,1)               | last 1,000   | 0.1308 ± 0.0029 | 0.0804 ± 0.0029 | 0.0707 ± 0.0037 |
 | GARCH(1,1)-t             | last 1,000   | 0.1304 ± 0.0028 | 0.0807 ± 0.0029 | 0.0719 ± 0.0039 |
-| GARCH(1,1)               | every return | 0.1302 ± 0.0028 | 0.0791 ± 0.0028 | 0.0684 ± 0.0037 |
+| GARCH(1,1)               | every return | 0.1303 ± 0.0028 | 0.0794 ± 0.0029 | 0.0690 ± 0.0037 |
 | GARCH(1,1)-t             | every return | 0.1300 ± 0.0027 | 0.0804 ± 0.0029 | 0.0714 ± 0.0039 |
 | GARCH(1,1)-t with breaks | every return | 0.1351 ± 0.0034 | 0.0933 ± 0.0047 | 0.0917 ± 0.0070 |
 
@@ -245,7 +245,7 @@ Here are the markets, out of 100, where `BreakModel` loses less than each other 
   day ahead, it is only clearly better when the volatility has doubled.
 - Keeping only the last 1,000 returns also helps a GARCH after a break, but less.
 - **When the volatility only moves slowly, the forecasts are worse.** `BreakModel` takes some passing
-  moves for lasting ones, and loses 28% to 34% more than the other models over 63 days.
+  moves for lasting ones, and loses 28% to 33% more than the other models over 63 days.
 - **Without any break, it costs a little**: 0.0161 instead of 0.0123 over 21 days, against the same
   GARCH estimated on every return.
 - **Nobody sees a break coming.** When the volatility doubles after the first forecasts, every model

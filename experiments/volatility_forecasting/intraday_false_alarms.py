@@ -91,6 +91,8 @@ class Case:
     freedom: float | None = PLAUSIBLE
     slow: float = 0.0  # share of the variance of the errors that halves in 277 days
     equal: tuple[int, ...] = ()  # references as good as the intraday model
+    common: float = 0.0  # deviation of an error that every model shares, see intraday_common_errors
+    common_halving: str = "277 days"
 
 
 ONE, BOTH = {"equal": (1,)}, {"equal": (0, 1)}
@@ -373,6 +375,9 @@ def errors(rng: np.random.Generator, name: str, case: Case, shared: float) -> Wo
         for target, noise in NOISES.items()
     }
     measures[SQUARED] = variance * shocks**2
+    if case.common:
+        together = lasting(rng, shape, MEMORY[case.common_halving], shared)[WARM_UP:]
+        factor = {model: one * np.exp(case.common * together) for model, one in factor.items()}
     forecasts = {}
     for horizon in HORIZONS:
         fall = ((ARCH + GARCH) ** np.arange(horizon)).mean()
