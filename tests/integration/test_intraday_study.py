@@ -250,6 +250,26 @@ def test_the_simulation_feeds_the_study_as_the_archives_do(study) -> None:
         pd.testing.assert_frame_equal(one, two.assign(check=one["check"]))
 
 
+def test_the_former_answers_do_not_read_the_comparison_at_the_same_level(study) -> None:
+    import intraday_false_alarms as alarms
+
+    setting = ("Real gain of 0.050", 0.5, False)
+    markets = {name: alarms.markets(name, setting, 0)[0] for name in study.CLASSES}
+    common = max(one.days[0] for one in markets.values())
+    tables, checks = [], []
+    for name, one in markets.items():
+        table = study.results(name, one, primary=(study.MAIN,))
+        tables += [table, table.assign(scenario=study.FILTERED)]
+        near = study.robustness(name, one, common, study.MAIN, diagnostics=False)
+        checks += [near, near.assign(scenario=study.FILTERED)]
+    table, near = pd.concat(tables), pd.concat(checks)
+    expected = study.verdicts(table, near)["conclusion"]
+    assert (expected == study.ROBUST).any()
+    refused = table.assign(level=0)
+    assert study.ROBUST not in set(study.verdicts(refused, near)["conclusion"])
+    pd.testing.assert_series_equal(alarms.former(refused, near)["conclusion"], expected)
+
+
 def test_a_shared_error_leaves_the_ratio_of_two_forecasts_alone(study, monkeypatch) -> None:
     import intraday_common_errors as shared
     import intraday_false_alarms as alarms
@@ -302,6 +322,10 @@ def test_the_test_of_a_class_is_the_one_of_the_library(study, monkeypatch) -> No
     monkeypatch.setattr(study, "SLOWEST", 63)
     gap = pd.Series(np.random.default_rng(0).standard_normal(1000) - 0.2)
     found = study.compare(gap, 5, gap)
+    assert found.level_difference is None
+    assert study.compare(gap, 5, gap, level=gap + 0.1).level_difference == pytest.approx(
+        gap.mean() + 0.1
+    )
     expected = diebold_mariano(gap, np.zeros(1000), horizon=63)
     assert (found.difference, found.p_value) == (expected.mean_difference, expected.p_value)
     assert found.low < found.difference < found.high
@@ -959,6 +983,24 @@ def test_the_study_runs_from_the_archives_to_the_report(study, private: Path, ca
     assert "Equity index future" in report
     assert "## Suspect days, kept and left out" in report
     assert "## Where the suspect days act" in report
+    # The performance of the forecasts and the control at the same level have their own tables.
+    performance, control = report.split("## Equities")[1].split("**Control at the same level")[:2]
+    assert "| Gap " in performance
+    assert "ame level" not in performance
+    assert "It is not a performance" in control
+    control = control.split("Robustness:")[0]
+    main = results[
+        (results["class"] == "Equities")
+        & (results["target"] == "rv5_ss")
+        & (results["loss"] == "qlike")
+        & (results["model"] == study.INTRADAY)
+        & results["scenario"].isin(study.ANALYSES)
+    ]
+    assert len(main)
+    for row in main.itertuples():
+        assert f"{row.difference:+.4f}" in performance
+        assert f"{row.difference:+.4f}" in control
+        assert f"{row.level_difference:+.4f}" in control
     checks = pd.read_csv(output / "robustness.csv")
     assert set(checks["scenario"]) == {study.MAIN, study.FILTERED}
     assert set(pd.read_csv(output / "impact.csv")["symbol"]) == {"S0"}

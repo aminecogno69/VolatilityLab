@@ -108,6 +108,7 @@ FUTURES = {"ES": "Equity index future"} | dict.fromkeys(
 )
 CLASSES = ("Equities", "Exchange rates", "Commodity futures")
 TINY = 1e-12  # in place of a zero that a model reads
+SIGNS = {-1: "better", 0: "unclear", 1: "worse"}  # for the intraday model
 
 
 def settings() -> dict[str, str]:
@@ -793,7 +794,8 @@ class Comparison:
     A negative ``difference`` favours the first model. ``second`` is the answer of the control
     test, :func:`subsampling`: -1, 0 or 1, or None without it. ``memory`` tells how long the
     forecasts of both models stay apart, see :func:`memory`. ``level`` is the answer of the main
-    test at 5% when both forecasts of each asset have the same level.
+    test at 5% when both forecasts of each asset have the same level, and ``level_difference`` the
+    mean gap that is left then. They are a control, not a performance.
     """
 
     difference: float
@@ -804,6 +806,7 @@ class Comparison:
     dates: int
     memory: float | None = None
     level: int | None = None
+    level_difference: float | None = None
 
 
 def class_mean(table: pd.DataFrame) -> pd.Series:
@@ -897,6 +900,7 @@ def compare(
         dates=len(values),
         memory=None if ratios is None else memory(ratios),
         level=None if even is None else int(np.sign(even.difference)) * (even.p_value < LEVEL),
+        level_difference=None if even is None else even.difference,
     )
 
 
@@ -1572,13 +1576,8 @@ def report(
                 "Gap": rows["difference"].map(number),
                 "95% interval": rows["low"].map(number) + " to " + rows["high"].map(number),
                 "p": rows["p_value"].map("{:.3f}".format),
-                "Control": rows["second"]
-                .map({-1: "better", 0: "unclear", 1: "worse"})
-                .fillna("not used"),
+                "Control": rows["second"].map(SIGNS).fillna("not used"),
                 "Memory": rows["memory"].map("{:.2f}".format).where(rows["memory"].notna(), ""),
-                "Same level": rows["level"]
-                .map({-1: "better", 0: "unclear", 1: "worse"})
-                .fillna("not used"),
                 "Assets better": rows["assets_better"].astype(str)
                 + " of "
                 + rows["assets"].astype(str),
@@ -1586,7 +1585,27 @@ def report(
             }
         )
         note = "" if name in CLASSES else "\n\nOne asset, not a class: described, no answer above."
-        parts += [f"## {name}{note}", f"{INTRADAY} against each model.", markdown(shown)]
+        decides = rows[rows["loss"] == PRIMARY["loss"]]
+        even = pd.DataFrame(
+            {
+                "Analysis": decides["scenario"],
+                "Horizon": decides["horizon"],
+                "Reference": decides["reference"],
+                "Original gap": decides["difference"].map(number),
+                "Gap at the same level": decides["level_difference"].map(number),
+                "Answer of the control": decides["level"].map(SIGNS),
+            }
+        )
+        parts += [
+            f"## {name}{note}",
+            f"**Performance of the original forecasts.** {INTRADAY} against each model.",
+            markdown(shown),
+            "**Control at the same level.** The QLIKE gap that is left once one number for each "
+            "asset has multiplied the intraday forecasts, so that both models have the same mean "
+            "level. It is not a performance: nobody made these forecasts, and the number is only "
+            "known at the end. This control can refuse an answer, never give one.",
+            markdown(even),
+        ]
         near = checks[checks["class"] == name].assign(
             first=lambda t: t["first"].map(number), second=lambda t: t["second"].map(number)
         )

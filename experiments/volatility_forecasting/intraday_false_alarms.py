@@ -478,6 +478,11 @@ def usual(found: Market, horizon: int, reference: str) -> tuple[int, float]:
     return int(np.sign(test.mean_difference)), test.p_value
 
 
+def former(table: pd.DataFrame, checks: pd.DataFrame) -> pd.DataFrame:
+    """Answers with the three criteria of the protocol of 2026-12-25, without the fourth one."""
+    return verdicts(table.assign(level=None), checks)
+
+
 def batch(setting: Setting, seed: int) -> list[dict[str, float]]:
     """What the study answers in each market of a batch, by step and by class and horizon."""
     classes = {name: markets(name, setting, seed) for name in CLASSES}
@@ -502,9 +507,16 @@ def batch(setting: Setting, seed: int) -> list[dict[str, float]]:
         first = table[table["scenario"] == MAIN].set_index(["class", "horizon", "reference"])
         row: dict[str, float] = {}
         near = pd.concat(checks)
-        # The same answers without the criterion on the duration of the gaps.
-        others = verdicts(table.assign(memory=0.0), near)["conclusion"]
-        for answer, other in zip(verdicts(table, near).itertuples(), others, strict=True):
+        now = verdicts(table, near)
+        # The same answers without the criterion on the duration of the gaps, then without the
+        # fourth one. They only differ when the criterion was used, which is rare.
+        reasons = " ".join([*now["with_doubts"], *now["without_doubts"]])
+        long, constant = "for too long" in reasons, "constant distance" in reasons
+        others = verdicts(table.assign(memory=0.0), near) if long else now
+        olds = former(table, near) if constant else now
+        for answer, other, old in zip(
+            now.itertuples(), others["conclusion"], olds["conclusion"], strict=True
+        ):
             name, horizon = answer._1, answer.horizon
             tests = [
                 Comparison(**first.loc[(name, horizon, other), list(Comparison.__annotations__)])
@@ -525,6 +537,9 @@ def batch(setting: Setting, seed: int) -> list[dict[str, float]]:
                 "analysis": answer.with_answer in (FRAGILE, ROBUST),
                 "gain": answer.conclusion in (FRAGILE, ROBUST),
                 "any duration": other in (FRAGILE, ROBUST),
+                "former gain": old in (FRAGILE, ROBUST),
+                "former loss": old == WORSE,
+                "refused": old != UNRELIABLE and answer.conclusion == UNRELIABLE,
             }
             steps |= {name: answer.conclusion == name for name in CONCLUSIONS}
             row |= {f"{step}|{name}, {horizon}": float(value) for step, value in steps.items()}
@@ -579,6 +594,25 @@ def ends(rows: pd.DataFrame) -> dict[str, str]:
     }
 
 
+def criteria(rows: pd.DataFrame) -> dict[str, str]:
+    """The same markets with three criteria, then with the comparison at the same level."""
+
+    def cells(kind: str) -> pd.DataFrame:
+        return rows[[name for name in rows if name.split("|")[0] == kind]]
+
+    found = {}
+    for title, before, after in (
+        ("Gain", "former gain", "gain"),
+        ("Loss", "former loss", WORSE),
+    ):
+        found[f"{title}, three criteria"] = share(cells(before).any(axis=1))
+        found[f"{title}, four criteria"] = share(cells(after).any(axis=1))
+    means = [cells(kind).mean().mean() for kind in ("former gain", "gain")]
+    found["Cells with a gain"] = f"{means[0]:.1%}, {means[1]:.1%}"
+    found["Cells that the fourth criterion refuses"] = f"{cells('refused').mean().mean():.1%}"
+    return found
+
+
 def durations(rows: pd.DataFrame) -> dict[str, str]:
     """A gain in at least one cell, and cells where the forecasts stay apart, by threshold."""
 
@@ -617,6 +651,13 @@ TABLES = {
         "Share of the markets where the whole procedure reaches a conclusion in at least one of "
         "the nine cells, with its exact 95% interval.",
     ),
+    "criteria": (
+        "Before and after the fourth criterion",
+        "Share of the same markets with a gain, or a loss, in at least one of the nine cells: "
+        "with the three criteria of the protocol of 2026-12-25, then with the comparison at the "
+        "same level. Then the mean share of the nine cells that end in a gain, before and after, "
+        "and the share of the cells that only the fourth criterion refuses.",
+    ),
     "power": (
         "Conclusions by cell",
         "Mean share of the nine cells. `holm`: clear against both references after Holm. "
@@ -631,7 +672,7 @@ TABLES = {
 
 
 def report(tables: dict[str, list[dict[str, str]]], number: int) -> str:
-    """The four tables as a Markdown page."""
+    """The tables as a Markdown page."""
     parts = [
         "# Simulations of the intraday study",
         f"Printed by `intraday_false_alarms.py`, {number} markets for each line. Everything is "
@@ -662,9 +703,10 @@ def main(arguments: Sequence[str] | None = None) -> None:
             label = {"Case": case, "Correlation": f"{shared}{', suspect days' if suspect else ''}"}
             tables["steps"].append(label | steps(rows))
             tables["ends"].append(label | ends(rows))
+            tables["criteria"].append(label | criteria(rows))
             tables["power"].append(label | power(rows))
             tables["durations"].append(label | durations(rows))
-            print(label, ends(rows), file=sys.stderr, flush=True)
+            print(label, ends(rows), criteria(rows), file=sys.stderr, flush=True)
     print(report(tables, options.markets))
 
 

@@ -416,7 +416,7 @@ def same_level(market: simulation.Market, horizon: int, reference: str) -> study
 
 
 def answers(setting: simulation.Setting, seed: int) -> list[dict[str, float]]:
-    """What the whole procedure answers, cell by cell, with and without the comparison above."""
+    """What the three former criteria answer, cell by cell, and what the comparison above adds."""
     classes = {name: simulation.markets(name, setting, seed) for name in study.CLASSES}
     rows = []
     for market in range(simulation.BATCH):
@@ -431,7 +431,7 @@ def answers(setting: simulation.Setting, seed: int) -> list[dict[str, float]]:
             tables += [table, table.assign(scenario=study.FILTERED)]
         table = pd.concat(tables)
         first = table[table["scenario"] == study.MAIN].set_index(["class", "horizon", "reference"])
-        for answer in study.verdicts(table, pd.concat(checks)).itertuples():
+        for answer in simulation.former(table, pd.concat(checks)).itertuples():
             name, horizon = answer._1, answer.horizon
             daily = first.loc[(name, horizon, DAILY)]
             gain = answer.conclusion in (study.FRAGILE, study.ROBUST)
