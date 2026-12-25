@@ -7,6 +7,8 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import volatilitylab.core
 import volatilitylab.dashboard
 import volatilitylab.forecasting
@@ -60,6 +62,9 @@ def test_the_api_overview_names_things_that_exist() -> None:
     assert named <= public
 
 
+@pytest.mark.skipif(
+    not (ROOT / "benchmarks").exists(), reason="the source package leaves out some linked files"
+)
 def test_the_links_to_the_repository_lead_to_a_file() -> None:
     link = re.compile(r"github\.com/aminecogno69/VolatilityLab/(?:blob|tree)/main/([^)#\s]+)")
     linked = {path for page in DOCS.glob("*.md") for path in link.findall(page.read_text("utf-8"))}

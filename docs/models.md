@@ -345,8 +345,8 @@ one before in four to eight minutes on four cores.
 
 ### Limits
 
-Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
-[have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.
+Keep normal shocks for an EGARCH beyond one step. With Student t shocks its variance has no finite mean
+([Nelson, 1991](https://doi.org/10.2307/2938260)), so the variance to forecast is infinite.
 The simulation still gives a number, only because it never draws the most extreme shocks.
 
 An EGARCH reacts to the exponential of a shock. So its forecast after an extreme day can be absurdly high,
