@@ -577,6 +577,10 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 
 - **5% is not guaranteed.** The worst simulated scenario gives a false gain in 6.4% of the markets (4.4% to
   8.9%, section 7). The simulations only show the situations that were tried.
+- **Slow errors that all models share escape the criteria.** `LASTING` reads the ratio of two forecasts, and a
+  shared error is not in it. When the intraday forecast is also always 10% below the daily HAR, and the shared
+  error halves in 277 days, a false gain appears in up to 27.2% of the markets (23.3% to 31.3%).
+  [intraday_rehearsal.md](intraday_rehearsal.md) gives the table. No criterion was added against it.
 - **A gap describes the period studied.** Two models that are equal in the long run can differ for years
   when the volatility changes its level. The criteria catch many of these cases, not all, and never prove
   that an inference is reliable.
@@ -642,3 +646,6 @@ that the intraday model beats the daily HAR:
 Without the rule, a real gain is mostly hidden, and a false one can appear against this reference. The rule
 was chosen on these markets and before any result on real prices. The simulations of section 7 do not
 estimate the models, so they stay valid.
+
+The limit about slow errors that all models share is also new in section 9. It was measured after the freeze of
+2026-12-25, and it changes no rule.
