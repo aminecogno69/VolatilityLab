@@ -94,6 +94,10 @@ class Case:
     common: float = 0.0  # deviation of an error that every model shares, see intraday_common_errors
     common_halving: str = "277 days"
 
+    def build(self, rng: np.random.Generator, name: str, shared: float) -> "World":
+        """Measures and forecasts of a class, for a batch of markets."""
+        return errors(rng, name, self, shared)
+
 
 ONE, BOTH = {"equal": (1,)}, {"equal": (0, 1)}
 CASES = {
@@ -396,7 +400,7 @@ def markets(name: str, setting: Setting, seed: int) -> list[Market]:
     if kind == MODELLED:
         measures, forecasts = usual_models(rng, name, shared)
     else:
-        measures, forecasts = errors(rng, name, CASES[kind], shared)
+        measures, forecasts = CASES[kind].build(rng, name, shared)
     whole = measures["rv5_ss"] + rng.chisquare(1, (size, BATCH, assets)) / 5  # its own night
     days = pd.bdate_range("2012-01-02", periods=size)
     found = []
