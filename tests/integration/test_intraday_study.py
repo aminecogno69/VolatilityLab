@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -246,6 +247,33 @@ def test_the_simulation_feeds_the_study_as_the_archives_do(study) -> None:
             for each in (panel, market)
         )
         pd.testing.assert_frame_equal(one, two.assign(check=one["check"]))
+
+
+def test_a_shared_error_leaves_the_ratio_of_two_forecasts_alone(study, monkeypatch) -> None:
+    import intraday_common_errors as shared
+    import intraday_false_alarms as alarms
+
+    for ratio, common, halving, _ in shared.LINES:
+        case = shared.case(ratio, common, halving)
+        (low, _), (garch, worse), (high, _) = case.errors
+        variance = common**2 + shared.OWN**2
+        assert np.exp(low - high) == pytest.approx(ratio)
+        best = shared.excess(low, variance)
+        assert shared.excess(high, variance) == pytest.approx(best)
+        assert shared.excess(garch, common**2 + worse**2) > best + 0.01
+    line = shared.LINES[1]
+    name = shared.NAMES[line]
+    found = []
+    for size in (line[1], 0.0):
+        monkeypatch.setitem(alarms.CASES, name, replace(alarms.CASES[name], common=size))
+        forecasts = alarms.markets("Exchange rates", (name, line[3], False), 0)[0].forecasts
+        table = forecasts[study.MAIN][5]
+        found.append([np.log(table[model]) for model in (study.INTRADAY, study.REFERENCES[1])])
+    (one, two), (alone, other) = found
+    np.testing.assert_allclose(one - two, alone - other, atol=1e-12)
+    slow = (one - alone).mean(axis=1)
+    assert np.abs(slow).max() > 0.1
+    assert np.corrcoef(slow[1:], slow[:-1])[0, 1] > 0.98
 
 
 def test_the_usual_models_of_the_simulation_only_read_the_past(study, monkeypatch) -> None:
