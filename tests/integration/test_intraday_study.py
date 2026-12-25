@@ -727,7 +727,7 @@ def test_only_the_estimation_changes_with_a_model_that_reads_two_series(study, m
     returns, raw = study.session_returns(table), table["rv5_ss"]
     other = raw * np.linspace(1, 3, len(raw))
     fitted = study.TwoSeriesHAR(other, raw).fit(returns)
-    known = study.HARModel(other).fit(returns)
+    known = study.GuardedHAR(other).fit(returns)
     assert dict(fitted.parameters) == dict(known.parameters)
     expected = known.parameters["const"] + known.parameters["scale"] * sum(
         known.parameters[f"beta[{lag}]"] * raw.iloc[-lag:].mean() for lag in (1, 5, 22)
@@ -772,6 +772,43 @@ def test_every_pair_of_answers_has_one_conclusion(study, main, filtered) -> None
     assert rules[study.conclusion(*sides)]
 
 
+def negative_day() -> tuple[pd.Series, pd.Series]:
+    """Returns whose HAR on squares expects a negative variance after the last, extreme day."""
+    rng = np.random.default_rng(0)
+    returns = pd.Series(
+        0.01 * rng.standard_normal(300), pd.bdate_range("2020-01-01", periods=300), name="return"
+    )
+    returns.iloc[50::25] = 0.05  # each large day is followed by a quiet one
+    returns.iloc[51::25] = 0.0001
+    later = pd.concat([returns, pd.Series([0.3], [returns.index[-1] + pd.offsets.BDay()])])
+    return returns, later
+
+
+def test_a_negative_forecast_becomes_the_mean_of_the_window(study) -> None:
+    returns, later = negative_day()
+    squares = study.readable(later**2).rename("squared return")
+    fitted = study.HARModel(squares).fit(returns)
+    guarded = study.GuardedHAR(squares).fit(returns)
+    floor = fitted.parameters["floor"]
+    assert fitted.apply(later).forecast(1).variance.iloc[0] == floor  # the defect
+    assert guarded.apply(later).forecast(1).variance.iloc[0] == pytest.approx((returns**2).mean())
+    # Every other forecast is the one of the library.
+    ours, theirs = guarded.rolling_forecast(1, 200)[1], fitted.rolling_forecast(1, 200)[1]
+    normal = theirs > floor
+    assert 0 < (~normal).sum() < 10
+    pd.testing.assert_series_equal(ours[normal], theirs[normal])
+    assert guarded.model == fitted.model
+
+
+def test_every_har_of_the_study_is_guarded(study, make) -> None:
+    models = [one for one in study.models(make()) if one.name.startswith("HAR")]
+    assert len(models) == 5
+    assert all(isinstance(one, study.GuardedHAR) for one in models)
+    table = make()
+    two = study.TwoSeriesHAR(table["rv5_ss"], table["rv5"]).fit(study.session_returns(table))
+    assert isinstance(two, study.GuardedFit)
+
+
 def test_a_gap_that_moves_a_lot_is_fragile_even_with_the_same_answer(study) -> None:
     usual = side(study, "improves, robust")
     moved = side(study, "improves, robust", second=(-0.3, -0.35, -0.25))
@@ -789,12 +826,15 @@ def frozen(study) -> list[str]:
 
 
 def test_the_protocol_names_its_former_versions_and_they_did_not_change() -> None:
-    old = FOLDER / "intraday_protocol_2026-12-24.md"
-    first = "2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711"
-    assert hashlib.sha256(old.read_bytes()).hexdigest() == first
     text = PROTOCOL.read_text()
-    assert old.name in text
-    assert first in text
+    for day, digest in (
+        ("2026-12-24", "2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711"),
+        ("2026-12-25", "9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523"),
+    ):
+        old = FOLDER / f"intraday_protocol_{day}.md"
+        assert hashlib.sha256(old.read_bytes()).hexdigest() == digest
+        assert old.name in text
+        assert digest in text
 
 
 def test_the_study_runs_from_the_archives_to_the_report(study, private: Path, capsys) -> None:

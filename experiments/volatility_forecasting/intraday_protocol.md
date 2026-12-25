@@ -1,10 +1,13 @@
 # Does Intraday Information Improve Volatility Forecasting Across Asset Classes?
 
-Protocol, version of 2026-12-25, frozen with the agreement of its owner. No model has been run on VOLARE
-data. It corrects three figures of the first frozen version, of 2026-12-24, and none of its rules, settings
-or criteria: section 10 says why. That version stays in
-[intraday_protocol_2026-12-24.md](intraday_protocol_2026-12-24.md), with the SHA-256
-`2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711`.
+**Proposal, not frozen. The protocol in force is the version of 2026-12-25.** No model has been run on VOLARE
+data. This proposal adds one rule, on negative forecasts (section 4), and changes nothing else. Section 10
+says why. The former versions stay as they were:
+
+| Version | SHA-256 |
+| --- | --- |
+| [2026-12-25](intraday_protocol_2026-12-25.md) | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` |
+| [2026-12-24](intraday_protocol_2026-12-24.md) | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` |
 
 `intraday_study.py run` asks for the SHA-256 of this file and writes it in the report. From now on, a
 change needs a new version of this file, with the reason and the results already seen, in section 10.
@@ -200,6 +203,15 @@ between assets, only gaps between two models on the same asset and date.
 
 The parameters of the models are those of VolatilityLab, and no setting is chosen on this data. A
 squared return, a range or a realized variance of zero is replaced by 1e-12 when a model reads it.
+
+**A negative forecast becomes the mean of the window.** A HAR model is a regression, so it can expect a
+negative variance after an extreme day. When a step of its forecast is below every value of its estimation
+window, it takes the mean of this window. The rule is the same for every HAR model, and it has no setting.
+HARModel takes the lowest value of the window instead. That is a usual choice for a realized variance, but
+the lowest squared return is almost zero, and QLIKE divides by the forecast: one such day then decides the
+comparison of a whole class.
+[Bollerslev, Patton and Quaedvlieg (2016)](https://doi.org/10.1016/j.jeconom.2015.10.007) also filter the
+forecasts of all their models.
 
 **The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
 was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
@@ -612,3 +624,21 @@ of 112 days.
   request 33. With it, they are 0.140, 0.060 and 0.127. All are 0.16 or less.
 - **No effect on a decision.** These figures describe bitcoin, which is not in the study. Nothing reads
   them. The rule that chose 0.3 only used invented markets (section 7).
+
+**Proposed on 2026-12-25, after a rehearsal on invented archives. Results already seen: none on VOLARE.** The
+rule on negative forecasts (section 4). One forecast of one stock, out of 77,053 for 39 stocks, moved the mean
+gap of the equities with the daily HAR from about -0.1 to -9,664, one session ahead.
+`intraday_negative_forecasts.py` measures the effect on 60 invented classes of 40 stocks for each line, with
+extreme days and prices in cents. It counts the classes where the main test and the control test both find
+that the intraday model beats the daily HAR:
+
+| Situation, one session ahead | Classes with a negative forecast | Lowest value, as in force | Mean of the window, as proposed |
+| --- | --- | --- | --- |
+| Real gain, shocks with 6 degrees of freedom | 83% | 17% | 97% |
+| Real gain, 4 degrees | 100% | 0% | 90% |
+| No gain, 6 degrees | 90% | 8% | 0% |
+| No gain, 4 degrees | 100% | 10% | 0% |
+
+Without the rule, a real gain is mostly hidden, and a false one can appear against this reference. The rule
+was chosen on these markets and before any result on real prices. The simulations of section 7 do not
+estimate the models, so they stay valid.

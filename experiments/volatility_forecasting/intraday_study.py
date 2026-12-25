@@ -19,7 +19,7 @@ import time
 import warnings
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from itertools import product
 from pathlib import Path
 
@@ -34,6 +34,8 @@ from garch_benchmark import software
 
 import volatilitylab
 from volatilitylab.core import DataError, ModelError, ModelWarning, VolatilityModel
+from volatilitylab.core.measures import windows
+from volatilitylab.core.returns import steps
 from volatilitylab.forecasting import diebold_mariano, qlike, walk_forward
 from volatilitylab.volatility import EWMA, GARCHModel, GJRGARCHModel, HARModel
 from volatilitylab.volatility.har import HARFit
@@ -173,17 +175,50 @@ def readable(measure: pd.Series) -> pd.Series:
     return measure.clip(lower=TINY)
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class GuardedFit(HARFit):
+    """HAR that never forecasts less than it has seen: such a step becomes the mean of the window.
+
+    A regression can expect a negative variance after an extreme day. HARModel then takes the lowest
+    value of the window. For a squared return, that is almost zero, and QLIKE punishes it without
+    limit: one such day decides the comparison of a whole class.
+    """
+
+    def rolling_forecast(self, horizon: int = 1, dates: int = 1) -> pd.DataFrame:
+        """Forecast from each of the last ``dates`` dates, with one column per step."""
+        lags, known = self._model.lags, self._variance.to_numpy()
+        path = np.hstack([windows(known, max(lags))[-dates:], np.empty((dates, horizon))])
+        for now in range(max(lags), path.shape[1]):
+            step = np.full(dates, self.parameters["const"])
+            for lag in lags:
+                step += self.parameters[f"beta[{lag}]"] * path[:, now - lag : now].mean(axis=1)
+            path[:, now] = np.where(step < self.parameters["floor"], self.parameters["usual"], step)
+        return pd.DataFrame(path[:, max(lags) :], self._variance.index[-dates:], steps(horizon))
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class GuardedHAR(HARModel):
+    """The HAR of the library, estimated in the same way, with the forecasts of GuardedFit."""
+
+    def fit(self, returns: pd.Series) -> GuardedFit:
+        """Estimate the regression by least squares."""
+        fitted = HARModel(self.measure, self.lags).fit(returns)
+        values = {one.name: getattr(fitted, one.name) for one in fields(fitted)}
+        values["parameters"] = dict(fitted.parameters) | {"usual": float(fitted._variance.mean())}
+        return GuardedFit(**values)
+
+
 def models(table: pd.DataFrame) -> list[VolatilityModel]:
     """Models of the protocol. Only the last three read intraday prices."""
     squares = readable(session_returns(table) ** 2).rename(SQUARED)
     daily_range = readable(table["pr"]).rename("daily range")
     return [
         GARCHModel(),
-        HARModel(squares),
+        GuardedHAR(squares),
         EWMA(),
         GJRGARCHModel(),
-        HARModel(daily_range),
-        *(HARModel(readable(table[name])) for name in ("rv5_ss", "rv5", "bv5")),
+        GuardedHAR(daily_range),
+        *(GuardedHAR(readable(table[name])) for name in ("rv5_ss", "rv5", "bv5")),
     ]
 
 
@@ -528,7 +563,7 @@ class TwoSeriesHAR:
 
     def fit(self, returns: pd.Series) -> HARFit:
         """Estimate on the first series, then run over the second one."""
-        fitted = HARModel(readable(self.estimated)).fit(returns)
+        fitted = GuardedHAR(readable(self.estimated)).fit(returns)
         return replace(fitted, _model=HARModel(readable(self.read))).apply(returns)
 
 
@@ -599,7 +634,7 @@ def impact(asset: Asset, versions: Sequence[Version], forecasts: Forecasts) -> p
     def usual(table: pd.DataFrame) -> pd.Series:
         return table["usual"].rename("rv5_ss")
 
-    everywhere = alone(lambda table: HARModel(readable(table["rv5_ss"])), "rv5_ss")
+    everywhere = alone(lambda table: GuardedHAR(readable(table["rv5_ss"])), "rv5_ss")
     others = forecasts.variance.drop(columns=INTRADAY, level="model")
     variances = {
         choice: pd.concat([one.variance, others], axis=1)
