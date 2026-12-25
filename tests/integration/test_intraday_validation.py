@@ -152,7 +152,7 @@ def test_the_tables_tell_a_false_gain_from_a_true_one(validation) -> None:
     found = validation.replies({}, pd.DataFrame(rows), tie=False)
     assert found["Cells with a true gain"] == "3 of 9"
     assert found["True gains found"] == "0.0%, 100.0%, 100.0%"
-    assert found["False gain in any cell, in force"].startswith("0.0%")
+    assert found["False gain in any cell, version 2"].startswith("0.0%")
     assert found["False gain in any cell, change 1"].startswith("25.0%")
     assert found["False gain in any cell, both changes"].startswith("0.0%")
     tie = validation.replies({}, pd.DataFrame(rows), tie=True)

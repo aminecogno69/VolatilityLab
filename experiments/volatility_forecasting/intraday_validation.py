@@ -14,7 +14,7 @@ included, on five new worlds. ``known``: forecasters of a known quality share ne
 The true variance is known in both, so each table keeps apart the true performance of the original
 forecasts, what the study measures, and the control at the same level.
 
-The commands take about 40 and 20 minutes on four cores. They download nothing.
+The commands take about 40 and 15 minutes on four cores. They download nothing.
 """
 
 import argparse
@@ -567,9 +567,9 @@ def known(label: str, seed: int) -> list[dict[str, object]]:
 # --- tables --------------------------------------------------------------------------------------
 
 SETTINGS = [*product(WORLDS, (PRICES,)), *product(FAIR, (SECOND, WEAK))]
-# The version of 2026-12-25, the first change alone, then both.
+# The second version of the protocol, the first change alone, then both.
 ANSWERS = {
-    "in force": (FORMER, "former "),
+    "version 2": (FORMER, "former "),
     "change 1": (POSITIVE, "former "),
     "both changes": (POSITIVE, ""),
 }
@@ -618,7 +618,7 @@ def signs(rows: pd.DataFrame) -> pd.Series:
 
 
 def replies(label: dict[str, str], rows: pd.DataFrame, tie: bool) -> dict[str, str]:
-    """What the study answers: in force, with the first change, then with both.
+    """What the study answers: in version 2, with the first change, then with both.
 
     With ``tie``, the intraday model is as good as one reference, so every gain is false.
     """
