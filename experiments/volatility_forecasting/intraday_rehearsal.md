@@ -27,7 +27,7 @@ their merge:
 | Library | SHA-256 of its files | State |
 | --- | --- | --- |
 | [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | Merged in this branch. The whole test suite passes |
-| **[Pull request 35](https://github.com/aminecogno69/VolatilityLab/pull/35), commit `e1bf3a1`**: the same, with the corrections of the last reviews | `1910f748e9a073fbbce31801f31029764cc84c6b62f9f71ca29e1abd8bc57b1f` | **The one expected in 0.3.0.** Tried on a small study, see below |
+| **[Pull request 35](https://github.com/aminecogno69/VolatilityLab/pull/35), commit `e1bf3a1`**: the same, with the corrections of the last reviews | `1910f748e9a073fbbce31801f31029764cc84c6b62f9f71ca29e1abd8bc57b1f` | **The latest one.** Tried on a small study, see below |
 | The same at commit `09434f2`, branch `audit-0.3.0` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | Library of the full rehearsal below. Only `regimes/breaks.py` changed since, and the study does not use it |
 | Pull request 33 at commit `13ace07` | `d6ef4e3c259b307fca41ab93f71a864a39e75fed22dd071e061d768f00378c2b` | Replaced. Library of the first rehearsals |
 
@@ -37,7 +37,8 @@ their merge:
   and keep the highest likelihood. No forecast score is read. **No rule, threshold, horizon or reference of the
   protocol changes**, and section 4 announces this correction.
 - **Before the run on VOLARE**, the full rehearsal is run once more with the released files, as section 4 of the
-  protocol asks. It was not repeated for `e1bf3a1`, because the files can still change until the release.
+  protocol asks. It was not repeated for `e1bf3a1`, because the released files will have another SHA-256:
+  [pull request 32](https://github.com/aminecogno69/VolatilityLab/pull/32) will also change docstrings.
 
 `run --library` asks for this SHA-256. From the root of the repository, this prints it:
 
