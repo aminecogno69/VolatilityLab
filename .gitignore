@@ -16,3 +16,8 @@ __pycache__/
 # Output of the benchmarks: it holds prices, and some cannot be redistributed
 garch-benchmark*/
 bitcoin-benchmark*/
+
+# Files of the Oxford-Man library, and the reports about them: no right to redistribute
+[Oo]xford[Mm]an[Rr]ealized[Vv]olatility[Ii]ndices*
+[Rr]ealized.library.*
+oxford-man-*/
