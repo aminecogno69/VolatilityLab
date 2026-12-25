@@ -23,7 +23,7 @@ when a method is wrong. They download nothing. The times are for four cores.
 | `volatility_forecasting/false_alarms.py` | False gaps of the usual test | [Evaluating forecasts](comparison.md#the-tests) | 1 minute |
 | `volatility_forecasting/accuracy_tests.py` | False and real gaps of seven tests | [Statistical tests](accuracy-tests.md#false-gaps) | A few minutes |
 | `volatility_forecasting/lasting_gaps.py` | Wrong answers of `compare` | [Statistical tests](accuracy-tests.md#gaps-that-last) | A few minutes |
-| `volatility_forecasting/likelihood_peaks.py` | Estimates that miss the best peak | [Econometric models](models.md#several-searches) | 4 minutes |
+| `volatility_forecasting/likelihood_peaks.py` | Estimates that miss the best peak | [Econometric models](models.md#several-searches) | 4 to 8 minutes |
 | `volatility_forecasting/unexpected_shocks.py` | Cost of a wrong distribution | [Econometric models](models.md#student-t-shocks) | 7 minutes |
 | `volatility_forecasting/known_trees.py` | What the boosted trees learn | [Machine learning](machine-learning.md#how-many-returns-it-needs) | 2 to 3 minutes |
 | `regimes/known_regimes.py` | Regimes found, missed and invented | [Volatility regimes](regimes.md#test-on-markets-whose-regimes-are-known) | 25 minutes |
