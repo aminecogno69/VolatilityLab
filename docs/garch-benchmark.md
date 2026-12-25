@@ -146,7 +146,7 @@ From a clone of the repository:
 uv run experiments/volatility_forecasting/garch_benchmark.py
 ```
 
-It downloads the files, runs for 10 to 30 minutes on a laptop, and writes the same report and table.
+It downloads the files, runs for about 45 minutes on a laptop, and writes the same report and table.
 The files are updated regularly, so small differences are normal. The report gives the SHA-256 of the ones used
 here, and the published
 [results.csv](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/published/results.csv)

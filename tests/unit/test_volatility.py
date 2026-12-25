@@ -28,6 +28,7 @@ from volatilitylab.volatility import (
 from volatilitylab.volatility.garch import (
     _FADING,
     _STARTS,
+    LOWEST_POWER,
     _error_growth,
     _most_likely,
     _Specification,
@@ -340,6 +341,7 @@ def test_apply_on_the_same_returns_changes_nothing(model, asymmetric) -> None:
         ),
         (EGARCHModel(), "EGARCH(1,1,1)"),
         (APARCHModel(), "APARCH(1,1,1)"),
+        (APARCHModel(distribution="t", free_power=True), "APARCH(1,1,1)-t, free power"),
         (RegimeModel(), "HMM(2)"),
         (RegimeModel(3, mean="zero"), "HMM(3), zero mean"),
         (BreakModel(), "GARCH(1,1)-t with breaks"),
@@ -563,7 +565,10 @@ def test_arch_accepts_every_start(kind, lags, distribution, mean, simulated) -> 
     specification = _Specification("model", kind, lags, mean, distribution, scale=100.0)
     model = specification.on(simulated.iloc[:100])
     for point in (*_STARTS[kind], _FADING):
-        start = _start(specification, 0.0, point)
+        if point[-1] < LOWEST_POWER:
+            specification = replace(specification, free_power=True)
+            model = specification.on(simulated.iloc[:100])
+        start = _start(specification, 0.0, 100, point)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             warnings.simplefilter("error", StartingValueWarning)
@@ -641,6 +646,22 @@ def test_the_first_peak_is_not_always_the_estimate(model, seed: int, best: float
 
 
 @pytest.mark.parametrize(
+    ("model", "seed", "best"),
+    [
+        (GARCHModel(), 92, 3231.33),
+        (EGARCHModel(), 27, 3364.55),
+        (APARCHModel(), 92, 3231.38),
+    ],
+    ids=str,
+)
+def test_agreeing_searches_can_miss_a_slow_peak(model, seed: int, best: float) -> None:
+    """Without a slow start, three searches agree on an estimate 4 to 8 lower."""
+    fit = model.fit(moving(seed, (0.01, 0.0, 0.985), 5))
+    assert fit.diagnostics.log_likelihood == pytest.approx(best, abs=0.1)
+    assert fit.diagnostics.agreeing == 1
+
+
+@pytest.mark.parametrize(
     ("model", "seed"),
     [
         (GARCHModel(), 36),
@@ -661,10 +682,35 @@ def test_rounding_does_not_move_the_forecast(model, seed: int) -> None:
         assert other == pytest.approx(forecast, rel=0.01)
 
 
-def test_the_power_of_aparch_is_one_or_more() -> None:
-    """A lower power would be more likely here, but the likelihood then has many peaks."""
-    fit = APARCHModel().fit(moving(26, (0.01, 0.0, 0.985), 5))
-    assert fit.parameters["delta"] > 1 - 1e-6
+def test_the_power_of_aparch_is_one_or_more_unless_it_is_free() -> None:
+    """The most likely power is below 1 here, where the likelihood has many peaks."""
+    returns = moving(26, (0.01, 0.0, 0.985), 5)
+    usual, free = APARCHModel().fit(returns), APARCHModel(free_power=True).fit(returns)
+    assert usual.parameters["delta"] == pytest.approx(1)
+    assert 0.05 <= free.parameters["delta"] < 0.9
+    assert free.diagnostics.log_likelihood > usual.diagnostics.log_likelihood + 0.5
+    assert (usual.model, free.model) == ("APARCH(1,1,1)", "APARCH(1,1,1), free power")
+
+
+def test_a_free_power_above_one_changes_nothing(asymmetric, aparch) -> None:
+    fit = APARCHModel(free_power=True).fit(asymmetric)
+    assert aparch.parameters["delta"] > 1.1
+    assert fit.diagnostics.log_likelihood == pytest.approx(
+        aparch.diagnostics.log_likelihood, abs=0.1
+    )
+    assert fit.forecast(1).variance.iloc[0] == pytest.approx(
+        aparch.forecast(1).variance.iloc[0], rel=0.01
+    )
+
+
+def test_a_start_that_arch_refuses_is_not_a_search(
+    monkeypatch: pytest.MonkeyPatch, simulated
+) -> None:
+    """``arch`` then starts from its own point, which would count the same search twice."""
+    expected = GARCHModel().fit(simulated).diagnostics
+    impossible = (0.60, 0.0, 0.60, 2.0)  # a persistence of 1.2
+    monkeypatch.setitem(_STARTS, "garch", (*_STARTS["garch"], impossible))
+    assert GARCHModel().fit(simulated).diagnostics == expected
 
 
 def calm(seed: int, count: int = 1000) -> pd.Series:

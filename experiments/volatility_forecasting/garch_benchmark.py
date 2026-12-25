@@ -564,7 +564,7 @@ def software() -> str:
 
 def compare_all(runs: list[tuple[Asset, bool]]) -> list[tuple[pd.DataFrame, list[str]]]:
     """Run :func:`compare` in parallel. A run that fails has an empty table."""
-    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in 10 to 30 minutes", flush=True)
+    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in about 45 minutes", flush=True)
     began, outcomes = time.perf_counter(), {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as pool:
         tasks = {pool.submit(compare, *run): place for place, run in enumerate(runs)}

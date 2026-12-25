@@ -60,7 +60,8 @@ that say when they cannot answer.
   log-likelihood of an APARCH was 396 too low. `diagnostics` now says how many searches converged, how
   many agree, and whether the estimate is a local maximum. Nothing proves that it is the global one.
 - The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
-  The power is now 1 or more.
+  The power is now 1 or more by default. `APARCHModel(free_power=True)` gives back the powers of 0.2.0,
+  from 0.05 to 4.
 - Daily bars of futures that are dated by the time when their session opens, the evening before, get
   the right session. Until now, they had the one before, so `as_of` showed them up to 23 hours too
   early.
@@ -76,8 +77,9 @@ change:
 
 - The estimates of the GARCH models can change, because the optimiser works in another unit and searches
   from several points. Most of them hardly move, and a few change a lot. The forecasts are not better on
-  average. An estimation takes about four times longer, and six times for an APARCH.
-- An APARCH whose most likely power is below 1 now has a power of 1, and a lower likelihood.
+  average. An estimation takes about four times longer, and five times for an APARCH.
+- An APARCH whose most likely power is below 1 now has a power of 1, and a lower likelihood. Use
+  `APARCHModel(free_power=True)` for the powers that 0.2.0 allowed.
 - `diagnostics.log_likelihood` of a GARCH fit is now the log-likelihood of the decimal returns. It was
   the one of the returns in percent.
 - On the calendars `24/7` and `24/5`, daily bars dated at midnight give a warning without `stamped`,
