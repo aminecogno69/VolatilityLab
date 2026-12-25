@@ -46,6 +46,16 @@ def test_old_sessions_are_known() -> None:
     assert len(days) == 3
 
 
+@pytest.mark.parametrize(
+    ("name", "first"), [("XTKS", 1997), ("XBOM", 1997), ("XSAU", 2021), ("AIXK", 2017)]
+)
+def test_a_market_known_from_a_later_year_has_no_session_before(name: str, first: int) -> None:
+    calendar = TradingCalendar(name)
+    sessions = calendar.sessions(pd.Timestamp("1990-01-01"), pd.Timestamp("2022-12-31"))
+    assert sessions[0].year == first
+    assert calendar.sessions(pd.Timestamp("1990-01-01"), pd.Timestamp("1990-12-31")).empty
+
+
 def test_unknown_calendar() -> None:
     with pytest.raises(DataError, match="unknown calendar"):
         TradingCalendar("NOPE")

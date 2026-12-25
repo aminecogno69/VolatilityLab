@@ -23,13 +23,16 @@ def _load(name: str, start_year: int) -> Any:
         raise DataError(
             f"unknown calendar {name!r}, use a code such as 'XNYS' or {CONTINUOUS!r}"
         ) from error
+    except ValueError:  # the sessions of some markets are only known from a later date
+        return xcals.get_calendar(name, start=xcals.get_calendar(name).bound_min())
 
 
 @dataclass(frozen=True, slots=True)
 class TradingCalendar:
     """Sessions of one market, named by its ISO 10383 code or ``24/7``.
 
-    A session is identified by a naive midnight timestamp, as in pandas.
+    A session is identified by a naive midnight timestamp, as in pandas. The sessions of some
+    markets are only known from a year on, such as 1997 for Tokyo: before, there are none.
     """
 
     name: str

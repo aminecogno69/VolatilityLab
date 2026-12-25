@@ -109,7 +109,7 @@ def test_the_forecasters_are_equally_good(script: ModuleType) -> None:
 @pytest.mark.skipif(not (ROOT / "docs").exists(), reason="needs the docs")
 def test_the_page_gives_the_results_of_the_simulations(script: ModuleType) -> None:
     page = (ROOT / "docs/accuracy-tests.md").read_text(encoding="utf-8")
-    _, day, month, agree, _, _, _, lengths, real, power, lost = tables(page)
+    _, day, month, agree, _, _, _, _, lengths, real, power, lost = tables(page)
 
     def share(text: str) -> float:
         return float(text.strip("%")) / 100

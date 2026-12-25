@@ -835,6 +835,14 @@ def test_high_persistence_warns(monkeypatch: pytest.MonkeyPatch, simulated) -> N
     assert len(caught) == 1
 
 
+def test_apply_annualises_with_the_new_returns(simulated) -> None:
+    earlier, later = simulated.iloc[:500].copy(), simulated.iloc[:600].copy()
+    earlier.attrs["periods_per_year"], later.attrs["periods_per_year"] = 365, 252
+    fit = GARCHModel().fit(earlier)
+    assert fit.forecast(1).periods_per_year == 365
+    assert fit.apply(later).forecast(1).periods_per_year == 252
+
+
 def test_annualising_unknown_returns_needs_a_factor(garch) -> None:
     forecast = garch.forecast(2)
     with pytest.raises(ModelError, match="periods_per_year"):

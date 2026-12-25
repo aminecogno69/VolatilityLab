@@ -69,8 +69,8 @@ EWMA(0.94) -8.1286 1.675e-08         0.0634          0.0800
 
 Between two estimations, the forecasts of the first and of the middle dates are made with and without
 the later returns. A model that gives two different answers is refused, and so is a model that gives a
-negative or missing variance. A warning that comes back at many estimations is shown once per model,
-with a count.
+negative or missing variance. When the estimations of a model give warnings, only the first one is shown, with
+the number of estimations that gave one.
 
 `forecasts.variance` holds the variance of each model at each date and step. `result.forecasts` and
 `result.realized` hold the values behind the scores.

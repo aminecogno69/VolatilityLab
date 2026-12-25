@@ -200,7 +200,7 @@ class IntradayData:
         opens, closes = nanoseconds(hours["open"]), nanoseconds(hours["close"])
         covered = (opens >= places.starts[0]) & (closes <= places.ends[finished].max(initial=0))
         priced = bars[PRICES].notna().all(axis=1).to_numpy()
-        longer = covered & _longer(places, stamps, width.value, len(hours))
+        longer = covered & _longer(places, stamps, width.value, closes - opens)
         covered &= ~longer
         kept = inside & covered[session] & priced
         if not kept.any():
@@ -441,19 +441,22 @@ def _placed(stamps: Integers, width: int, side: Side, hours: pd.DataFrame) -> _P
     )
 
 
-def _longer(places: _Places, stamps: Integers, width: int, count: int) -> Booleans:
+def _longer(places: _Places, stamps: Integers, width: int, lengths: Integers) -> Booleans:
     """Sessions whose bars last longer than ``width``: longer steps separate all of them.
 
-    Bars that are rare are also far from each other, but they do not follow a longer step.
+    Bars that are rare are also far from each other, but they do not follow a longer step. With
+    only a few bars, the steps must also cover the whole session, whose ``lengths`` are given.
     """
     session, inside = places.session, places.inside
     follows = inside[1:] & inside[:-1] & (session[1:] == session[:-1])
     ranks, gaps = session[1:][follows], np.diff(stamps)[follows]
-    found = np.zeros(count, dtype=np.bool_)
+    found = np.zeros(len(lengths), dtype=np.bool_)
     if len(ranks):
         firsts = np.flatnonzero(np.append(True, ranks[1:] != ranks[:-1]))
-        enough = np.diff(np.append(firsts, len(ranks))) >= FEWEST_GAPS
-        found[ranks[firsts]] = enough & (np.gcd.reduceat(gaps, firsts) > width)
+        numbers_of_gaps = np.diff(np.append(firsts, len(ranks)))
+        steps = np.gcd.reduceat(gaps, firsts)
+        covering = (numbers_of_gaps > 1) & ((numbers_of_gaps + 1) * steps >= lengths[ranks[firsts]])
+        found[ranks[firsts]] = ((numbers_of_gaps >= FEWEST_GAPS) | covering) & (steps > width)
     return found
 
 

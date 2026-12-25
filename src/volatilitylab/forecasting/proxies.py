@@ -7,6 +7,8 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
+from volatilitylab.core.errors import ModelError
+from volatilitylab.core.measures import check_dates
 from volatilitylab.core.timestamps import duration_text, ensure_duration
 from volatilitylab.market_data.data import MarketData
 from volatilitylab.market_data.intraday import IntradayData
@@ -50,8 +52,13 @@ def rescaled(proxy: pd.Series, returns: pd.Series) -> pd.Series:
     """Multiply a proxy so that its mean equals the mean squared return.
 
     It removes a constant bias, as Hansen and Lunde (2005) do for intraday data. The factor
-    uses every date, and is part of the new name. To compare forecasts, ``rescale=True`` in
-    :meth:`RollingForecasts.evaluate` only uses the dates before each forecast.
+    uses every date that has both, and is part of the new name. To compare forecasts,
+    ``rescale=True`` in :meth:`RollingForecasts.evaluate` only uses the dates before each forecast.
     """
-    factor = float((returns**2).mean() / proxy.mean())
+    check_dates(proxy, returns.index)
+    both = pd.concat([returns**2, proxy], axis=1, join="inner").dropna()
+    if both.empty:
+        raise ModelError(f"{proxy.name} and the returns have no date in common")
+    squares, values = both.mean()
+    factor = float(squares / values)
     return (proxy * factor).rename(f"{proxy.name}, multiplied by {factor:.3f}")
