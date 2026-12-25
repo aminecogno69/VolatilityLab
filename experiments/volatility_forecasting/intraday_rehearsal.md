@@ -74,6 +74,8 @@ not the final one, so the rehearsal will be run again with it. **All 21 checks p
 - The faults were chosen to be hard: three of the five currencies have a wrong price. So a real gain is mostly
   hidden, as section 7 of the protocol says.
 - The numbers of these archives are invented and say nothing about a market.
+- macOS starts the workers of a parallel run in another way than Linux. A study of 9 small assets, run in both
+  ways on Linux, writes the same files to the byte. Nothing was run on a Mac.
 
 ### A defect that the rehearsal found
 
@@ -97,9 +99,14 @@ any fault.
 | No gain, 6 degrees | 8% | 0% |
 | No gain, 4 degrees | 10% | 0% |
 
-`intraday_negative_forecasts.py`, on the branch below, prints these numbers. The defect hides real gains, and it can also create a false one against this reference. The other reference,
-GARCH(1,1), does not have it, and a gain needs both. At 5 and 21 sessions, one step among others has little
-weight.
+`intraday_negative_forecasts.py`, on the branch below, prints these numbers. The defect hides real gains, and it
+can also create a false one against this reference. The other reference, GARCH(1,1), does not have it, and a
+gain needs both. At 5 and 21 sessions, one step among others has little weight.
+
+In the first world, the whole study was run again with the rule proposed, on the same archives. One conclusion
+out of nine changes: equities, one session ahead, go from "not established" to "improves, robust". Their mean
+gap with the daily HAR is -0.110. With GARCH(1,1), it goes from -0.090 to -0.092. In the second world, no
+forecast decides alone for the equities, and the study was not run again there.
 
 **The frozen protocol was not changed.** A rule is proposed on the branch
 [intraday-protocol-proposal](https://github.com/aminecogno69/VolatilityLab/tree/intraday-protocol-proposal): a
