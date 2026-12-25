@@ -55,6 +55,14 @@ and with `gamma = 0` as well it is a GARCH. As for EGARCH, one step is analytic 
 are simulated. Persistence is the mean of `alpha * (|z| - gamma * z)^delta + beta`, where `z` is a
 shock of variance 1.
 
+`delta` is between 1 and 4. The authors of the model
+([Ding, Granger and Engle, 1993](https://doi.org/10.1016/0927-5398%2893%2990006-D))
+and the `arch` library also allow a power below 1. We leave it out because the search is then no longer
+reliable: `|shock|^delta` has an infinite slope where the mean equals a return, so the likelihood has a
+peak at almost every return, and rounding decides which one is found. The limit has a cost. When the most
+likely power is below 1, the estimate has `delta = 1` and a lower likelihood than an APARCH without the
+limit.
+
 ## Student t shocks
 
 `distribution="t"` gives any of these models shocks that follow a Student t distribution, where extreme
@@ -96,26 +104,26 @@ volatility of the returns: 0.0099
 0.88 0.0099
 ```
 
-`uv run experiments/volatility_forecasting/unexpected_shocks.py` compares, in one or two minutes, the three
-versions of a GARCH(1,1) on invented markets, where the best possible forecast is known. Each number is the QLIKE lost against this
-forecast one day ahead, and its standard error, over 200 markets. The models are estimated on 1,000 or
-3,000 returns. Jumps are normal shocks, five times larger on 2% of the days. Rare jumps are fifteen
-times larger, on one day in 1,000.
+`uv run experiments/volatility_forecasting/unexpected_shocks.py` compares, in about seven minutes, the
+three versions of a GARCH(1,1) on invented markets, where the best possible forecast is known. Each number is
+the QLIKE lost against this forecast one day ahead, and its standard error, over 200 markets. The models are
+estimated on 1,000 or 3,000 returns. Jumps are normal shocks, five times larger on 2% of the days. Rare jumps
+are fifteen times larger, on one day in 1,000.
 
 | True shocks          | Returns | Normal          | Student t       | Student t, matched |
 | -------------------- | ------- | --------------- | --------------- | ------------------ |
 | Normal               | 1,000   | 0.0046 ± 0.0004 | 0.0046 ± 0.0004 | 0.0046 ± 0.0004    |
 | Normal               | 3,000   | 0.0010 ± 0.0001 | 0.0010 ± 0.0001 | 0.0010 ± 0.0001    |
-| Student t, 5 degrees | 1,000   | 0.0097 ± 0.0007 | 0.0072 ± 0.0006 | 0.0076 ± 0.0006    |
+| Student t, 5 degrees | 1,000   | 0.0102 ± 0.0009 | 0.0072 ± 0.0006 | 0.0076 ± 0.0006    |
 | Student t, 5 degrees | 3,000   | 0.0037 ± 0.0004 | 0.0024 ± 0.0002 | 0.0026 ± 0.0002    |
-| Student t, 3 degrees | 1,000   | 0.0434 ± 0.0096 | 0.0151 ± 0.0013 | 0.0200 ± 0.0019    |
-| Student t, 3 degrees | 3,000   | 0.0228 ± 0.0033 | 0.0060 ± 0.0004 | 0.0131 ± 0.0020    |
+| Student t, 3 degrees | 1,000   | 0.0444 ± 0.0097 | 0.0143 ± 0.0010 | 0.0191 ± 0.0016    |
+| Student t, 3 degrees | 3,000   | 0.0220 ± 0.0032 | 0.0060 ± 0.0004 | 0.0133 ± 0.0020    |
 | Laplace              | 1,000   | 0.0101 ± 0.0013 | 0.0176 ± 0.0012 | 0.0079 ± 0.0007    |
 | Laplace              | 3,000   | 0.0027 ± 0.0002 | 0.0131 ± 0.0007 | 0.0024 ± 0.0002    |
-| Jumps                | 1,000   | 0.0271 ± 0.0022 | 0.0173 ± 0.0012 | 0.0143 ± 0.0012    |
+| Jumps                | 1,000   | 0.0314 ± 0.0050 | 0.0173 ± 0.0012 | 0.0143 ± 0.0012    |
 | Jumps                | 3,000   | 0.0090 ± 0.0010 | 0.0116 ± 0.0006 | 0.0038 ± 0.0003    |
 | Rare jumps           | 1,000   | 0.0342 ± 0.0030 | 0.0200 ± 0.0011 | 0.0267 ± 0.0022    |
-| Rare jumps           | 3,000   | 0.0228 ± 0.0018 | 0.0150 ± 0.0005 | 0.0162 ± 0.0016    |
+| Rare jumps           | 3,000   | 0.0224 ± 0.0018 | 0.0150 ± 0.0005 | 0.0162 ± 0.0016    |
 | Larger losses        | 1,000   | 0.0076 ± 0.0008 | 0.0066 ± 0.0006 | 0.0065 ± 0.0006    |
 | Larger losses        | 3,000   | 0.0021 ± 0.0002 | 0.0019 ± 0.0001 | 0.0019 ± 0.0001    |
 
@@ -136,11 +144,10 @@ times larger, on one day in 1,000.
 Real shocks never follow one of these distributions exactly, so compare the versions on your own returns
 with [`walk_forward`](comparison.md).
 
-With very extreme returns and normal shocks, the search for the most likely parameters can also stop far
-from the best ones. It happened on 3 of 200 markets with Student t shocks of 3 degrees and 3,000 returns,
-and on none of these when the model had Student t shocks. The estimate can then change with the number of
-processor threads. The table was made with `OPENBLAS_NUM_THREADS=1`. With four threads, only the row with
-3 degrees of freedom and 3,000 returns moves, by less than one standard error.
+The table was made with `OPENBLAS_NUM_THREADS=1`. With four threads, only the row with 3 degrees of freedom
+and 3,000 returns moves, by less than one standard error. It comes from one market with normal shocks, where
+one return is 37 standard deviations away: the searches stop before the end, and rounding decides where. `fit`
+then warns that nothing confirms the estimate. See [Several searches](#several-searches).
 
 ## HAR
 
@@ -269,7 +276,7 @@ Name: factor, dtype: float64
   on the squared returns, brings the forecasts back to their level after the trees.
 
 A model with the right formula does better. `uv run experiments/volatility_forecasting/known_trees.py`
-invents 200 markets like this one in one or two minutes. It gives the QLIKE that each model loses against
+invents 200 markets like this one in two or three minutes. It gives the QLIKE that each model loses against
 the best possible forecast of the next day, with its standard error, and the share of the loss of the GARCH
 model that the two others remove:
 
@@ -318,11 +325,57 @@ answer. An estimate is refused when:
 - a constant variance is more likely;
 - the errors of an EGARCH still grow.
 
-The search then starts again from another point. If the second estimate is refused too, `fit` raises
-`ConvergenceError`. This is rare, and more frequent on short or calm samples.
+When every search is refused, `fit` raises `ConvergenceError`. This is rare, and more frequent on short
+or calm samples.
 
-The likelihood can also have several peaks. The search stops at the first usable one, which is not
-always the highest.
+### Several searches
+
+The likelihood can have several peaks, above all when volatility hardly moves. One search can then end on
+a low one, and the next estimate of a rolling window on a high one. So `fit` searches from the start that
+`arch` proposes, then from two other points, or three for an APARCH. It keeps the estimate with the
+highest likelihood on the returns that you gave to `fit`. Nothing else chooses: neither later returns nor
+the quality of a forecast. Between log-likelihoods closer than 0.1, the first search wins, so that
+rounding does not choose. A last search then starts beside this estimate, and goes on if it finds better.
+
+`diagnostics` tells apart three things that are easy to confuse:
+
+- **The search converged.** `searches` counts those that did, with a usable estimate.
+- **The estimate is a local maximum.** `local_maximum` is true when the last search found nothing better
+  beside it. This is a numerical check, not a proof.
+- **It is the best estimate found.** `agreeing` counts the searches that ended within 0.1 of it. When
+  only one did, the other searches ended lower, and one more could end higher.
+
+**None of them proves that the estimate is the global maximum.** We compared it with the best of about
+ten searches, on invented markets of 1,000 returns where the true variance is known:
+
+| Model            | One search too low | `fit` too low | Largest gap, one search | Largest gap, `fit` | Time of `fit` |
+| ---------------- | ------------------ | ------------- | ----------------------- | ------------------ | ------------- |
+| GARCH(1,1)       | 1.8%               | 0.7%          | 4.1                     | 2.4                | 4 times       |
+| GARCH(1,1)-t     | 0.7%               | 0.4%          | 4.9                     | 1.3                | 4 times       |
+| GJR-GARCH(1,1,1) | 3.6%               | 1.1%          | 26.7                    | 2.4                | 4 times       |
+| EGARCH(1,1,1)    | 4.6%               | 1.4%          | 14.1                    | 5.9                | 4 times       |
+| APARCH(1,1,1)    | 4.6%               | 0.7%          | 27.6                    | 2.2                | 5.5 times     |
+
+An estimate is too low when its log-likelihood is more than 1 below the best one found. Each line comes from
+280 samples, and the time is the one of a single search multiplied by this number.
+
+- **More likely is not more accurate.** On these markets, the forecasts of `fit` are not closer to the
+  true variance than those of a single search: the QLIKE lost goes from 0.0185 to 0.0199 with an APARCH, and
+  changes by 0.0007 or less with the others. The search follows the likelihood because it is the definition
+  of the estimate, not because it forecasts better.
+- **What remains comes mostly from markets that hardly react.** When the `alpha` of the market is
+  0.01 or 0, the likelihood is almost flat, and 8 of the 12 estimates of `fit` that are too low come
+  from there. None comes from the markets that react like stocks.
+- **It takes more time**: about four times longer, and five to six times for an APARCH. A larger
+  `refit_every` makes fewer estimations.
+- **Another computer can still give another estimate.** On 525 other samples, we changed the number of
+  threads and the kind of processor. A forecast of one day moved by more than 1% on 15 samples with a single
+  search, and on 1 with `fit`, by 14%.
+
+`uv run experiments/volatility_forecasting/likelihood_peaks.py` prints these results in about two
+minutes on four cores.
+
+### Limits
 
 Keep normal shocks for an EGARCH beyond one step. With Student t shocks its returns
 [have no moments](https://www.eco.uc3m.es/temp/Harvey.pdf), so the variance to forecast is infinite.

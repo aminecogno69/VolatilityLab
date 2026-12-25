@@ -25,7 +25,14 @@ from volatilitylab.volatility import (
     GJRGARCHModel,
     HistoricalVolatility,
 )
-from volatilitylab.volatility.garch import _error_growth, _second_start, _Specification
+from volatilitylab.volatility.garch import (
+    _FADING,
+    _STARTS,
+    _error_growth,
+    _most_likely,
+    _Specification,
+    _start,
+)
 
 MODELS = [
     HistoricalVolatility(),
@@ -414,7 +421,7 @@ def test_bad_configuration(build) -> None:
         ({"loglikelihood": math.nan}, "constant variance"),
     ],
 )
-def test_two_unusable_estimates_are_an_error(
+def test_no_usable_estimate_is_an_error(
     change: dict, message: str, monkeypatch: pytest.MonkeyPatch, simulated
 ) -> None:
     usable = {"convergence_flag": 0, "params": {"omega": 1.0}, "loglikelihood": 0.0}
@@ -428,8 +435,8 @@ def test_two_unusable_estimates_are_an_error(
     monkeypatch.setattr("volatilitylab.volatility.garch.arch_model", lambda *a, **k: model)
     with pytest.raises(ConvergenceError, match=message):
         GARCHModel().fit(simulated)
-    assert len(starts) == 2
     assert starts[0] is None
+    assert len(starts) == 1 + len(_STARTS["garch"]) + 1  # the last resort comes after the others
 
 
 UNITS = [
@@ -543,17 +550,121 @@ def test_normal_shocks_already_match_the_variance(unexpected) -> None:
 @pytest.mark.parametrize("distribution", ["normal", "t"])
 @pytest.mark.parametrize(
     ("kind", "lags"),
-    [("garch", (1, 0, 0)), ("garch", (2, 1, 2)), ("egarch", (2, 1, 2)), ("aparch", (2, 1, 2))],
+    [
+        ("garch", (1, 0, 0)),
+        ("garch", (1, 0, 1)),
+        ("garch", (2, 1, 2)),
+        ("egarch", (2, 1, 2)),
+        ("aparch", (1, 0, 1)),
+        ("aparch", (2, 1, 2)),
+    ],
 )
-def test_arch_accepts_the_second_start(kind, lags, distribution, mean, simulated) -> None:
+def test_arch_accepts_every_start(kind, lags, distribution, mean, simulated) -> None:
     specification = _Specification("model", kind, lags, mean, distribution, scale=100.0)
-    start = _second_start(specification, 0.0)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        warnings.simplefilter("error", StartingValueWarning)
-        model = specification.on(simulated.iloc[:500])
-        result = model.fit(disp="off", starting_values=start, options={"maxiter": 1})
-    assert len(result.params) == len(start)
+    model = specification.on(simulated.iloc[:100])
+    for point in (*_STARTS[kind], _FADING):
+        start = _start(specification, 0.0, point)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            warnings.simplefilter("error", StartingValueWarning)
+            result = model.fit(disp="off", starting_values=start, options={"maxiter": 1})
+        assert len(result.params) == len(start)
+
+
+def ending(*likelihoods: float) -> SimpleNamespace:
+    """A model whose searches end one after the other on these log-likelihoods. NaN is unusable."""
+    left = list(likelihoods)
+
+    def fit(**options) -> SimpleNamespace:
+        value = left.pop(0)
+        parameters = pd.Series([0.0, 1.0, 0.1, 0.8], ["mu", "omega", "alpha[1]", "beta[1]"])
+        return SimpleNamespace(convergence_flag=0, params=parameters, loglikelihood=value)
+
+    return SimpleNamespace(fit=fit)
+
+
+@pytest.mark.parametrize(
+    ("likelihoods", "expected"),
+    [
+        # The three searches, then the one that starts beside the best estimate.
+        ((10.0, 30.0, 20.0, 30.0), (30.0, 3, 1, True)),
+        ((29.95, 30.0, 10.0, 29.0), (29.95, 3, 2, True)),  # as likely: the first one is kept
+        ((math.nan, 10.0, math.nan, math.nan), (10.0, 1, 1, False)),  # nothing confirms it
+        ((10.0, 10.0, 10.0, 12.0, 12.0), (12.0, 4, 1, True)),  # the last search still climbed
+        ((10.0, 10.0, 10.0, 12.0, 14.0, 16.0), (16.0, 6, 1, False)),
+        ((math.nan, math.nan, math.nan, 10.0, 10.0), (10.0, 1, 1, True)),  # the last resort
+    ],
+)
+def test_the_most_likely_estimate_is_kept(likelihoods, expected) -> None:
+    specification = _Specification("model", "garch", (1, 0, 1), "constant", "normal")
+    result, *others = _most_likely(ending(*likelihoods), specification, 0.0, 10)
+    assert (result.loglikelihood, *others) == expected
+
+
+def test_an_estimate_that_nothing_confirms_gives_a_warning(
+    monkeypatch: pytest.MonkeyPatch, simulated
+) -> None:
+    monkeypatch.setattr("volatilitylab.volatility.garch.CONFIRMATIONS", 0)
+    with pytest.warns(ModelWarning, match="did not confirm"):
+        fit = GARCHModel().fit(simulated)
+    assert not fit.diagnostics.local_maximum
+
+
+def moving(seed: int, reaction: tuple[float, float, float], degrees: int) -> pd.Series:
+    """Returns of a GJR-GARCH with these alpha, gamma and beta, and Student t shocks."""
+    (alpha, gamma, beta), rng = reaction, np.random.default_rng(seed)
+    shocks = rng.standard_t(degrees, 1500) * math.sqrt((degrees - 2) / degrees)
+    variance, values = 1.0, np.empty(1500)
+    for step, shock in enumerate(shocks):
+        values[step] = math.sqrt(variance) * shock
+        variance = 1 - alpha - gamma / 2 - beta + beta * variance
+        variance += (alpha + gamma * (shock < 0)) * values[step] ** 2
+    return pd.Series(values[500:] / 100, pd.bdate_range("2015-01-01", periods=1000))
+
+
+@pytest.mark.parametrize(
+    ("model", "seed", "best"),
+    [
+        (GARCHModel(), 36, 3151.79),
+        (GJRGARCHModel(), 58, 3130.06),
+        (EGARCHModel(), 13, 3062.14),
+        (APARCHModel(), 19, 3021.79),
+    ],
+    ids=str,
+)
+def test_the_first_peak_is_not_always_the_estimate(model, seed: int, best: float) -> None:
+    """The first search ends 2, 6, 17 and 17 below ``best``, the highest log-likelihood known."""
+    fit = model.fit(moving(seed, (0.01, 0.0, 0.985), 5))
+    assert fit.diagnostics.log_likelihood == pytest.approx(best, abs=0.1)
+    assert fit.diagnostics.agreeing < fit.diagnostics.searches
+    assert fit.diagnostics.local_maximum
+
+
+@pytest.mark.parametrize(
+    ("model", "seed"),
+    [
+        (GARCHModel(), 36),
+        (GJRGARCHModel(), 58),
+        (EGARCHModel(), 13),
+        (APARCHModel(), 14),
+        (APARCHModel(), 19),
+    ],
+    ids=str,
+)
+def test_rounding_does_not_move_the_forecast(model, seed: int) -> None:
+    """Another processor changes the last digits. With a power below 1, APARCH moved by 10%."""
+    returns = moving(seed, (0.01, 0.0, 0.985), 5)
+    forecast = model.fit(returns).forecast(1).variance.iloc[0]
+    for draw in range(3):
+        noise = np.random.default_rng(draw).normal(scale=1e-14, size=len(returns))
+        other = model.fit(returns * (1 + noise)).forecast(1).variance.iloc[0]
+        assert other == pytest.approx(forecast, rel=0.01)
+
+
+def test_the_power_of_aparch_is_one_or_more() -> None:
+    """A lower power would be more likely here, but the likelihood then has many peaks."""
+    fit = APARCHModel().fit(moving(26, (0.01, 0.0, 0.985), 5))
+    assert fit.parameters["delta"] > 1 - 1e-6
 
 
 def calm(seed: int, count: int = 1000) -> pd.Series:
