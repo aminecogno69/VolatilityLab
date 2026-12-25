@@ -61,6 +61,8 @@ that say when they cannot answer.
   many agree, and whether a last search came back to the estimate. Nothing proves that it is the global
   maximum. After an extreme day, the estimate can still be poor: the page about the models says how to
   see it.
+- The published results of the GARCH benchmark come from these new estimates. GJR-GARCH keeps the same
+  gains on stocks. On Japanese stocks, one session ahead, EGARCH loses its gain and APARCH gets one.
 - The estimate of an APARCH depended on rounding, and so on the processor, when its power was below 1.
   The power is now 1 or more by default. `APARCHModel(free_power=True)` gives back the powers of 0.2.0,
   from 0.05 to 4.
@@ -109,7 +111,10 @@ change:
 - Models and evaluations pickled by 0.2.0 fail or lack values in 0.3.0: make them again. Snapshots keep
   working.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
-  The results of the other assets do not change.
+  Removing it changes no score and no p-value of the other assets.
+- The new estimates of the GARCH models do change results of this benchmark. For the six assets that
+  remain, 18 of the 1,800 comparisons with GARCH(1,1) have another conclusion at 5% than in 0.2.0, and 7
+  of them are on the whole period.
 
 ## 0.2.0 (2026-12-22)
 

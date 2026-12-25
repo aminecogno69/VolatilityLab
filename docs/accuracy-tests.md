@@ -91,7 +91,7 @@ and the self-normalized statistic is the one of
 
 - **One loss per day.** Each forecast shares its loss between the days that it covers. With QLIKE and the
   squared error, the sum of the gaps stays exactly the same, but the overlap of the horizons disappears.
-  [Britten-Jones, Neuberger and Nolte (2011)](https://wrap.warwick.ac.uk/2935/) do the same with
+  [Britten-Jones, Neuberger and Nolte (2011)](https://doi.org/10.1111/j.1468-5957.2011.02244.x) do the same with
   regressions. Without this change, the test finds a false gap in more than 25% of cases for 21 days, with
   extreme returns and a model that is too low.
 - **Longer blocks.** They have `3 * n ** 0.5` days instead of half of that, for the reasons given
@@ -260,9 +260,9 @@ better model of each pair is made worse, on 1,000 markets together, until both h
 becomes too low, too high, or closer to the usual level of the market. The horizons are 1 and 21 days, and the
 surprises are moderate. Each line covers 21 to 23 pairs, and the worst one is the pair with the most false gaps.
 The first columns count the markets where the three tests agree on a false gap. The last ones give the share of
-false gaps among the markets where `compare` gives an answer:
+false gaps among the markets where `compare` gives an answer, for all the pairs together and for the worst one:
 
-| Market, forecasts           | Three tests, mean | Three tests, worst | Answered | Among the answers, mean | Among the answers, worst |
+| Market, forecasts           | Three tests, mean | Three tests, worst | Answered | Among the answers, all  | Among the answers, worst |
 | --------------------------- | ----------------- | ------------------ | -------- | ----------------------- | ------------------------ |
 | One level, 1,000            | 11.7%             | 26.7%              | 37.2%    | 21.9%                   | 51.3%                    |
 | One level, 2,000            | 12.0%             | 28.0%              | 58.0%    | 18.2%                   | 37.4%                    |

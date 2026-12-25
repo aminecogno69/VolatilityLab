@@ -216,12 +216,13 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** {software}.
 
-Two things changed after earlier runs on the open data. The limits of the EGARCH search were chosen
-because it had no usable estimate for US stocks from 1990 to 1994. The estimation now searches from
-several points, because one search could end on a poor estimate. The power of an APARCH is now 1 or
-more, because rounding could choose a lower one. The points were chosen by the likelihood on
-invented markets and on bitcoin, never by a score of this benchmark. The other settings were not
-tuned.
+The estimation changed after earlier runs on the open data. The limits of the EGARCH search were
+chosen because it had no usable estimate for US stocks from 1990 to 1994. The returns are now
+divided by their standard deviation, because the estimates depended on their unit. The estimation
+now searches from several points, because one search could end on a poor estimate. The power of an
+APARCH is now 1 or more, because rounding could choose a lower one. The points were chosen by the
+likelihood on invented markets and on bitcoin, never by a score of this benchmark. The other
+settings were not tuned.
 
 ## Summary
 
@@ -568,7 +569,7 @@ def software() -> str:
 
 def compare_all(runs: list[tuple[Asset, bool]]) -> list[tuple[pd.DataFrame, list[str]]]:
     """Run :func:`compare` in parallel. A run that fails has an empty table."""
-    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in about 45 minutes", flush=True)
+    print(f"Comparing {len(MODELS)} models in {len(runs)} runs, in about 15 minutes", flush=True)
     began, outcomes = time.perf_counter(), {}
     with ProcessPoolExecutor(max(1, (os.cpu_count() or 2) - 1)) as pool:
         tasks = {pool.submit(compare, *run): place for place, run in enumerate(runs)}
