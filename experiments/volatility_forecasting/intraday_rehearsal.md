@@ -6,8 +6,10 @@ This page changes, unlike [the protocol](intraday_protocol.md). It holds no rule
 
 | Date | SHA-256 of `intraday_protocol.md` | State |
 | --- | --- | --- |
-| 2026-12-25 | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` | **Frozen, the one to use** |
-| 2026-12-24 | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` | Frozen, replaced: three wrong figures about bitcoin. Kept in [intraday_protocol_2026-12-24.md](intraday_protocol_2026-12-24.md) |
+| **Version 3**, 2026-12-25 | `7ea74bc0d640615f7f9b5dbcde59733340b34682c8735d207fb63dea2fa3966e` | **Frozen, the one to use** |
+| Version 2, 2026-12-25 | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` | Frozen, replaced: two rules changed, for the reasons of section 10 of version 3. Kept in [intraday_protocol_2026-12-25.md](intraday_protocol_2026-12-25.md) |
+| Version 1, 2026-12-24 | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` | Frozen, replaced: three wrong figures about bitcoin. Kept in [intraday_protocol_2026-12-24.md](intraday_protocol_2026-12-24.md) |
+| 2026-12-25 | `4a2d49c8b3dff785352a7aac8409fcf09ee3aedc0dc79a09d6610b88bc38e65d` | Proposal of version 3, never in force, commit `2ea185c` |
 | 2026-12-23 | `bb8e2771e51d5ca5b0093b0ebc32044675e160a24dab2e86cd2784683b7c8ebb` | Draft, commit `8ac0f9c` |
 | 2026-12-23 | `0e7c58f0ec69cd1b0d53e6e1e693cae3b9ce0ae9aaa4a1efa527cbbfca94823b` | Draft, commit `6cf9d5e` |
 | 2026-12-23 | `be71771e58d7ceb1f18dca9f630135dbcd69d1626b0528f575105dd9b9889579` | Draft, commit `20080b7` |
@@ -21,23 +23,23 @@ and its SHA-256 again.
 
 ## Library
 
-**The study will use VolatilityLab 0.3.0, not released yet.** Its files are on `main`, and this branch holds them:
+**The study uses VolatilityLab 0.3.0, published on PyPI on 2026-12-25** from the tag `v0.3.0`, commit `bc5afc4`.
 
 | Library | SHA-256 of its files | State |
 | --- | --- | --- |
-| **`main` at commit `367577d`**, with pull requests 32, 33 and 35 | `7de4a52d9e811b2db216b7f1aed7866938fee9e35897551fd092bd8464134600` | **The latest one.** The whole test suite of this branch passes, 1,079 tests |
-| Pull request 33, last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | On `main` |
-| Pull request 35 at commit `09434f2` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | Library of the full rehearsal below |
+| **0.3.0 on PyPI** | `7de4a52d9e811b2db216b7f1aed7866938fee9e35897551fd092bd8464134600` | **The one to use.** Library of the rehearsal below. The same files as `main` since commit `367577d` |
+| Pull request 33, last commit `786dbf8` | `bac40a78dcc52b689ac6fbfe5f1b1f2bfb6f89bfe4377d94504699c9914bfe63` | Replaced |
+| Pull request 35 at commit `09434f2` | `c373fd93ea349fbe436613204777a2313579a56cf2cef2d27811a72448af32c8` | Replaced. Library of the rehearsal of version 2 |
 | Pull request 33 at commit `13ace07` | `d6ef4e3c259b307fca41ab93f71a864a39e75fed22dd071e061d768f00378c2b` | Replaced. Library of the first rehearsals |
 
-- The first three give the same results to the byte, on a study of 9 small invented assets. Only the line of
-  the report that names the library differs.
-- [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33) changes the estimation of `GARCH(1,1)`
+- The wheel on PyPI has the SHA-256 `29fb3ee4d907af2dc402ba2cbb856e1e6f76717b71b6bed72f757d8cda502e56`. The
+  rehearsal and the simulations of version 3 ran with a wheel built from the same commit before the release. Both
+  files are the same, byte for byte.
+- `7de4a52d...`, `bac40a78...` and `c373fd93...` give the same results to the byte, on a study of 9 small invented
+  assets. Only the line of the report that names the library differs.
+- [Pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33) changed the estimation of `GARCH(1,1)`
   and `GJR-GARCH(1,1)`: they start from several points and keep the highest likelihood. No forecast score is
-  read. **No rule, threshold, horizon or reference of the protocol changes**, and section 4 announces this
-  correction.
-- **Before the run on VOLARE**, the full rehearsal is run once more with the released files, as section 4 of the
-  protocol asks.
+  read.
 
 `run --library` asks for this SHA-256. From the root of the repository, this prints it:
 
@@ -67,103 +69,74 @@ run:
 uv run experiments/volatility_forecasting/intraday_rehearsal.py rehearse ~/volare-rehearsal
 ```
 
-### Results of 2026-12-25
+### Results with version 3 and the published library
 
-Two worlds, with the library of commit `09434f2` (third line of the table above), on four cores. **All 21
-checks pass in both worlds.**
+Three rehearsals, on four cores: `--world latent`, `--world garch --seed 1` and `--world garch`. **All 21 checks
+pass in each of them.** The first two read the same invented files as the rehearsal of version 2, so their
+conclusions can be compared. A conclusion that changed is in bold:
 
-| Class | Sessions ahead | Intraday prices help (15 minutes) | They bring nothing (13 minutes) |
-| --- | --- | --- | --- |
-| Equities | 1 | not established | not established |
-| Equities | 5 | fragile, depends on the suspect days | inference not reliable |
-| Equities | 21 | improves, robust | fragile, depends on the suspect days |
-| Exchange rates | 1 | not established | not established |
-| Exchange rates | 5 | not established | not established |
-| Exchange rates | 21 | not established | not established |
-| Commodity futures | 1 | fragile, depends on the suspect days | not established |
-| Commodity futures | 5 | fragile, depends on the suspect days | fragile, depends on the suspect days |
-| Commodity futures | 21 | fragile, depends on the suspect days | fragile, depends on the suspect days |
+| Class | Sessions ahead | Intraday prices help: version 2 | Version 3 | They bring nothing: version 2 | Version 3 |
+| --- | --- | --- | --- | --- | --- |
+| Equities | 1 | not established | **improves, robust** | not established | **fragile, depends on the suspect days** |
+| Equities | 5 | fragile, depends on the suspect days | fragile, depends on the suspect days | inference not reliable | inference not reliable |
+| Equities | 21 | improves, robust | improves, robust | fragile, depends on the suspect days | **not established** |
+| Exchange rates | 1 | not established | not established | not established | not established |
+| Exchange rates | 5 | not established | not established | not established | not established |
+| Exchange rates | 21 | not established | not established | not established | not established |
+| Commodity futures | 1 | fragile, depends on the suspect days | fragile, depends on the suspect days | not established | not established |
+| Commodity futures | 5 | fragile, depends on the suspect days | fragile, depends on the suspect days | fragile, depends on the suspect days | fragile, depends on the suspect days |
+| Commodity futures | 21 | fragile, depends on the suspect days | fragile, depends on the suspect days | fragile, depends on the suspect days | **not established** |
 
-- No gain appears where there is none, and no real gain is called a loss.
-- The first rehearsals used commit `13ace07` and the same archives. The nine conclusions are the same in both
-  worlds. The mean gaps that decide move by 0.0008 at most.
+- **Where intraday prices help, one conclusion changes.** Equities at 1 session go from "not established" to
+  "improves, robust". Their gap with the daily HAR was -9,664 with version 2, because of one forecast, and is
+  -0.103 with version 3. The other gaps of this class with the daily HAR move by 0.0005 or less.
+- **Where they bring nothing, three conclusions change, and none is a gain** before or after. All three are
+  answers of the kind "not established" or "fragile", that a small change of the gaps moves from one to the
+  other.
+- The third rehearsal uses other invented archives of the world where intraday prices bring nothing. It was not
+  run with version 2. It finds no gain: six conclusions are "not established", two are "inference not reliable"
+  and one is "fragile, depends on the suspect days".
+- The comparison at the same level refuses none of these 27 conclusions. Its effect is measured on many markets,
+  in section 7 of the protocol and in the table of shared errors below.
+- They took 22, 11 and 12 minutes.
 - The faults were chosen to be hard: three of the five currencies have a wrong price. So a real gain is mostly
   hidden, as section 7 of the protocol says.
 - The numbers of these archives are invented and say nothing about a market.
 - macOS starts the workers of a parallel run in another way than Linux. A study of 9 small assets, run in both
   ways on Linux, writes the same files to the byte. Nothing was run on a Mac.
 
-### A defect that the rehearsal found
+### Two limits of version 2, and what version 3 does
 
-**One session ahead, the comparison with the daily HAR can depend on a single forecast.** Among the equities of
-the first world, the mean gap is -9,664 instead of about -0.1. It comes from one forecast of one stock without
-any fault.
+- **One forecast could decide a whole class.** The rehearsal of version 2 found it. Among the equities of the
+  first world, one session ahead, the mean gap with the daily HAR was -9,664 instead of about -0.1, because of
+  one forecast of one stock without any fault. A HAR model expected a negative variance after an extreme day,
+  and took the lowest value of its window, which is almost zero for a squared return. In version 3, the weights
+  of a HAR model are never negative.
+- **Errors that all models share could create false gains.** The criterion `LASTING` reads the ratio of two
+  forecasts, and a shared error is not in it. If one model is also always a little lower, it wins for months, then
+  loses for months. In version 3, a gap must survive when both forecasts have the same mean level.
 
-- **Cause.** A HAR model is a regression, so it can expect a negative variance after an extreme day. HARModel
-  then takes the lowest value of its window. For a realized variance, this is a small but possible value. For
-  a squared return, it is almost zero, because some sessions close where they opened. QLIKE divides by the
-  forecast, so this day weighs millions of times more than the others.
-- **How often.** With the invented markets below, prices in cents and extreme days, 83% to 100% of the classes
-  of 40 stocks have at least one such forecast.
-- **Effect.** The test then sees almost nothing else. The table counts the markets, out of 60, where the main
-  test and the control test both find that the intraday model beats the daily HAR.
+`intraday_common_errors.py` measures the second limit, on 500 invented markets for each line. The intraday model
+beats GARCH(1,1) and is exactly as good as the daily HAR, so every gain is false. The shared error is the
+standard deviation of a logarithm:
 
-| Invented classes of 40 stocks, one session ahead | Protocol in force | With the rule proposed |
-| --- | --- | --- |
-| Real gain, shocks with 6 degrees of freedom | 17% | 97% |
-| Real gain, 4 degrees | 0% | 90% |
-| No gain, 6 degrees | 8% | 0% |
-| No gain, 4 degrees | 10% | 0% |
+| Intraday forecast | Shared error | Correlation between assets | False gain in any of the nine cells, version 2 | Version 3 |
+| --- | --- | --- | --- | --- |
+| 10% lower than the daily HAR | 0.30, halves in 277 days | 0.0 | 24.6% (20.9% to 28.6%) | 3.0% (1.7% to 4.9%) |
+| 10% lower | 0.30, halves in 277 days | 0.5 | 27.2% (23.3% to 31.3%) | 1.0% (0.3% to 2.3%) |
+| 10% lower | 0.30, halves in 277 days | 0.9 | 23.2% (19.6% to 27.2%) | 1.0% (0.3% to 2.3%) |
+| 10% lower | 0.15, halves in 277 days | 0.5 | 17.6% (14.4% to 21.2%) | 1.4% (0.6% to 2.9%) |
+| 5% lower | 0.15, halves in 277 days | 0.5 | 6.6% (4.6% to 9.1%) | 2.6% (1.4% to 4.4%) |
+| 10% lower | 0.30, halves in 69 days | 0.5 | 6.4% (4.4% to 8.9%) | 1.2% (0.4% to 2.6%) |
+| 10% lower | 0.30, halves in 23 days | 0.5 | 2.2% (1.1% to 3.9%) | 0.4% (0.0% to 1.4%) |
+| The same level | 0.30, halves in 277 days | 0.5 | 1.2% (0.4% to 2.6%) | 0.8% (0.2% to 2.0%) |
 
-`intraday_negative_forecasts.py`, on the branch below, prints these numbers. The defect hides real gains, and it
-can also create a false one against this reference. The other reference, GARCH(1,1), does not have it, and a
-gain needs both. At 5 and 21 sessions, one step among others has little weight.
+`LASTING` refuses less than 0.5% of the cells in each line. Both conditions are needed: a constant distance
+between the two forecasts, and an error that lasts for many months. How often real prices meet them is not
+known.
 
-In the first world, the whole study was run again with the rule proposed, on the same archives, with the
-library of commit `13ace07`. One conclusion
-out of nine changes: equities, one session ahead, go from "not established" to "improves, robust". Their mean
-gap with the daily HAR is -0.110. With GARCH(1,1), it goes from -0.090 to -0.092. In the second world, no
-forecast decides alone for the equities, and the study was not run again there.
-
-**The frozen protocol was not changed.** A rule is proposed on the branch
-[intraday-protocol-proposal](https://github.com/aminecogno69/VolatilityLab/tree/intraday-protocol-proposal). The
-first proposal, measured above, replaced a step of a HAR model below every value of its window by the mean of the
-window. [intraday_limits.md](intraday_limits.md) compares it with other rules, against a true variance. It leaves
-forecasts that are almost zero, so the branch now proposes weights that cannot be negative. Its owner decides,
-before any run on VOLARE.
-
-## A limit measured after the freeze
-
-**A false gain is more likely than section 7 says when all models make the same slow errors.** The criterion
-`LASTING` reads the ratio of two forecasts, and an error that both models share is not in this ratio. If one
-model is also always a little lower, it wins for months, then loses for months. A review of the library found
-this limit in `compare`, so it was measured here on the whole procedure of the study.
-
-In each line, the intraday model beats GARCH(1,1) and is exactly as good as the daily HAR, so every gain is
-false. The shared error is the standard deviation of a logarithm. There are 500 invented markets for each
-line, and `intraday_common_errors.py` prints them.
-
-| Intraday forecast | Shared error | Correlation between assets | False gain in any of the nine cells |
-| --- | --- | --- | --- |
-| 10% lower than the daily HAR | 0.30, halves in 277 days | 0 | 24.6% (20.9% to 28.6%) |
-| 10% lower | 0.30, halves in 277 days | 0.5 | **27.2% (23.3% to 31.3%)** |
-| 10% lower | 0.30, halves in 277 days | 0.9 | 23.2% (19.6% to 27.2%) |
-| 10% lower | 0.15, halves in 277 days | 0.5 | 17.6% (14.4% to 21.2%) |
-| 5% lower | 0.15, halves in 277 days | 0.5 | 6.6% (4.6% to 9.1%) |
-| 10% lower | 0.30, halves in 69 days | 0.5 | 6.4% (4.4% to 8.9%) |
-| 10% lower | 0.30, halves in 23 days | 0.5 | 2.2% (1.1% to 3.9%) |
-| The same level | 0.30, halves in 277 days | 0.5 | 1.2% (0.4% to 2.6%) |
-
-- `LASTING` refuses less than 0.5% of the cells in each line.
-- Both conditions are needed: a constant gap between the two forecasts, and an error that lasts for many
-  months. The models of the study are estimated again every 21 sessions, which limits both. How often real
-  prices meet them is not known.
-- **No rule was changed or added.** Section 9 of the protocol already says that 5% is not guaranteed, that the
-  simulations only show what was tried, and that the criteria miss some cases. The 6.4% that it gives is the
-  worst of its 60 situations, not a bound. A report on VOLARE must quote this table with it.
-- [intraday_limits.md](intraday_limits.md) goes further. With models that are really estimated, false gains stay
-  between 0.7% and 6.0%. A comparison of both forecasts at the same level brings the worst line above to about
-  1%. It is proposed on the same branch, and it is not in force.
+[intraday_limits.md](intraday_limits.md) tells how both rules were chosen, and
+[intraday_validation.md](intraday_validation.md) tries them on other invented markets.
 
 ## Commands of the real run
 
@@ -182,6 +155,7 @@ that stays doubtful.
 ```bash
 uv run experiments/volatility_forecasting/intraday_study.py run ARCHIVES --checksums fichiers.csv \
     --output PRIVATE/run --reviews reviews.csv --corrections corrections.csv --splits splits.csv \
-    --protocol PROTOCOL_SHA256 --library LIBRARY_SHA256
+    --protocol 7ea74bc0d640615f7f9b5dbcde59733340b34682c8735d207fb63dea2fa3966e \
+    --library 7de4a52d9e811b2db216b7f1aed7866938fee9e35897551fd092bd8464134600
 uv run experiments/volatility_forecasting/intraday_rehearsal.py audit PRIVATE/run
 ```

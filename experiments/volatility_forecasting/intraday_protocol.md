@@ -1,14 +1,14 @@
 # Does Intraday Information Improve Volatility Forecasting Across Asset Classes?
 
-**Proposal, not frozen. The protocol in force is the version of 2026-12-25.** No model has been run on VOLARE
-data. This proposal changes two things: the weights of every HAR model are never negative (section 4), and a
-fourth criterion compares the forecasts at the same level (section 7). Section 10 says why. The former versions
-stay as they were:
+Protocol, version 3, frozen on 2026-12-25 with the agreement of its owner. No model has been run on VOLARE data.
+Two rules change since version 2: the weights of every HAR model are never negative (section 4), and a fourth
+criterion compares the forecasts at the same level (section 7). Section 10 gives the reasons and the results
+before and after. The former versions stay as they were:
 
 | Version | SHA-256 |
 | --- | --- |
-| [2026-12-25](intraday_protocol_2026-12-25.md) | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` |
-| [2026-12-24](intraday_protocol_2026-12-24.md) | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` |
+| [Version 2, 2026-12-25](intraday_protocol_2026-12-25.md) | `9f42c246df2a6f2155863af07eeebeb4f919499b2c75ce073ce23ee7d0944523` |
+| [Version 1, 2026-12-24](intraday_protocol_2026-12-24.md) | `2aec457db947eb6778038b75ae17a66311612d05dbfe96d5a27d806f949cb711` |
 
 `intraday_study.py run` asks for the SHA-256 of this file and writes it in the report. From now on, a
 change needs a new version of this file, with the reason and the results already seen, in section 10.
@@ -211,25 +211,25 @@ it has no setting. A usual regression can give a negative weight. The model then
 almost zero variance after an extreme day, and HARModel takes the lowest value of the window instead. That is a
 usual choice for a realized variance, but the lowest squared return is almost zero, and QLIKE divides by the
 forecast: one such day then decides the comparison of a whole class. With positive weights, a forecast is a
-constant plus a weighted mean of past variances, so it is never negative. It can still be far too low when the
+constant plus a weighted sum of past variances, so it is never negative. It can still be far too low when the
 constant is zero and the day before was quiet, but this is rare (section 10). In the library, the weights of the
 model stay free: only this study changes them.
 
-**The run on VOLARE waits for a correction of the library.** On 2026-12-24, before any such run, a defect
+**The library was corrected first.** On 2026-12-24, before any run on VOLARE, a defect
 was found in its estimation of GARCH models: the search for the highest likelihood can stop on a lower
 peak. A reference that is badly estimated is easier to beat. On the invented archives, this touches 21
 of the 3,374 estimations of `GARCH(1,1)`. The correction is
 [pull request 33](https://github.com/aminecogno69/VolatilityLab/pull/33), made for all users of the library.
 With it, as it was on 2026-12-24 (commit `13ace07`), the gaps that decide move by 0.0006 at most. With a
 longer search, from seven points, they move by 0.0015 at most. No conclusion changes in either case, but
-real prices may be more sensitive, and even the correction does not guarantee the highest peak. The study
-takes the corrected library, and nothing else in this protocol changes. The simulations of section 7 do not
-estimate the models, so they stay valid.
+real prices may be more sensitive, and even the correction does not guarantee the highest peak. The
+simulations of section 7 do not estimate the models, so they do not depend on it.
 
-**One exact library.** The study uses VolatilityLab 0.3.0 with this correction. Its version number does not
-change while it is prepared, so `run` also asks for the SHA-256 of its files, and writes it in the report.
-[intraday_rehearsal.md](intraday_rehearsal.md) gives this SHA-256, with the commit. It is written there
-before the run on VOLARE, after a rehearsal on invented archives with the same files.
+**One exact library.** The study uses VolatilityLab 0.3.0 as published on PyPI on 2026-12-25, which holds this
+correction. `run` asks for the SHA-256 of its files, and writes it in the report:
+`7de4a52d9e811b2db216b7f1aed7866938fee9e35897551fd092bd8464134600`.
+[intraday_rehearsal.md](intraday_rehearsal.md) says how to compute it, and gives the rehearsal on invented
+archives with the same files.
 
 ## 5. Design
 
@@ -379,6 +379,11 @@ The report says which criterion applies. **These criteria can show that an infer
 They never prove that it is: a gap describes the period studied.** Such an answer is neither a gain,
 nor a loss, nor a sign that the models are equal.
 
+**The performance is the one of the original forecasts.** Every gap, interval and p-value of a conclusion comes
+from the forecasts as the models made them. The comparison at the same level is a control, and nobody made its
+forecasts: the number of each asset is computed on the whole sample, which no one knew at the time. So its gap
+is never quoted as a performance. The report writes both in separate tables, the original gaps first.
+
 The rules are tried in this order, and the first that applies gives the answer:
 
 | Order | Answer of one analysis | Condition |
@@ -416,24 +421,27 @@ each. [intraday_simulations.md](intraday_simulations.md) holds every table with 
 
 **A single test is not the procedure.** In each line below, the intraday model is only as good as one
 reference. The tests face this reference, for either sign, and their rates are means over the nine cells.
-The procedure is wrong when any of the nine cells is a gain. Each number is the highest of three
-correlations between assets, 0, 0.5 and 0.9, so two numbers of a line can come from different ones.
+The procedure is wrong when any of the nine cells is a gain. The last two columns are the same markets, with the
+three criteria of version 2, then with the four of version 3. Each number is the highest of three correlations
+between assets, 0, 0.5 and 0.9, so two numbers of a line can come from different ones.
 
-| Situation | Main test alone | It agrees with the two others | Procedure: false gain in any cell |
-| --- | --- | --- | --- |
-| Beats GARCH(1,1), ties with the daily HAR | 5.5% | 2.9% | 1.6% (0.7% to 3.1%) |
-| Beats the daily HAR, ties with GARCH(1,1) | 5.2% | 2.8% | 2.0% (1.0% to 3.6%) |
-| Errors halve in 139 days | 10.7% | 5.6% | 0.4% (0.0% to 1.4%), 3.2% without `LASTING` |
-| Errors halve in 277 days | 18.4% | 11.4% | 0.0% (0.0% to 0.7%), 12.2% without `LASTING` |
-| Half of the errors in 7 days, half in 277 | 10.7% | 5.8% | 5.2% (3.4% to 7.5%), 5.6% without `LASTING` |
-| Real HAR and GARCH(1,1), level of volatility that changes every 500 days | 43.5% | 39.4% | 1.0% (0.3% to 2.3%), 6.4% without `LASTING` |
-| Intraday model always 10% too low | 6.3% | 2.9% | 3.4% (2.0% to 5.4%) |
-| The same, with extreme days | 12.7% | 1.4% | 5.4% (3.6% to 7.8%) |
-| Always 27% too low, with extreme days | 14.4% | 2.0% | 6.4% (4.4% to 8.9%) |
+| Situation | Main test alone | It agrees with the two others | Procedure, three criteria | Procedure, four criteria |
+| --- | --- | --- | --- | --- |
+| Beats GARCH(1,1), ties with the daily HAR | 5.5% | 2.9% | 1.6% (0.7% to 3.1%) | 1.6% (0.7% to 3.1%) |
+| Beats the daily HAR, ties with GARCH(1,1) | 5.2% | 2.8% | 2.0% (1.0% to 3.6%) | 2.0% (1.0% to 3.6%) |
+| Errors halve in 139 days | 10.7% | 5.6% | 0.4% (0.0% to 1.4%) | 0.4% (0.0% to 1.4%), 2.4% without `LASTING` |
+| Errors halve in 277 days | 18.4% | 11.4% | 0.0% (0.0% to 0.7%) | 0.0% (0.0% to 0.7%), 5.8% without `LASTING` |
+| Half of the errors in 7 days, half in 277 | 10.7% | 5.8% | 5.2% (3.4% to 7.5%) | 3.8% (2.3% to 5.9%), 4.0% without `LASTING` |
+| Real HAR and GARCH(1,1), level of volatility that changes every 500 days | 43.5% | 39.4% | 1.0% (0.3% to 2.3%) | 1.0% (0.3% to 2.3%), 6.0% without `LASTING` |
+| Intraday model always 10% too low | 6.3% | 2.9% | 3.4% (2.0% to 5.4%) | 3.4% (2.0% to 5.4%) |
+| The same, with extreme days | 12.7% | 1.4% | 5.4% (3.6% to 7.8%) | 4.2% (2.6% to 6.3%) |
+| Always 27% too low, with extreme days | 14.4% | 2.0% | 6.4% (4.4% to 8.9%) | 6.4% (4.4% to 8.9%) |
 
-**The worst scenario reaches 6.4% of false gains, with a 95% interval from 4.4% to 8.9%.** The intraday
+**The worst scenario still reaches 6.4% of false gains, with a 95% interval from 4.4% to 8.9%.** The intraday
 model is then always 27% too low, with extreme days and independent assets. The rate is 4.0% with a
-correlation of 0.5 and 3.2% with 0.9. It is the same for every value of `LASTING` from 0.2 to 0.5.
+correlation of 0.5 and 2.6% with 0.9. It is the same for every value of `LASTING` from 0.2 to 0.5. The fourth
+criterion does not help here. This model follows the variance better than the daily HAR, and its bias takes this
+advantage away. At the same level it is truly better, so the control confirms the gap.
 
 The two others are the control test and the usual Diebold-Mariano test. False losses appear in 0.2% of the
 markets or fewer, except 6.0% (4.1% to 8.5%) when both references are 27% too low with extreme days. When
@@ -471,34 +479,45 @@ criterion on extreme days was tried and dropped.
 **Why 0.3.** The rule was written before its calculation. Among 0.2, 0.3, 0.4 and 0.5, take the widest
 threshold that keeps the false gains of the procedure at 5% or less in every situation with lasting gaps
 tried then. It gave 0.3, with 4.8% in the worst one, against 6.0% for 0.4. The final run, on other
-markets, gives 5.2% for the same situation. Together: 50 markets of 1000, so 5.0% (3.7% to 6.5%). The
-threshold is therefore at the limit of its rule. No setting of the study was changed after the final
-run. Only the two situations with a bias of 10% were added, to compare with the one of 27%.
+markets, gave 5.2% for the same situation. Together: 50 markets of 1000, so 5.0% (3.7% to 6.5%). The
+threshold was therefore at the limit of its rule. All these figures use the three criteria that existed then. With
+the fourth one, this situation gives 3.8%. The threshold was not chosen again. No setting of the study was changed
+after the final run. Only the two situations with a bias of 10% were added, to compare with the one of 27%.
 
 The library uses 0.2 from version 0.3.0, because it compares two models on one series, without a second
 reference or a correction for nine cells. Here 0.2 would give fewer false gains in the situation above.
-The highest rates over the three correlations are 5.2% with 0.3 and 1.4% with 0.2, but they do not come
-from the same correlation. At the same one:
+With three criteria, the highest rates over the three correlations were 5.2% with 0.3 and 1.4% with 0.2, but they
+do not come from the same correlation. At the same one, and with the four criteria:
 
 | Correlation | False gain in any cell, 0.3 | 0.2 | Cells above the threshold, 0.3 | 0.2 |
 | --- | --- | --- | --- | --- |
-| 0 | 5.2% (3.4% to 7.5%) | 1.2% (0.4% to 2.6%) | 15% | 89% |
-| 0.5 | 3.4% (2.0% to 5.4%) | 1.4% (0.6% to 2.9%) | 32% | 82% |
-| 0.9 | 1.4% (0.6% to 2.9%) | 1.0% (0.3% to 2.3%) | 42% | 76% |
+| 0 | 3.8% (2.3% to 5.9%) | 1.2% (0.4% to 2.6%) | 15% | 89% |
+| 0.5 | 2.0% (1.0% to 3.6%) | 1.2% (0.4% to 2.6%) | 32% | 82% |
+| 0.9 | 1.2% (0.4% to 2.6%) | 1.0% (0.3% to 2.3%) | 42% | 76% |
 
 The price of 0.2 is the answers that it refuses. When a real gain of 0.025 comes with such errors, 83% of
-the cells are above 0.2 and 33% above 0.3, and the gain is found somewhere in 39% of the markets instead
-of 90% (correlation of 0.5).
+the cells are above 0.2 and 33% above 0.3, and the gain is found somewhere in 37% of the markets instead
+of 89% (correlation of 0.5).
 
-**Power.** Mean share of the nine cells that end in a gain:
+**Power.** Mean share of the nine cells that end in a gain, on the same markets, with the three criteria of
+version 2 and the four of version 3:
 
-| Real gain | Correlation 0 | 0.5 | 0.9 | 0.5, wrong prices kept |
-| --- | --- | --- | --- | --- |
-| 0.010 | 21.5% | 1.6% | 0.2% | 0% |
-| 0.025 | 91.0% | 68.7% | 16.5% | 0%, and 68.1% "depends on the suspect days" |
-| 0.025, half of the errors halve in 277 days | 75.5% | 44.6% | 10.0% | 0%, and 43.5% |
-| 0.050 | 98.8% | 95.9% | 61.0% | 0%, and 96.2% |
-| 0.050, with extreme days | 37.6% | 12.9% | 1.9% | 0%, and 12.3% |
+| Real gain | Criteria | Correlation 0 | 0.5 | 0.9 | 0.5, wrong prices kept |
+| --- | --- | --- | --- | --- | --- |
+| 0.010 | Three | 21.5% | 1.6% | 0.2% | 0.0% |
+| 0.010 | Four | 21.5% | 1.6% | 0.2% | 0.0%, and 1.1% depends on the suspect days |
+| 0.025 | Three | 91.0% | 68.7% | 16.5% | 0.0% |
+| 0.025 | Four | 90.9% | 68.3% | 16.4% | 0.0%, and 67.8% depends on the suspect days |
+| 0.025, half of the errors halve in 277 days | Three | 75.5% | 44.6% | 10.0% | 0.0% |
+| 0.025, half of the errors halve in 277 days | Four | 74.6% | 41.5% | 8.3% | 0.0%, and 40.3% depends on the suspect days |
+| 0.050 | Three | 98.8% | 95.9% | 61.0% | 0.0% |
+| 0.050 | Four | 98.8% | 95.8% | 60.6% | 0.0%, and 96.1% depends on the suspect days |
+| 0.050, with extreme days | Three | 37.6% | 13.0% | 1.9% | 0.0% |
+| 0.050, with extreme days | Four | 37.6% | 12.8% | 1.9% | 0.0%, and 12.2% depends on the suspect days |
+
+The fourth criterion costs 0.5 points at most in the usual lines, and 1.0 to 3.1 points when half of the errors
+last for months. A gain is then found somewhere in 88.6% of the markets instead of 90.0% with a correlation of
+0.5, and in 38.6% instead of 43.4% with 0.9.
 
 The last column adds one wrong minute per stock and five per other asset. The main analysis then sees
 nothing, and the second one still does. So a doubt about a few prices is enough to refuse a gain.
@@ -579,14 +598,23 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 **Statistics**
 
 - **5% is not guaranteed.** The worst simulated scenario gives a false gain in 6.4% of the markets (4.4% to
-  8.9%, section 7). The simulations only show the situations that were tried.
-- **Slow errors that all models share escape `LASTING`.** It reads the ratio of two forecasts, and a shared error
-  is not in it. When the intraday forecast is also always 10% below the daily HAR, and the shared error halves
-  in 277 days, a false gain appears in up to 29.0% of 300 markets with the first three criteria, and in 1.0% of
-  the same markets with the fourth one. [intraday_limits.md](intraday_limits.md) gives the tables. A distance
-  that is not constant can still escape it.
-- **The fourth criterion has a price.** A gain that only comes from a better mean level is refused, even if it is
-  real. The study asks whether intraday prices help to follow the variance, not whether they set its mean.
+  8.9%, section 7), and the fourth criterion does not lower it. The simulations only show the situations that
+  were tried.
+- **The fourth criterion protects against a constant distance only.** `LASTING` reads the ratio of two
+  forecasts, so an error that all models share for months escapes it. When the intraday forecast is also always
+  10% below the daily HAR, a false gain appears in up to 29.0% of 300 markets with three criteria, and in 1.0%
+  of the same markets with four ([intraday_limits.md](intraday_limits.md)). A distance that moves escapes both
+  criteria. In the markets tried for it, the rate was 3.7% (1.8% to 6.5%), the same with three and four criteria
+  ([intraday_validation.md](intraday_validation.md)).
+- **The fourth criterion has a price.** A gain that only comes from a better mean level is refused, even if it
+  is real: in one situation it is found in 87.7% of the markets with three criteria, and in 0.7% with four. The
+  study asks whether intraday prices help to follow the variance, not whether they set its mean. The criterion
+  also costs 1.0 to 3.1 points of power when half of the errors last for months (section 7).
+- **Positive weights do not remove every bad forecast.** One forecast still decides 1 invented class out of 480
+  one session ahead, and 0 out of 3,000 in the new markets. Section 8 repeats each comparison without each asset
+  in turn.
+- **Both changes were chosen and tried by the same author, on invented markets.** The new markets of section 10
+  are different, but the author knew the changes when writing them. Nobody else has checked them.
 - **A gap describes the period studied.** Two models that are equal in the long run can differ for years
   when the volatility changes its level. The criteria catch many of these cases, not all, and never prove
   that an inference is reliable.
@@ -595,7 +623,10 @@ much as a small real gain. Through the target it moves the gap with the daily HA
   mean equal. With extreme days, even a gain of 0.050 is often missed.
 - A few wrong prices kept in the main analysis are enough to hide every gain. The conclusion then says
   that it depends on them, and nothing more.
-- The simulations do not estimate the models, nor the factor of the target. Their forecasters are known.
+- The 60 situations do not estimate the models, nor the factor of the target. Their forecasters are known.
+  [intraday_validation.md](intraday_validation.md) estimates them on five invented worlds, no more.
+- A real gain can stay hidden behind the control test. In the new markets with known forecasters, a gain of
+  0.025 is found in 18% to 38% of the cells.
 - Each analysis has its own correction for nine cells. The other models and targets of `results.csv` are
   described without a correction, and support no claim.
 - Sessions after 2026-11-30 are not in the frozen archives. A later archive can confirm the
@@ -612,12 +643,13 @@ much as a small real gain. Through the target it moves the gap with the daily HA
 | 2026-12-23 | Requested by the owner: a conclusion for an inference that is not reliable, with three criteria (`FEWEST_DATES`, `MEMORY_LAG`, `LASTING`). A gain without the control test is no longer "fragile" but "not reliable", and a loss needs the control test too. The invented markets were corrected: a surprise of the day now moves the realized variance as well as the return. Every simulation was run again, with 60 situations | None on VOLARE. The memory of the bitcoin forecasts, without their losses (section 6) |
 | 2026-12-24 | Approved by the owner: `LASTING` at 0.3 here and 0.2 in the library, the design and the decision rules. Last requests before freezing, all in the text: 0.3 and 0.2 compared at the same correlation, worst scenario with its interval, and the two clocks of section 3 told apart. Corrected on the way: a rounding in the power table (21.5%, not 21.4%), and the comparison of the usual test with the main one, now at the same correlation. Added: the wait for the corrected estimation of GARCH models (section 4), and a limit on the last decimals. No rule, setting or calculation changed. New tests check that a session is never read before its own close. Every simulation was run again with the frozen code and gives the same tables | None on VOLARE |
 | 2026-12-25 | Second frozen version, asked by the owner. It corrects three figures measured on bitcoin, see below. Also written: the commit on which the effect of the corrected estimation was measured, and the exact library of the study (section 4). No rule, setting, threshold or criterion changed, and `LASTING` stays at 0.3 | None on VOLARE |
+| 2026-12-25 | **Version 3**, asked by the owner, who accepted both rules: positive weights for every HAR model (section 4), and a fourth criterion for an inference that is not reliable (section 7). The report keeps the performance of the original forecasts apart from the control at the same level. The exact library is VolatilityLab 0.3.0 as published. The 60 situations were run again with it. A rounding in the power table is corrected (13.0%, not 12.9%). The reasons and the results before and after are below | None on VOLARE |
 
-**The three corrections of 2026-12-25.** They are autocorrelations of the logarithm of the ratio of two
+**The three corrections of version 2.** They are autocorrelations of the logarithm of the ratio of two
 forecasts of bitcoin, one of them by the HAR model on realized variance. The dates divided by 20 give a lag
 of 112 days.
 
-| Figure | Section | Version of 2026-12-24 | This version | By horizon: 1, 5 and 21 days |
+| Figure | Section | Version 1 | Version 2 | By horizon: 1, 5 and 21 days |
 | --- | --- | --- | --- | --- |
 | Against the daily HAR, after 112 days | 6 | 0.26 to 0.29 | 0.13 to 0.22 | 0.264, 0.288, 0.290 become 0.216, 0.198, 0.132 |
 | Against GARCH(1,1), after 112 days | 6 | 0.14 or less | 0.16 or less | 0.140, 0.055, -0.008 become 0.164, 0.060, 0.082 |
@@ -630,48 +662,73 @@ of 112 days.
   VolatilityLab. With the last 1,000 days it gives 0.216, 0.198 and 0.133 against the daily HAR, 0.144, 0.061
   and 0.107 against GARCH(1,1), and 0.202 after 126 days. With every past day, it finds the wrong figures
   again: 0.265, 0.288 and 0.290, then 0.133, 0.047 and -0.013, and 0.251.
-- **GARCH(1,1) depends on its estimation.** The values of this version come from the library before pull
+- **GARCH(1,1) depends on its estimation.** The values of version 2 come from the library before pull
   request 33. With it, they are 0.140, 0.060 and 0.127. All are 0.16 or less.
 - **No effect on a decision.** These figures describe bitcoin, which is not in the study. Nothing reads
   them. The rule that chose 0.3 only used invented markets (section 7).
 
-**Proposed on 2026-12-25, after a rehearsal on invented archives. Results already seen: none on VOLARE.** Two
-changes. The owner of the study can accept both, the first one alone, or none.
+**The changes of version 3.** The owner of the study accepted both rules on 2026-12-25, after results on invented
+markets and before any run on VOLARE:
 
-**First change: the weights of every HAR model are never negative (section 4).** In a rehearsal, one forecast of
-one stock, out of 77,053 for 39 stocks, moved the mean gap of the equities with the daily HAR from about -0.1 to
--9,664, one session ahead. The model expected a negative variance, and took the lowest value of its window. A
-first proposal of the same day used the mean of the window instead. It is replaced, because it leaves forecasts
-that are positive but almost zero.
+| | What changes | Kind | Why |
+| --- | --- | --- | --- |
+| 1 | The weights of every HAR model of the study are never negative (section 4) | Rule | One almost zero forecast could decide a whole class |
+| 2 | A fourth criterion: a gap must survive when both forecasts have the same mean level (section 7) | Rule | An error that all models share could create false gains, and no criterion saw it |
+| 3 | The report writes the performance of the original forecasts and the control at the same level in separate tables (section 7) | Presentation | The control uses the whole sample, so it is not a performance |
+| 4 | The exact library is 0.3.0 as published, and its SHA-256 is in the text (section 4) | Fact | It was not published when version 2 was frozen |
+| 5 | The tables of section 7 give the rates with three and with four criteria | Figures | The 60 situations were run again, on the same markets, with the published library |
+| 6 | New limits (section 9) | Text | What the new simulations showed |
 
-The rule was chosen on invented markets, where the true variance is known. The criterion, written before the
-comparison, was the lowest loss of the daily HAR against this variance, and never the number of gains found.
-Positive weights were the best of fourteen rules, and they have no setting. Out of 480 invented classes of 40
-stocks, one session ahead, a single forecast moves the mean loss by more than 0.010 in 468 classes with the
-lowest value, 35 with the mean of the window and 1 with positive weights. The mean of the window in place of any
-forecast below 5% of it would remove this last one. It is not proposed, because it adds a setting for one class.
-[intraday_limits.md](intraday_limits.md) gives the losses.
+Nothing else changes: not the data, the targets, the windows, the horizons, the tests, the correction of Holm, the
+rules on suspect days, `LASTING` at 0.3 or any other setting. `HARModel` does not change in the library.
 
-The table gives the share of 60 classes where the main test and the control test find the intraday model better,
-then worse, than the daily HAR:
+**First change, before and after.** In the rehearsal of version 2, one forecast of one stock, out of 77,053 for
+39 stocks, moved the mean gap of the equities with the daily HAR from about -0.1 to -9,664, one session ahead.
+The model expected a negative variance, and took the lowest value of its window. The rule was then chosen on
+invented markets, where the true variance is known. The criterion, written before the comparison, was the lowest
+loss of the daily HAR against this variance, and never the number of gains found. Positive weights were the best
+of fourteen rules, and they have no setting.
 
-| Invented world | Degrees of freedom | Lowest value, as in force | Mean of the window | Positive weights, as proposed |
-| --- | --- | --- | --- | --- |
-| Intraday prices help | 6 | 10%, 0% | 95%, 0% | 100%, 0% |
-| Intraday prices help | 4 | 0%, 0% | 80%, 0% | 92%, 0% |
-| Only daily returns matter | 6 | 5%, 2% | 0%, 50% | 0%, 98% |
-| Only daily returns matter | 4 | 18%, 0% | 0%, 13% | 0%, 68% |
-| Level that changes every 500 days | 6 | 3%, 2% | 5%, 8% | 5%, 20% |
-| Level that changes every 500 days | 4 | 7%, 0% | 3%, 2% | 0%, 23% |
-| Level that moves slowly | 6 | 3%, 0% | 98%, 0% | 100%, 0% |
-| Level that moves slowly | 4 | 5%, 0% | 63%, 0% | 88%, 0% |
+Out of 480 invented classes of 40 stocks, one session ahead, a single forecast moves the mean loss by more than
+0.010 in 468 classes with version 2, 35 with the mean of the window as the lowest value, and 1 with positive
+weights. Another rule on top would remove this last one, but it adds a setting for one class.
+[intraday_limits.md](intraday_limits.md) gives the losses. The table gives the share of 60 classes where the
+main test and the control test find the intraday model better, then worse, than the daily HAR:
 
-**Second change: a fourth criterion for an inference that is not reliable (section 7).** It was tried on markets
-where every model shares an error that lasts for months. The false gains fall from 29.0% (23.9% to 34.5%) to 1.0%
-(0.2% to 2.9%) in the worst case, out of 300 markets. A real gain of 0.025 is found in 67.7% of the cells instead
-of 68.1%, and in 41.0% instead of 43.9% when half of the errors last. The criterion has no setting, and it can
-only turn an answer into "not reliable".
+| Invented world | Degrees of freedom | Version 2 | Version 3 |
+| --- | --- | --- | --- |
+| Intraday prices help | 6 | 10%, 0% | 100%, 0% |
+| Intraday prices help | 4 | 0%, 0% | 92%, 0% |
+| Only daily returns matter | 6 | 5%, 2% | 0%, 98% |
+| Only daily returns matter | 4 | 18%, 0% | 0%, 68% |
+| Level that changes every 500 days | 6 | 3%, 2% | 5%, 20% |
+| Level that changes every 500 days | 4 | 7%, 0% | 0%, 23% |
+| Level that moves slowly | 6 | 3%, 0% | 100%, 0% |
+| Level that moves slowly | 4 | 5%, 0% | 88%, 0% |
 
-**What must be done again before a freeze.** The tables of section 7 come from the three former criteria. The
-fourth one can only lower their false gains, and their power a little. The 60 situations must be run again to give
-the exact figures, and the whole study must be rehearsed once with the released library.
+**Second change, before and after.** Where every model shares an error that lasts for months, the false gains fall
+from 29.0% (23.9% to 34.5%) to 1.0% (0.2% to 2.9%) in the worst case, out of 300 markets. The criterion has no
+setting. It can only turn an answer into "not reliable", so it cannot create a gain.
+On the 60 situations of section 7, a real gain of 0.025 is found in 68.3% of the cells instead of 68.7% with a
+correlation of 0.5, and in 41.5% instead of 44.6% when half of the errors last for months. The worst rate of false
+gains stays at 6.4%.
+
+**On new markets.** A rule can look good only on the markets that chose it. So both changes were tried on other
+invented markets, with other laws, other movements of the variance and a GARCH(1,1) estimated by maximum
+likelihood. The plan and four conditions were pushed before the first result, in commit `a7da55b`.
+[intraday_validation.md](intraday_validation.md) gives every table.
+
+| Condition written before the results | Result |
+| --- | --- |
+| Positive weights give the daily HAR a lower loss against the true variance, one session ahead, in five new worlds | Yes, in the five worlds |
+| One forecast decides at most 5% of the classes, in each of eleven lines | 0 of 600 classes in each line, instead of 188 to 450 with version 2 |
+| No line is clearly above 5% of false gains with both changes | 3.0% (1.1% to 6.4%) at most with estimated models, 1.0% (0.2% to 2.9%) at most with known forecasters, where version 2 reaches 17.3% (13.2% to 22.1%). When the distance moves, which the plan only described, 3.7% (1.8% to 6.5%) |
+| The fourth criterion costs at most 5 points of the cells with a real gain that does not come from the level | 0.7 points at most |
+
+In the four new worlds with a real gain, version 3 finds it in 89.4% to 98.9% of the cells, and version 2 in
+56.9% to 86.9%. The difference comes from the positive weights, because a damaged daily HAR hid the gain. No
+rule and no setting changed after these results.
+
+**What was corrected on the way.** In the study that led to the fourth criterion, the estimated models of eleven
+lines used forecasts that were one session old. No forecast read the future, and the rule does not rest on these
+lines. They were run again: [intraday_limits.md](intraday_limits.md) gives the new figures.

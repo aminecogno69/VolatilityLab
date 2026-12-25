@@ -1,27 +1,33 @@
 # Two limits of the multi-asset study, measured on invented markets
 
-Written on 2026-12-25, after the freeze of the protocol. No model has been run on VOLARE data, and the
-protocol in force did not change. `intraday_limits.py` prints every table of this page:
+Two limits of version 2 of the protocol, and how the two changes of version 3 were chosen. Written on 2026-12-25.
+No model has been run on VOLARE data. `intraday_limits.py` prints every table of this page:
 
 ```bash
 uv run experiments/volatility_forecasting/intraday_limits.py forecasts
 uv run experiments/volatility_forecasting/intraday_limits.py errors
 ```
 
-The tables come from the branch `intraday-study`. On the branch of the proposal, the study already asks for the
-comparison at the same level, so the columns before and after it are almost equal there.
+In section 2, the first rate of a line uses the three criteria of version 2, and "also at the same level" adds the
+fourth one.
 
-The page keeps four things apart: what was run, what was checked in a second way, what is only a hypothesis, and
-what is proposed. The two limits are described in [intraday_rehearsal.md](intraday_rehearsal.md).
+The page keeps three things apart: what was run, what was checked in a second way, and what is only a hypothesis.
+[intraday_validation.md](intraday_validation.md) tries both changes on other invented markets.
+
+**Corrected on 2026-12-25.** In the first text of this page, the estimated forecasts of section 2 were one
+session old: each one was compared with the sessions that start one day after the next one. No forecast read the
+future. The eleven lines on estimated models were run again. Their false gains went from "0.7% to 6.0%" to "0.7%
+to 5.7%". A test now replaces the model by one that knows the future, and checks that each forecast is the mean
+of the sessions that follow its origin.
 
 ## In short
 
-| Limit | Result | What is proposed |
+| Limit | Result | What version 3 does |
 | --- | --- | --- |
-| Tiny HAR forecasts | One session ahead, a single forecast decides 468 invented classes out of 480 with the rule in force, 35 with the first proposal, and 1 with weights that cannot be negative. They also give the most accurate reference | Use such weights for every HAR of the study |
-| Shared errors that last | False gains reach 29.0% when a known forecaster is always 10% too low. With models that are really estimated, they stay between 0.7% and 6.0% | Ask a gap to survive once both forecasts have the same level: 29.0% becomes 1.0% |
+| Tiny HAR forecasts | One session ahead, a single forecast decides 468 invented classes out of 480 with version 2, 35 with the first proposal, and 1 with weights that cannot be negative. They also give the most accurate reference | Such weights for every HAR of the study |
+| Shared errors that last | False gains reach 29.0% when a known forecaster is always 10% too low. With models that are really estimated, they go from 0.7% to 5.7% | A gap must survive once both forecasts have the same level: 29.0% becomes 1.0% |
 
-Neither proposal is in force. The owner of the study decides, before any run on VOLARE.
+The owner of the study accepted both changes on 2026-12-25, before any run on VOLARE.
 
 ## 1. HAR forecasts that are negative or almost zero
 
@@ -31,7 +37,7 @@ The library replaces a forecast below every value of the window by the lowest on
 squared return. QLIKE divides by the forecast, so one day decides the comparison of a whole class.
 
 **How often.** 60 classes of 40 stocks for each line, one session ahead, prices in cents. The extreme days follow
-a Student t with 6 or 4 degrees of freedom. The last column is about the rule proposed below.
+a Student t with 6 or 4 degrees of freedom. The last column is about the rule chosen below.
 
 | Invented world | Degrees of freedom | Negative, for 100,000 forecasts | From 0 to 5% of the mean of the window | Stocks with at least one | Classes with at least one | Below 5% of the true variance with positive weights |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -62,7 +68,7 @@ First, how many classes does a single forecast decide? The table counts the clas
 of the daily HAR moves the mean loss of the class by more than 0.010, the smallest real gain that the protocol
 simulates:
 
-| Invented world | Degrees of freedom | Lowest value, as in force | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
+| Invented world | Degrees of freedom | Lowest value, version 2 | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Intraday prices help | 6 | 53 of 60 | 2 of 60 | 0 of 60 | 0 of 60 | 0 of 60 | 0 of 60 |
 | Intraday prices help | 4 | 60 of 60 | 2 of 60 | 0 of 60 | 0 of 60 | 0 of 60 | 0 of 60 |
@@ -76,7 +82,7 @@ simulates:
 
 Then the mean QLIKE loss of the daily HAR against the true variance, one session ahead. The lowest one is in bold:
 
-| Invented world | Degrees of freedom | Lowest value, as in force | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
+| Invented world | Degrees of freedom | Lowest value, version 2 | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Intraday prices help | 6 | 99,975,396 | 0.2126 | 0.2108 | 0.2105 | **0.2065** | **0.2065** |
 | Intraday prices help | 4 | 428,241,366 | 0.2425 | 0.2400 | 0.2388 | **0.2321** | **0.2321** |
@@ -104,7 +110,7 @@ Then the mean QLIKE loss of the daily HAR against the true variance, one session
 against the daily HAR alone: intraday model better, worse, and answers whose sign is wrong for this class. The
 third number compares each answer with the true losses of the same class.
 
-| Invented world | Degrees of freedom | Lowest value, as in force | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
+| Invented world | Degrees of freedom | Lowest value, version 2 | Mean | Mean, below 5% | Mean, below 20% | Positive weights | Positive weights, then mean below 5% |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Intraday prices help | 6 | 10%, 0%, 0% | 95%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% |
 | Intraday prices help | 4 | 0%, 0%, 0% | 80%, 0%, 0% | 93%, 0%, 0% | 93%, 0%, 0% | 92%, 0%, 0% | 92%, 0%, 0% |
@@ -115,7 +121,7 @@ third number compares each answer with the true losses of the same class.
 | Level that moves slowly | 6 | 3%, 0%, 0% | 98%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% | 100%, 0%, 0% |
 | Level that moves slowly | 4 | 5%, 0%, 0% | 63%, 0%, 0% | 87%, 0%, 0% | 87%, 0%, 0% | 88%, 0%, 0% | 88%, 0%, 0% |
 
-- With the rule in force, a real gain is almost never seen, and a false one appears in up to 18% of the classes
+- With version 2, a real gain is almost never seen, and a false one appears in up to 18% of the classes
   where only daily returns matter.
 - With positive weights, the study sees the gains of the first and the last world, and says "worse" more often
   than with any other rule of the table where the intraday model is truly worse.
@@ -176,33 +182,33 @@ markets for each line:
 
 | Invented world, and how the better model was made worse | Mean gap | Tests of one cell alone: better, worse | Cells refused by `LASTING` | False gain in any of the nine cells | Also at the same level |
 | --- | --- | --- | --- | --- | --- |
-| Only daily returns matter, noisier | -0.0006 | 1.6%, 4.1% | 0% | 2.3% (0.9% to 4.7%) | 2.3% (0.9% to 4.7%) |
-| Level that changes every 500 days, lower | +0.0013 | 2.8%, 24.8% | 6% | 0.7% (0.1% to 2.4%) | 0.7% (0.1% to 2.4%) |
-| Level that changes every 500 days, higher | +0.0005 | 1.6%, 15.0% | 3% | 1.3% (0.4% to 3.4%) | 1.3% (0.4% to 3.4%) |
-| Level that changes every 500 days, nearer the mean | -0.0000 | 3.0%, 22.3% | 0% | 6.0% (3.6% to 9.3%) | 6.0% (3.6% to 9.3%) |
-| Level that changes every 500 days, noisier | +0.0005 | 2.9%, 23.9% | 1% | 2.3% (0.9% to 4.7%) | 2.3% (0.9% to 4.7%) |
-| Level that changes every 1,000 days, lower | -0.0004 | 3.5%, 24.4% | 4% | 3.0% (1.4% to 5.6%) | 2.7% (1.2% to 5.2%) |
-| Level that changes every 1,000 days, higher | -0.0003 | 3.0%, 22.9% | 3% | 3.0% (1.4% to 5.6%) | 3.0% (1.4% to 5.6%) |
-| Level that changes every 1,000 days, nearer the mean | -0.0001 | 3.7%, 26.9% | 2% | 5.7% (3.3% to 8.9%) | 5.7% (3.3% to 8.9%) |
-| Level that changes every 1,000 days, noisier | -0.0005 | 3.3%, 27.2% | 2% | 3.7% (1.8% to 6.5%) | 3.7% (1.8% to 6.5%) |
-| Level that moves slowly, noisier | +0.0030 | 1.0%, 13.5% | 0% | 0.7% (0.1% to 2.4%) | 0.7% (0.1% to 2.4%) |
-| Level that moves very slowly, noisier | +0.0026 | 2.3%, 18.5% | 0% | 3.7% (1.8% to 6.5%) | 2.7% (1.2% to 5.2%) |
+| Only daily returns matter, noisier | 0.0000 | 1.1%, 5.3% | 0% | 2.0% (0.7% to 4.3%) | 1.7% (0.5% to 3.8%) |
+| Level that changes every 500 days, lower | +0.0006 | 3.2%, 24.2% | 6% | 0.7% (0.1% to 2.4%) | 0.7% (0.1% to 2.4%) |
+| Level that changes every 500 days, higher | +0.0018 | 1.5%, 18.5% | 3% | 1.0% (0.2% to 2.9%) | 1.0% (0.2% to 2.9%) |
+| Level that changes every 500 days, nearer the mean | +0.0010 | 2.4%, 25.5% | 0% | 5.3% (3.1% to 8.5%) | 5.3% (3.1% to 8.5%) |
+| Level that changes every 500 days, noisier | +0.0009 | 2.9%, 25.7% | 1% | 2.7% (1.2% to 5.2%) | 2.7% (1.2% to 5.2%) |
+| Level that changes every 1,000 days, lower | -0.0002 | 3.6%, 25.9% | 4% | 3.3% (1.6% to 6.0%) | 3.0% (1.4% to 5.6%) |
+| Level that changes every 1,000 days, higher | +0.0005 | 2.7%, 26.1% | 3% | 3.3% (1.6% to 6.0%) | 3.3% (1.6% to 6.0%) |
+| Level that changes every 1,000 days, nearer the mean | +0.0006 | 3.5%, 30.5% | 2% | 5.7% (3.3% to 8.9%) | 5.7% (3.3% to 8.9%) |
+| Level that changes every 1,000 days, noisier | 0.0000 | 3.5%, 29.3% | 2% | 4.0% (2.1% to 6.9%) | 4.0% (2.1% to 6.9%) |
+| Level that moves slowly, noisier | +0.0006 | 1.5%, 10.8% | 0% | 1.3% (0.4% to 3.4%) | 1.3% (0.4% to 3.4%) |
+| Level that moves very slowly, noisier | +0.0006 | 3.0%, 13.0% | 0% | 4.3% (2.3% to 7.3%) | 3.7% (1.8% to 6.5%) |
 
-- **The 29.0% does not appear here.** The false gains go from 0.7% to 6.0%, close to the 6.4% that the protocol
+- **The 29.0% does not appear here.** The false gains go from 0.7% to 5.7%, below the 6.4% that the protocol
   gives for the worst of its 60 situations.
-- The comparison at the same level changes almost nothing here: it removes 3 markets of 300 at most. It protects
+- The comparison at the same level changes almost nothing here: it removes 2 markets of 300 at most. It protects
   against a situation that these models did not reach.
-- One cell alone would often be wrong: the two tests find a gap in 6% to 31% of the cells, mostly against the
+- One cell alone would often be wrong: the two tests find a gap in 6% to 34% of the cells, mostly against the
   intraday model. Its loss is equal in the long run, but not in most samples. The second reference and the
   correction for nine cells keep the gains low. A small real gain can stay hidden.
-- The ties are not perfect: in the last two lines, the intraday model is 0.003 worse on average, so their
-  false gains are a little too low.
+- The ties are not perfect: the mean gap goes from -0.0002 to +0.0018, so some of these rates are a little too
+  low.
 
 ## 3. The whole study with both changes
 
-The study was rehearsed again on the 50 invented assets of [intraday_rehearsal.md](intraday_rehearsal.md),
-with the branch of the proposal at commit `6e011ea` and the library of `main` (`7de4a52d...`). The 21 checks pass
-in both worlds. Against the rehearsal of the protocol in force, on the same archives:
+The proposal of version 3 was rehearsed on 50 invented assets, at commit `6e011ea`, with the files of the library
+that became 0.3.0 (`7de4a52d...`). The 21 checks pass in both worlds. Against the rehearsal of version 2, on the
+same archives:
 
 | Invented world | Conclusions that change, out of nine | False or missed gains |
 | --- | --- | --- |
@@ -211,15 +217,16 @@ in both worlds. Against the rehearsal of the protocol in force, on the same arch
 
 The comparison at the same level refuses none of these eighteen answers. This is one draw of each world, so it
 shows that the changes work from the archives to the report, not how often they are right.
+[intraday_rehearsal.md](intraday_rehearsal.md) gives the rehearsal of version 3 itself.
 
 ## 4. What was checked in a second way
 
 - The fast HAR of the script gives the forecasts of `HARModel` in the library, with a rolling window, to a
   relative 1e-6 at 1, 5 and 21 sessions. A test checks it.
-- The positive weights are those of `scipy.optimize.nnls` on 200 regressions. On the branch of the proposal,
-  the model of the study is also compared with `scipy.optimize.lsq_linear`.
+- The positive weights are those of `scipy.optimize.nnls` on 200 regressions. The model of the study is
+  also compared with `scipy.optimize.lsq_linear`.
 - No forecast reads a later session: a test changes the future and finds the same forecasts, with each rule.
-- The comparison at the same level is written twice, here and in the study of the proposal. Both give the same
+- The comparison at the same level is written twice, here and in the study. Both give the same
   number, and a constant factor on the forecasts changes neither.
 - These checks were made by the same author, a Claude instance. Nobody else has checked them.
 
@@ -233,9 +240,9 @@ shows that the changes work from the archives to the report, not how often they 
 | The same rule for every HAR, intraday or daily | A rule for one side only would favour it |
 | `HARModel` does not change in the library | Its published results depend on it. The rule belongs to the study |
 | `LASTING` stays at 0.3 | No threshold on a ratio can see an error that both models share |
-| The comparison at the same level is proposed although the estimated models hardly need it | It has no setting, it can only refuse an answer, and it costs 0.4 points of power for a gain of 0.025, 2.9 when half of the errors last. Nobody knows yet how far apart the forecasts are on real prices |
+| The comparison at the same level is used although the estimated models hardly need it | It has no setting, it can only refuse an answer, and it costs 0.4 points of power for a gain of 0.025, 2.9 when half of the errors last. Nobody knows yet how far apart the forecasts are on real prices |
 | 300 markets for each line, not 500 | Enough to tell 29% from 1%. Every rate has its 95% interval |
-| The frozen protocol, its settings and its code did not change | Only its owner can change it, in a new version |
+| Version 2, its settings and its code did not change during this work | Only the owner of the study can change a frozen protocol, in a new version |
 
 A first comparison, on 1,200 other invented stocks, tried fourteen rules: the first five of these tables and nine
 others, with other thresholds or another value in their place. Positive weights were the best overall. That
@@ -248,14 +255,3 @@ comparison is not in the repository.
 - **Real extreme days look like a Student t with 4 to 6 degrees of freedom.** Section 7 of the protocol gives the
   sources. With more extreme days, tiny forecasts would be more frequent.
 - **The five invented worlds cover the ways in which a level moves.** They are the ones that were tried, no more.
-
-## 7. Proposal
-
-The branch
-[intraday-protocol-proposal](https://github.com/aminecogno69/VolatilityLab/tree/intraday-protocol-proposal) holds
-both changes, each one in its own commit, with their tests and a new text of the protocol. It says "Proposal, not
-frozen". Its owner can accept both, the first one alone, or none.
-
-If a change is accepted, three things must be done before the new version is frozen: run the 60 situations of
-section 7 again, because their tables come from the three former criteria, rehearse the whole study once with the
-released library, and write the new SHA-256. The former versions stay, each with its own.

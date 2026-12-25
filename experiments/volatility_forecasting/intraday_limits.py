@@ -34,7 +34,8 @@ FloatArray = npt.NDArray[np.float64]
 LAGS, HORIZONS, TRAIN = (1, 5, 22), study.HORIZONS, study.TRAIN_SIZE
 NOISE = simulation.NOISES["rv5_ss"]
 VOLATILITY, PRICE = 0.015, 60.0  # of a stock, whose prices are in cents
-# Rules for a step of a HAR forecast. The library and the protocol in force use the first one.
+# Rules for a step of a HAR forecast. The library uses the first one, and version 3 of the protocol
+# the positive weights.
 LOWEST, MEAN, POSITIVE = "lowest value", "mean", "positive weights"
 SMALL = 0.05
 SHARES = {f"mean, below {share:.0%}": share for share in (SMALL, 0.2)}  # of the mean of the window

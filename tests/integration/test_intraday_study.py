@@ -960,6 +960,17 @@ def test_the_protocol_names_its_former_versions_and_they_did_not_change() -> Non
         assert digest in text
 
 
+def test_every_version_of_the_protocol_has_the_sha_256_of_the_rehearsal_page() -> None:
+    lines = (FOLDER / "intraday_rehearsal.md").read_text().splitlines()
+    names = {"**Frozen, the one to use**": PROTOCOL.name}
+    names |= {f"({path.name})": path.name for path in FOLDER.glob("intraday_protocol_*.md")}
+    assert len(names) == 3
+    for text, name in names.items():
+        rows = [line for line in lines if line.startswith("|") and text in line]
+        assert len(rows) == 1
+        assert hashlib.sha256((FOLDER / name).read_bytes()).hexdigest() in rows[0]
+
+
 def test_the_study_runs_from_the_archives_to_the_report(study, private: Path, capsys) -> None:
     folder, output = private / "archives", private / "output"
     arguments = ["run", str(folder), "--output", str(output), *frozen(study)]
