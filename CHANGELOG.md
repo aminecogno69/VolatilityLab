@@ -111,7 +111,10 @@ change:
 - Models and evaluations pickled by 0.2.0 fail or lack values in 0.3.0: make them again. Snapshots keep
   working.
 - The GARCH benchmark no longer has bitcoin, because the source of its prices excludes commercial use.
-  The results of the other assets do not change.
+  Removing it changes no score and no p-value of the other assets.
+- The new estimates of the GARCH models do change results of this benchmark. For the six assets that
+  remain, 18 of the 1,800 comparisons with GARCH(1,1) have another conclusion at 5% than in 0.2.0, and 7
+  of them are on the whole period.
 
 ## 0.2.0 (2026-12-22)
 

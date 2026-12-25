@@ -125,12 +125,13 @@ most for each model, both beat GARCH(1,1) in both versions.
   formulas.
 - **Forecasts:** mean variance of the next 1, 5 and 21 sessions, made every session with only the
   returns known that day.
-- **Estimation:** every 21 sessions, with a constant mean and normal shocks. The estimation changed
-  three times after earlier runs on these assets. The [limits of EGARCH](models.md#estimation) were chosen
-  because it had no usable estimate for US stocks from 1990 to 1994. The parameters are now
-  [searched several times](models.md#several-searches), because one search could stop at a poor estimate.
-  The [power of APARCH](models.md#the-power-of-an-aparch) is now at least 1. No score of this page chose
-  any of them.
+- **Estimation:** every 21 sessions, with a constant mean and normal shocks. It changed after earlier runs
+  on these assets, but no score of this page chose any of the changes. The
+  [limits of EGARCH](models.md#estimation) were chosen because it had no usable estimate for US stocks from
+  1990 to 1994. The returns are now divided by their standard deviation, because the estimates depended on
+  their unit. The parameters are now [searched several times](models.md#several-searches), because one
+  search could stop at a poor estimate. The [power of APARCH](models.md#the-power-of-an-aparch) is now at
+  least 1.
 - **What happened** is measured with squared returns, because these sources have no high and no low.
 - **Tests:** Diebold-Mariano against GARCH(1,1), as described in [Evaluating forecasts](comparison.md), then
   the three tests of `compare`.

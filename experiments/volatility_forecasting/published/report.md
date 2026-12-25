@@ -19,12 +19,13 @@ Does a more complex model forecast volatility better than GARCH(1,1)?
 - **Costs:** none, because nothing is traded. This is not a trading performance.
 - **Software:** Python 3.15.3, volatilitylab 0.3.0, arch 9.0.0, numpy 2.5.5, pandas 3.1.2, scipy 1.18.1.
 
-Two things changed after earlier runs on the open data. The limits of the EGARCH search were chosen
-because it had no usable estimate for US stocks from 1990 to 1994. The estimation now searches from
-several points, because one search could end on a poor estimate. The power of an APARCH is now 1 or
-more, because rounding could choose a lower one. The points were chosen by the likelihood on
-invented markets and on bitcoin, never by a score of this benchmark. The other settings were not
-tuned.
+The estimation changed after earlier runs on the open data. The limits of the EGARCH search were
+chosen because it had no usable estimate for US stocks from 1990 to 1994. The returns are now
+divided by their standard deviation, because the estimates depended on their unit. The estimation
+now searches from several points, because one search could end on a poor estimate. The power of an
+APARCH is now 1 or more, because rounding could choose a lower one. The points were chosen by the
+likelihood on invented markets and on bitcoin, never by a score of this benchmark. The other
+settings were not tuned.
 
 ## Summary
 
