@@ -112,7 +112,7 @@ probability that regime[t+1] is j, when regime[t] is i = p[i,j]
 ## Test on markets whose regimes are known
 
 `uv run experiments/regimes/known_regimes.py` invents markets, and compares the answers with the truth. It
-takes 20 to 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
+takes about 25 minutes on four cores and downloads nothing. Every line of the tables is a mean of 40 markets.
 These are not results on real prices.
 
 ### Does it name the right regime?
@@ -234,8 +234,8 @@ With 2 regimes and extreme shocks:
 | Model                      | 1 day           | 5 days          | 21 days         | Level | Beats GARCH(1,1) |
 | -------------------------- | --------------- | --------------- | --------------- | ----- | ---------------- |
 | HistoricalVolatility(1000) | 0.2218 ± 0.0085 | 0.1855 ± 0.0076 | 0.1006 ± 0.0050 | 0.99  | 0                |
-| EWMA(0.94)                 | 0.1086 ± 0.0058 | 0.1175 ± 0.0064 | 0.1644 ± 0.0096 | 1.06  | 2                |
-| GARCH(1,1)                 | 0.0504 ± 0.0040 | 0.0481 ± 0.0043 | 0.0476 ± 0.0060 | 1.05  |                  |
+| EWMA(0.94)                 | 0.1086 ± 0.0058 | 0.1175 ± 0.0064 | 0.1644 ± 0.0096 | 1.06  | 3                |
+| GARCH(1,1)                 | 0.0530 ± 0.0055 | 0.0503 ± 0.0055 | 0.0489 ± 0.0066 | 1.05  |                  |
 | GARCH(1,1)-t               | 0.0534 ± 0.0046 | 0.0550 ± 0.0057 | 0.0618 ± 0.0115 | 1.08  | 18               |
 | HMM(2)                     | 0.0579 ± 0.0052 | 0.0621 ± 0.0065 | 0.0580 ± 0.0058 | 0.97  | 17               |
 | HMM(3)                     | 0.0319 ± 0.0035 | 0.0303 ± 0.0038 | 0.0286 ± 0.0041 | 0.99  | 32               |
@@ -296,7 +296,7 @@ With a GARCH(1,1), which has no regime:
 | HistoricalVolatility(1000) | 0.1423 ± 0.0147 | 0.1323 ± 0.0141 | 0.1014 ± 0.0119 | 0.97  | 0                |
 | EWMA(0.94)                 | 0.0138 ± 0.0012 | 0.0172 ± 0.0016 | 0.0333 ± 0.0034 | 0.99  | 2                |
 | GARCH(1,1)                 | 0.0043 ± 0.0008 | 0.0051 ± 0.0010 | 0.0083 ± 0.0018 | 0.98  |                  |
-| GARCH(1,1)-t               | 0.0043 ± 0.0008 | 0.0051 ± 0.0010 | 0.0083 ± 0.0018 | 0.98  | 18               |
+| GARCH(1,1)-t               | 0.0043 ± 0.0008 | 0.0051 ± 0.0010 | 0.0083 ± 0.0018 | 0.98  | 17               |
 | HMM(2)                     | 0.0489 ± 0.0113 | 0.0471 ± 0.0111 | 0.0422 ± 0.0104 | 0.95  | 0                |
 | HMM(3)                     | 0.0414 ± 0.0111 | 0.0405 ± 0.0110 | 0.0382 ± 0.0106 | 0.98  | 0                |
 | HMM(2)-t                   | 0.0500 ± 0.0112 | 0.0482 ± 0.0110 | 0.0431 ± 0.0103 | 0.95  | 0                |
@@ -319,7 +319,7 @@ With a GARCH(1,1), which has no regime:
 - When shocks are normal, Student t shocks cost little: nothing with 2 regimes, and 0.019 instead of 0.016
   with 3.
 - With too few regimes, or on a market without regimes, the model is much worse than GARCH(1,1).
-- No model is good everywhere. In its worst market, GARCH(1,1) loses 0.050 one day ahead, `HMM(3)-t`
+- No model is good everywhere. In its worst market, GARCH(1,1) loses 0.053 one day ahead, `HMM(3)-t`
   0.043 and `HMM(2)-t` 0.083. Nobody knows which one a real market looks like, so compare the models with
   `walk_forward`. GARCH(1,1) remains the reference to beat.
 

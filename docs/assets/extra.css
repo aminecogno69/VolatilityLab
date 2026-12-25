@@ -1,0 +1,4 @@
+/* A name such as GARCHModel stays on one line in a table, which scrolls on a narrow screen. */
+.md-typeset td code {
+  white-space: nowrap;
+}

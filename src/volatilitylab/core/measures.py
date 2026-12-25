@@ -18,6 +18,21 @@ def check_measure(measure: pd.Series) -> None:
         raise ModelError(f"{measure.name} has two values for the same date")
 
 
+def check_dates(measure: pd.Series, dates: pd.Index) -> None:
+    """Raise if a measure cannot be read at the dates of the returns, whatever its values."""
+    if not measure.index.is_unique:
+        raise ModelError(f"{measure.name} has two values for the same date")
+    zones = [getattr(index, "tz", None) for index in (measure.index, dates)]
+    if (zones[0] is None) != (zones[1] is None):
+        names = [str(measure.name), "the returns"]
+        if zones[0] is None:
+            names.reverse()
+        raise ModelError(
+            f"the dates of {names[0]} have a timezone and those of {names[1]} have none. "
+            "Give the same dates to both, for example with tz_localize(None)"
+        )
+
+
 def check_lags(lags: tuple[int, ...]) -> None:
     """Raise unless the lags are positive integers in increasing order."""
     for lag in lags:
@@ -28,6 +43,7 @@ def check_lags(lags: tuple[int, ...]) -> None:
 
 def measured(measure: pd.Series, dates: pd.Index) -> pd.Series:
     """Measure at some dates, or an error if a date has no positive value."""
+    check_dates(measure, dates)
     values = measure.reindex(dates).astype(float)
     unusable = values.index[~(np.isfinite(values) & (values > 0))]
     if len(unusable):

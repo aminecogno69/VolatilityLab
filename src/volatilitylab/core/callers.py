@@ -1,6 +1,11 @@
-"""Where a warning should point."""
+"""Where a warning should point, and who may change how warnings are shown."""
 
 import sys
+import threading
+
+# The filters of ``warnings`` belong to the whole process. Two threads that change them at the same
+# time can leave them changed for good, so each one holds this lock until it has put them back.
+FILTERS = threading.RLock()
 
 
 def caller_level() -> int:

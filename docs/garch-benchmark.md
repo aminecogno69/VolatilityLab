@@ -153,6 +153,8 @@ on other prices.
 - The assets were chosen today. Markets that disappeared are not represented.
 - Forecasts of 21 sessions overlap: 1,000 of them hold fewer than 50 independent ones.
 - Other settings, such as Student t shocks or another window, can change the ranking.
+- These results come from version 0.2.0, which searched for the most likely parameters only once. The GARCH
+  models now [search several times](models.md#several-searches), so a new run changes some of the numbers.
 - Nobody outside the project has validated these results.
 
 ## Run it yourself
@@ -163,7 +165,7 @@ From a clone of the repository:
 uv run experiments/volatility_forecasting/garch_benchmark.py
 ```
 
-It downloads the files, runs for about ten minutes on a laptop, and writes the same report and table.
+It downloads the files, runs for about 45 minutes on a laptop, and writes the same report and table.
 The files are updated regularly, so small differences are normal. The report gives the SHA-256 of the ones used
 here, and the published
 [results.csv](https://github.com/aminecogno69/VolatilityLab/blob/main/experiments/volatility_forecasting/published/results.csv)

@@ -109,7 +109,7 @@ class BoostedFit:
         effects, up to a constant.
 
         Args:
-            name: Column of :meth:`inputs`.
+            name: Column of ``inputs``.
             step: Step of the horizon.
             at: Values of the input. By default, all those of the returns of this fit.
         """

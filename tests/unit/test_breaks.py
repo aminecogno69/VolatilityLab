@@ -197,6 +197,17 @@ def test_the_forecast_goes_back_to_the_last_level(market, fit) -> None:
     )
 
 
+def test_the_forecasts_always_go_back_to_a_level() -> None:
+    """One extreme day raises the mean of the squared shocks. The persistence does not follow it."""
+    broken = simulate_breaks(1000, [1e-4], nu=6, seed=2)["return"]
+    broken.iloc[700] = 0.5
+    fit = BreakModel(minimum=500).fit(broken)
+    given = fit.parameters
+    assert given["factor[1]"] * given["alpha"] + given["beta"] > 1
+    last = fit.forecast(3000).variance.iloc[-1]
+    assert last == pytest.approx(fit.periods.loc[1, "level"], rel=1e-3)
+
+
 def test_apply_reads_other_returns(market) -> None:
     returns = market["return"]
     fit = BreakModel().fit(returns.iloc[:2200])

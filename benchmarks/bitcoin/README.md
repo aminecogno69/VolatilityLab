@@ -89,7 +89,7 @@ second one.
   Subsampling, a test
   [made for them](https://arxiv.org/abs/2605.16866), confirms the gains of HAR-RV and of HAR on daily
   range since September 2020, for the next day and for the next 5 days. It does not confirm those of
-  the trees, and there are too few forecasts to use it over the next 21 days.
+  the trees. It was not used over the next 21 days.
 - The gain of HAR-RV is stable since then. For the next day, its QLIKE is the lower one in each year
   from 2021 to 2026. From 2016 to 2020, it is in 2 years of 5.
 - When the models are estimated on every past return, HAR-RV beats GARCH(1,1) at the three horizons
@@ -114,8 +114,9 @@ clear, and their sign changes from one line to the other.](choices.png)
 
 - **Since September 2020,** HAR-RV has a clear gain for the next day and for the next 5 days whatever the
   choice. Over the next 21 days, it only has one when the models are estimated on every past return.
-- **Before,** the answer depends on the choice. HAR-RV is behind GARCH(1,1) when squared returns measure
-  what happened, and ahead when the 5-minute variance does. Neither gap is clear.
+- **Before,** the answer depends on the choice. For the next day and for the next 5 days, HAR-RV is behind
+  GARCH(1,1) when squared returns measure what happened, and ahead when the 5-minute variance does, with a
+  factor that only knows earlier prices. Neither gap is clear.
 - **Lags of 1, 7 and 30 days** suit a market that never closes. Since September 2020, HAR-RV is better
   with them than with the usual lags, by 0.007 the next day and by 0.005 over the next 5 days. Before,
   they make no clear difference.
@@ -174,10 +175,13 @@ Before:
   [Comparing models](../../docs/comparison.md#the-tests). In the first two tables, another kernel,
   Bartlett, gives the same answers. It also does with the squared error.
 - **Costs:** none, because nothing is traded. This is not a trading performance.
-- **Software:** the report gives the versions. These results come from the code just before version 0.3.0.
-  The same command with version 0.3.0 changes no conclusion of the Diebold-Mariano test at 5%, in any
-  table. The gaps between GARCH and HAR move by 0.00002 at most. Those of the boosted trees move more, by
-  up to 0.012 in a single year, because a tree can change with a very small change in its inputs.
+- **Software:** the report gives the versions. These results come from the code just before version 0.3.0,
+  which searches for the GARCH estimates from more points. With version 0.3.0, GARCH(1,1) loses a little
+  more since September 2020. The gains of HAR-RV in the first table become 0.051, 0.028 and 0.009, instead
+  of 0.046, 0.025 and 0.005. The same gaps stay significant in every table of this page. In `results.csv`,
+  12 of the 3,028 conclusions against GARCH(1,1) change at 5%: 8 are about 2023 or 2024 alone, and 4 about
+  the squared error, whose p-values go from just above 5% to just below. The gaps of the boosted trees move
+  by up to 0.008, and by up to 0.033 in a single year.
 
 ## Data and licence
 
@@ -212,8 +216,8 @@ distributed here, only statistics about them.
 - With returns as extreme as those of bitcoin, a p-value just below 5% is weak evidence.
 - Forecasts of 21 days overlap: 1,000 of them hold fewer than 50 independent ones.
 - On 3 of its 108 estimations since September 2020, in early 2024, GARCH(1,1) stops at parameters that
-  are not the most likely ones. The most likely ones hardly react to the last returns. With them, the
-  gain of HAR-RV would be a little larger.
+  are not the most likely ones. The most likely ones hardly react to the last returns. Version 0.3.0
+  finds them, and the gain of HAR-RV is then a little larger.
 - On 31 of its 85 estimations before September 2020, GARCH(1,1) has a persistence of 1.0000, so its
   forecasts never return to an average level. More than half of the gains of the other models with the
   squared error, over 21 days, come from the forecasts of these estimations. The report only warns when

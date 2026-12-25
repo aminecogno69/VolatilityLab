@@ -28,6 +28,7 @@ BLOCK_LENGTH, MINIMUM_BLOCKS = 3, 5
 SIGNIFICANCE, CAUTIOUS_DEGREES = 0.05, 8
 FEWEST_FORECASTS = 1000
 MEMORY_PART, MOST_MEMORY = 20, 0.2
+DRAWS = 250  # simulated at the same time, to spare the memory
 
 
 def qlike(realized: Any, forecast: Any) -> Any:
@@ -92,7 +93,7 @@ def diebold_mariano(
 
     The test needs gaps that do not last too long, and with a finite variance. When the gaps keep
     the same sign for months, try ``degrees=8``. When returns are very extreme, try
-    :func:`subsampling_test`.
+    ``subsampling_test``.
 
     Args:
         first_losses: Losses of the first model, in time order.
@@ -166,7 +167,7 @@ def subsampling_test(
     so it can be infinite. This is the test of Frederiksen, Matsui and Pedersen (2026), with blocks
     twice as long.
 
-    It is safer than :func:`diebold_mariano` when returns are extreme, and it misses more real
+    It is safer than ``diebold_mariano`` when returns are extreme, and it misses more real
     gaps. With ``mse``, it finds almost none. When the variance is measured precisely and the gaps
     last for months, it finds false gaps as often as the usual test: ``degrees=8`` is safer there.
 
@@ -174,7 +175,7 @@ def subsampling_test(
         first_losses: Losses of the first model, in time order.
         second_losses: Losses of the second model, on the same periods.
         horizon: Number of periods covered by each forecast. The losses must then be the shares
-            of each period, as in :meth:`Evaluation.losses`, and not overlap.
+            of each period, as in ``Evaluation.losses``, and not overlap.
         first: Name of the first model.
         second: Name of the second model.
         loss: Name of the loss.
@@ -204,14 +205,15 @@ def subsampling_test(
 
 @dataclass(frozen=True, slots=True)
 class Comparison:
-    """Three tests of the gap between two models, and whether they can be trusted.
+    """Three tests of the gap between two models, and the reasons to doubt them.
 
     ``usual`` and ``cautious`` are Diebold-Mariano tests, the second one with ``degrees=8``, and
     ``blocks`` is the subsampling test. ``memory`` is the autocorrelation of the logarithm of the
     ratio between the two forecasts, after ``lag`` periods, one twentieth of their number.
 
     The criteria can show that an inference is not reliable. They never prove that it is: a gap
-    describes the period studied, and only other periods and other assets can confirm it.
+    describes the period studied, and only other periods and other assets can confirm it. An error
+    that lasts and that both models share is not in this ratio, so no criterion sees it.
     """
 
     usual: DieboldMariano
@@ -312,7 +314,7 @@ def model_confidence_set(
     """Find the models that could be the best one, as Hansen, Lunde and Nason (2011).
 
     While the largest gap between two models is too large to be luck, the worse one leaves.
-    Gaps are measured as in :func:`diebold_mariano`. What luck can do is simulated from the
+    Gaps are measured as in ``diebold_mariano``. What luck can do is simulated from the
     same cosines, because a bootstrap excludes good models too often when horizons overlap.
     Models with the same losses stay or leave together.
 
@@ -323,7 +325,7 @@ def model_confidence_set(
         loss: Name of the loss.
         seed: Seed of the simulation.
         simulations: Number of simulated samples.
-        degrees: Largest number of cosines, as in :func:`diebold_mariano`.
+        degrees: Largest number of cosines, as in ``diebold_mariano``.
 
     Raises:
         ModelError: The losses cannot be compared, or there are too few of them.
@@ -347,9 +349,12 @@ def model_confidence_set(
 
     # Without any real gap, the mean and the cosines are draws of the same normal distribution.
     _, scales, axes = np.linalg.svd(cosines / sqrt(used), full_matrices=False)
-    size = (positive_integer("simulations", simulations), used + 1, len(scales))
-    draws = np.random.default_rng(seed).standard_normal(size) @ (scales[:, None] * axes)
-    luck = _gaps(draws[:, 0], draws[:, 1:])
+    generator, parts = np.random.default_rng(seed), []
+    for first in range(0, positive_integer("simulations", simulations), DRAWS):
+        size = (min(DRAWS, simulations - first), used + 1, len(scales))
+        draws = generator.standard_normal(size) @ (scales[:, None] * axes)
+        parts.append(_gaps(draws[:, 0], draws[:, 1:]))
+    luck = np.concatenate(parts)
 
     highest = 0.0
     left = list(range(models))
