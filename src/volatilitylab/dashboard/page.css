@@ -409,6 +409,19 @@ th small {
   color: var(--soft);
 }
 
+/* The words of a verdict stay readable without the colours, and never widen the table much. */
+td .verdict {
+  max-width: 19ch;
+  margin-left: auto;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+td.gain .verdict,
+td.loss .verdict {
+  font-weight: 600;
+}
+
 td.gain {
   background: var(--gain);
 }
@@ -435,6 +448,14 @@ td.loss small {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+details.meaning {
+  display: block;
+}
+
+summary {
+  cursor: pointer;
 }
 
 .check {

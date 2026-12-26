@@ -1,6 +1,7 @@
 "use strict";
 
-// This file only draws. Every score, gap and probability was computed by the Python library.
+// This file only draws. Every score, gap and probability was computed by the Python library, which
+// also chose the words and the colour of each comparison: nothing here may judge a p-value.
 
 const data = JSON.parse(document.getElementById("data").textContent);
 const page = document.getElementById("page");
@@ -10,9 +11,10 @@ const { study, regimes, benchmark } = data;
 for (const table of [study?.scores, benchmark].filter(Boolean)) {
   const { settings, models } = table;
   table.rows = table.rows.map((row) => {
-    const [model, score, gap, p, confidence, forecasts, first, last] = row.slice(settings.length);
+    const [model, score, gap, p, confidence, forecasts, first, last, verdict, reasons] = row.slice(settings.length);
     const at = Object.fromEntries(settings.map(({ name, values }, k) => [name, values[row[k]]]));
-    return { at, model: models[model], score, gap, p, confidence, forecasts, first, last };
+    const [tone, text] = table.verdicts[verdict] ?? [];
+    return { at, model: models[model], score, gap, p, confidence, forecasts, first, last, tone, text, reasons };
   });
 }
 
@@ -386,23 +388,27 @@ function scoreTable(table, across, chosen, raw) {
 
   const cell = (row) => {
     if (!row) return el("td", { class: "soft" }, "no score");
-    const { at, score, gap, p, confidence } = row;
+    const { at, score, gap, p, confidence, tone, text: verdict } = row;
     const mse = at.loss === "mse";
     const mark = confidence !== null && confidence >= 1 - data.level ? "\u25cf " : "";
     if (raw || gap === null) {
       const text = mse ? score.toExponential(3).replace("-", "\u2212") : fixed(score, 4);
       return el("td", null, mark + (raw ? text : "reference"), raw && gap === null ? el("small", null, "reference") : null);
     }
-    const clear = p !== null && p < data.clear;
     return el(
       "td",
-      { class: clear ? (gap < 0 ? "gain" : "loss") : null },
+      { class: tone || null },
       mark + (mse ? `${signed(gap, 1)}%` : signed(gap, 4)),
       p === null ? null : el("small", null, probability(p)),
+      el("small", { class: "verdict" }, verdict),
     );
   };
 
-  const tested = rows.filter(({ p }) => p !== null).length;
+  const compared = (all) => all.filter(({ gap }) => gap !== null).length;
+  const here = compared(rows);
+  const doubts = heads.flatMap(([value, found]) =>
+    found.filter(({ reasons }) => reasons.length).map(({ model, reasons }) => `${model}, ${label(across).toLowerCase()} ${value}: ${reasons.join("; ")}.`),
+  );
   const kept = rows.some(({ confidence }) => confidence !== null);
   return el(
     "div",
@@ -442,22 +448,31 @@ function scoreTable(table, across, chosen, raw) {
     el(
       "div",
       { class: "meaning" },
-      raw || !tested ? null : [
-        el("span", null, el("i", { class: "swatch", style: "background: var(--gain)" }), `Clearly better than the reference (p < ${100 * data.clear}%)`),
-        el("span", null, el("i", { class: "swatch", style: "background: var(--loss)" }), "Clearly worse"),
+      raw || !here ? null : [
+        el("span", null, el("i", { class: "swatch", style: "background: var(--gain)" }), "Gap found, lower loss than the reference over this period"),
+        el("span", null, el("i", { class: "swatch", style: "background: var(--loss)" }), "Gap found, higher loss"),
+        el("span", null, "No colour: no gap found, inference not reliable, or not checked. None of these says that the models are equal."),
       ],
-      kept ? el("span", null, `\u25cf Could be the best model (${100 * data.level}% confidence set)`) : null,
+      kept ? el("span", null, `\u25cf In the ${100 * data.level}% confidence set: not ruled out as the best model`) : null,
     ),
     el(
       "p",
       { class: "meaning" },
       [
         span ? `Forecasts made ${span}.` : null,
-        tested
-          ? `This table makes ${tested} comparison${tested === 1 ? "" : "s"}. If every model were as good as the reference, luck alone would make about ${100 * data.clear}% of them look clear.`
-          : null,
+        raw || !here
+          ? null
+          : `This view shows ${here.toLocaleString("en")} of the ${compared(table.rows).toLocaleString("en")} comparisons with a reference in these results. Nothing corrects for their number: the more of them you read, the more likely one shows a gap by luck.`,
       ].filter(Boolean).join(" "),
     ),
+    raw || !doubts.length
+      ? null
+      : el(
+          "details",
+          { class: "meaning" },
+          el("summary", null, `Why inference is not reliable for ${doubts.length} of them`),
+          el("ul", null, doubts.map((text) => el("li", null, text))),
+        ),
   );
 }
 
@@ -546,8 +561,8 @@ function scores() {
   return el(
     "section",
     { id: "scores" },
-    el("h2", null, `Which model forecasts better than ${study.reference}?`),
-    el("p", { class: "soft" }, "Below zero, the model does better than the reference. The table uses every forecast, whatever the period of the charts."),
+    el("h2", null, `How do the models compare with ${study.reference}?`),
+    el("p", { class: "soft" }, "Below zero, the model has the lower loss on these forecasts. The sign alone does not say whether the gap can be luck. The table uses every forecast, whatever the period of the charts."),
     el("div", { class: "controls", style: "margin-top: 12px" }, choices("Show", [false, true], () => raw, (value) => { raw = value; show(); }, (value) => (value ? "Score" : "Gap"))),
     host,
   );
@@ -631,7 +646,7 @@ function gaps() {
     read: () => {
       const all = current().gaps[state.loss];
       const share = state.loss === "mse";
-      unit.textContent = `Sum of the ${LOSSES[state.loss]} gaps since the first forecast, divided by the number of forecasts${share ? ", in percent of the MSE of the reference" : ""}. The last value is the gap of the table. A line that falls steadily is a steady gain, and a jump comes from a few dates.`;
+      unit.textContent = `Sum of the ${LOSSES[state.loss]} gaps since the first forecast, divided by the number of forecasts${share ? ", in percent of the MSE of the reference" : ""}. The last value is the gap of the table. Between two dates, a line falls when the model has the lower total loss over them, and a jump comes from a few dates. A line that falls does not say that the model was better on most dates, nor that the gap is more than luck.`;
       const dates = study.dates.values;
       const lines = visible()
         .filter((name) => name !== study.reference)
@@ -651,7 +666,7 @@ function gaps() {
   return el(
     "section",
     { id: "gaps" },
-    el("h2", null, `When do the gains over ${study.reference} come?`),
+    el("h2", null, `When does the gap with ${study.reference} build up?`),
     unit,
     legend(study.models.filter((name) => name !== study.reference)),
     host,
@@ -731,7 +746,7 @@ function benchmarkSection() {
     "section",
     { id: "benchmark" },
     el("h2", null, "Benchmark results"),
-    el("p", { class: "soft" }, "Choose what to compare. Below zero, the model does better than the reference of the benchmark."),
+    el("p", { class: "soft" }, "Choose what to compare. Below zero, the model has a lower loss than the reference of the benchmark on these forecasts. The sign alone does not say whether the gap can be luck."),
     controls,
     host,
   );
