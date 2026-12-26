@@ -249,7 +249,8 @@ def test_the_published_scores_can_be_explored(tmp_path: Path) -> None:
     for shown, row in zip(table["rows"], results.to_dict("records"), strict=True):
         chosen = [each["values"][k] for each, k in zip(table["settings"], shown, strict=False)]
         assert chosen == [row[name] for name in settings]
-        _, score, gap, p_value, confidence, forecasts, first, last = shown[len(settings) :]
+        fields = shown[len(settings) :]
+        _, score, gap, p_value, confidence, forecasts, first, last, *_ = fields
         assert table["models"][shown[len(settings)]] == row["model"]
         assert score == pytest.approx(row["score"], rel=1e-5)
         assert confidence == row["confidence"]
@@ -274,6 +275,10 @@ def test_tables_of_several_markets_join(made: RollingForecasts, tmp_path: Path) 
     assert benchmark["settings"][0] == {"name": "market", "values": ["one", "two"]}
     assert len(benchmark["rows"]) == 2 * len(tables[0])
     assert "study" not in content(page)
+    shown = [row[-2] for row in benchmark["rows"]]
+    study = content(write_dashboard(tmp_path / "one.html", **WORDS, forecasts=made))["study"]
+    assert benchmark["verdicts"] == study["scores"]["verdicts"]
+    assert shown == 2 * [row[-2] for row in study["scores"]["rows"]]
 
 
 GOOD = pd.DataFrame(

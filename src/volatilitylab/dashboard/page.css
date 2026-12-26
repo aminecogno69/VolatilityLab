@@ -409,6 +409,19 @@ th small {
   color: var(--soft);
 }
 
+/* The words of a verdict stay readable without the colours, and never widen the table much. */
+td .verdict {
+  max-width: 19ch;
+  margin-left: auto;
+  text-wrap: balance;
+  white-space: normal;
+}
+
+td.gain .verdict,
+td.loss .verdict {
+  font-weight: 600;
+}
+
 td.gain {
   background: var(--gain);
 }
@@ -431,10 +444,22 @@ td.loss small {
   color: var(--soft);
 }
 
+.meaning .narrow {
+  display: none;
+}
+
 .meaning span {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+details.meaning {
+  display: block;
+}
+
+summary {
+  cursor: pointer;
 }
 
 .check {
@@ -468,5 +493,16 @@ footer {
 
   .controls.whole {
     position: static;
+  }
+
+  /* A long name must leave room for the numbers. */
+  tbody th {
+    max-width: 38vw;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .meaning .narrow {
+    display: inline;
   }
 }

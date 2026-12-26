@@ -17,7 +17,8 @@ import pandas as pd
 
 from volatilitylab.core.errors import ModelError
 from volatilitylab.core.returns import annualisation
-from volatilitylab.forecasting.accuracy import Loss
+from volatilitylab.dashboard.verdicts import DETAILS, numbers, testable, verdicts
+from volatilitylab.forecasting.accuracy import FEWEST_FORECASTS, SIGNIFICANCE, Loss
 from volatilitylab.forecasting.evaluation import Evaluation, RollingForecasts
 from volatilitylab.forecasting.proxies import squared_returns
 from volatilitylab.regimes.markov import RegimeModel
@@ -25,7 +26,6 @@ from volatilitylab.regimes.markov import RegimeModel
 Json = dict[str, Any]
 
 MODELS = 8  # more colours could not be told apart
-CLEAR = 0.05
 LEVEL = 0.90
 DIGITS = 6
 
@@ -69,9 +69,12 @@ def write_dashboard(
             ``model`` are the settings, such as the asset. ``score`` and ``difference``, the gap
             with the reference, are required: only the reference has no difference. ``p_value``,
             ``confidence``, ``forecasts``, ``first`` and ``last`` are shown when they exist.
+            ``answer`` holds the answers of ``volatilitylab.forecasting.Evaluation.compare``.
+            Without it, no gap has a colour, whatever its p-value.
 
     Raises:
-        ModelError: Something is missing, or cannot be shown.
+        ModelError: Something is missing, or cannot be shown, or an ``answer`` contradicts the
+            other values of its row.
     """
     said = [text for text in ([limits] if isinstance(limits, str) else limits) if text.strip()]
     if not said or not title.strip() or not source.strip():
@@ -85,7 +88,6 @@ def write_dashboard(
         "source": source,
         "limits": said,
         "version": version("volatilitylab"),
-        "clear": CLEAR,
         "level": LEVEL,
     }
     if forecasts is not None:
@@ -95,7 +97,9 @@ def write_dashboard(
     if results is not None:
         content["benchmark"] = _table(results)
     content["assumptions"] = _assumptions(
-        forecasts, benchmark=results is not None, rescaled=rescale and bool(measures)
+        forecasts,
+        benchmark=results is not None,
+        rescaled=rescale and bool(measures),
     )
     path = Path(path)
     path.write_text(_filled(content), encoding="utf-8", newline="\n")
@@ -127,9 +131,15 @@ def score_table(
 ) -> pd.DataFrame:
     """Compare every model with a reference, with one row per setting and model.
 
-    The arguments are those of ``write_dashboard``. ``p_value`` comes from a Diebold-Mariano
-    test, and ``confidence`` from a model confidence set. To gather several assets in one
-    benchmark, add a column before the others and join the tables with ``pandas.concat``.
+    The arguments are those of ``write_dashboard``. ``p_value`` comes from the usual
+    Diebold-Mariano test, and ``confidence`` from a model confidence set. To gather several assets
+    in one benchmark, add a column before the others and join the tables with ``pandas.concat``.
+
+    With QLIKE, the last four columns come from ``volatilitylab.forecasting.Evaluation.compare``:
+    ``cautious_p_value`` and ``blocks_p_value`` are its two other tests, ``memory`` is its
+    autocorrelation, and ``answer`` is ``gap``, ``no gap`` or ``not reliable``. When the forecasts
+    are too few for the three tests, the answer is ``not reliable`` and the three others are
+    missing. All four are missing with the MSE, which ``compare`` does not read.
     """
     reference = _reference(forecasts, reference)
     rows = [
@@ -230,10 +240,32 @@ def _assumptions(
         "QLIKE is the mean of log(forecast) + measured / forecast, and MSE the mean squared error "
         "of the variance. Lower is better for both. A gap is the score of a model minus the score "
         "of the reference. For the MSE, it is in percent of the MSE of the reference.",
-        "p comes from a Diebold-Mariano test that two models are equally good. It allows for "
-        "horizons that overlap, but not for the number of comparisons. When a gap matters, "
-        "Evaluation.compare tells when this test is not reliable.",
-        f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability.",
+        "p comes from the usual Diebold-Mariano test that two models are equally good. It allows "
+        "for horizons that overlap, but not for the number of comparisons. Alone, it finds too "
+        "many gaps when returns are extreme and one model is too low, or when the gap between two "
+        "models lasts for months.",
+        "With QLIKE, a cell also gives the answer of Evaluation.compare. It says that a gap is "
+        f"found when three tests find one at {SIGNIFICANCE:.0%}, with at least "
+        f"{FEWEST_FORECASTS:,} forecasts and a gap between the forecasts that does not last too "
+        "long. Only these cells have a colour. Evaluation.compare does not read the MSE.",
+        *(
+            [
+                "The p-values and the answers of the benchmark are those that its results hold. "
+                "The page assumes that they come from these tests, and does not make them again. "
+                "It refuses an answer that contradicts the other values of its row. Without an "
+                "answer, a gap is not checked."
+            ]
+            if benchmark
+            else []
+        ),
+        "A gap that is found describes this period, not the models in general, and it can be "
+        "false. On some invented markets where two usual models are equally good in the long run, "
+        "4% to 51% of the answers, gap or no gap, were false gaps, and up to 75% for the worst "
+        "pair. Other invented markets gave less or more. These shares do not say how many of the "
+        "coloured cells are wrong. Evaluation.compare cannot see an error that both models share.",
+        f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability. "
+        "It can lose it more often when returns are extreme and one model is too low, or when gaps "
+        "last. Evaluation.compare does not check it, so the two can disagree.",
     ]
 
 
@@ -265,6 +297,7 @@ def _series(found: Evaluation, dates: pd.Index, reference: str, scale: int) -> J
 def _scores(found: Evaluation, reference: str) -> list[Json]:
     """Score of each model, next to the tests of the library."""
     rows = []
+    enough = testable(len(found.forecasts), found.horizon)
     first, last = (_day(found.forecasts.index[position]) for position in (0, -1))
     for loss in get_args(Loss):
         scores = found.losses(loss).mean()
@@ -282,10 +315,21 @@ def _scores(found: Evaluation, reference: str) -> list[Json]:
                 "difference": None,
                 "p_value": None,
                 "confidence": kept.get(name),
+                **dict.fromkeys(DETAILS),
             }
             if name != reference:
                 test = found.diebold_mariano(name, reference, loss)
                 row |= {"difference": test.mean_difference, "p_value": test.p_value}
+            if name != reference and loss == "qlike":
+                row["answer"] = "not reliable"
+                if enough:
+                    compared = found.compare(name, reference)
+                    row |= {
+                        "cautious_p_value": compared.cautious.p_value,
+                        "blocks_p_value": compared.blocks.p_value,
+                        "memory": compared.memory,
+                        "answer": compared.answer,
+                    }
             rows.append(row)
     return rows
 
@@ -306,7 +350,9 @@ def _table(results: pd.DataFrame) -> Json:
     if not np.isfinite(results["score"].astype(float)).all():
         raise ModelError("a score is missing or infinite in the results")
     groups = [results[name] for name in settings]
-    gap = results["difference"].astype(float)
+    gap = numbers(results, "difference")
+    if np.isinf(gap).any():
+        raise ModelError("a difference is infinite in the results")
     if (gap.isna().groupby(groups).sum() != 1).any():
         raise ModelError("each setting needs one reference, the only row without a difference")
 
@@ -314,21 +360,30 @@ def _table(results: pd.DataFrame) -> Json:
         # The MSE of a variance is tiny, so its gap is a share of the MSE of the reference.
         base = results["score"].astype(float).where(gap.isna()).groupby(groups).transform("max")
         gap = gap.where(results["loss"] != "mse", 100 * gap / base)
+        if (base[(results["loss"] == "mse") & gap.notna()] == 0).any():
+            raise ModelError("the MSE of a reference is 0, so no gap can be a share of it")
+    judged = verdicts(results, settings)
+    said = list(dict.fromkeys((one.tone, one.text) for one in judged if one))
     models = list(dict.fromkeys(results["model"].astype(str)))
     values = {name: list(dict.fromkeys(results[name])) for name in settings}
     blank = pd.Series(np.nan, results.index)
-    shown = {name: results.get(name, blank) for name in ("p_value", "confidence", "forecasts")}
+    shown = {
+        name: numbers(results, name) if name in results else blank
+        for name in ("p_value", "confidence", "forecasts")
+    }
     rows = zip(
         *([values[name].index(value) for value in results[name]] for name in settings),
         [models.index(str(name)) for name in results["model"]],
         _numbers(results["score"]),
         _numbers(gap),
-        # Not rounded, because the page compares them with 5% and 10%.
+        # Not rounded, because the page compares the confidence with 10%.
         *(_numbers(shown[name], digits=17) for name in shown),
         *(
             [None if pd.isna(date) else _day(date) for date in results.get(name, blank)]
             for name in ("first", "last")
         ),
+        [None if one is None else said.index((one.tone, one.text)) for one in judged],
+        [[] if one is None else list(one.reasons) for one in judged],
         strict=True,
     )
     return {
@@ -336,6 +391,7 @@ def _table(results: pd.DataFrame) -> Json:
             {"name": name, "values": [_plain(value) for value in values[name]]} for name in settings
         ],
         "models": models,
+        "verdicts": [list(pair) for pair in said],
         "rows": [list(row) for row in rows],
     }
 

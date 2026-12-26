@@ -12,8 +12,8 @@ authors:
 contact:
   - family-names: Boulainine
     given-names: Amine
-version: 0.3.0
-date-released: 2026-12-25
+version: 0.3.1
+# Add the line "date-released: YYYY-MM-DD" on the day of the release, and the month in CHANGELOG.md.
 license: Apache-2.0
 repository-code: "https://github.com/aminecogno69/VolatilityLab"
 keywords:
