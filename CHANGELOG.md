@@ -2,6 +2,35 @@
 
 The API can change between minor versions until 1.0.
 
+## 0.3.1 (not released yet)
+
+This version corrects what the dashboard says about a gap. No model, forecast, score, test or published
+result changes.
+
+### Corrected
+
+- The dashboard no longer colours a gap because of one p-value. In 0.3.0, it called a model "Clearly better"
+  or "Clearly worse" as soon as the usual test gave p < 5%, even when `compare` said that inference was not
+  reliable. A cell now has a colour only when `compare` finds a gap. Each cell also says the answer in words,
+  with the reason when there is none. Cells of the MSE, which `compare` does not read, have no colour.
+  In the published GARCH benchmark, this removes the colour of 131 of 289 QLIKE cells and of 164 MSE cells.
+- The dashboard no longer says that luck alone would make about 5% of the comparisons look clear. This share
+  can be much higher.
+- Several sentences of the page said more than the tests do: on the gains over time, on the confidence set and
+  on the sign of a gap.
+
+Pages written by 0.3.0 keep their colours: write them again. The
+[documentation](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/dashboard.md#correction-to-version-030)
+gives the details.
+
+### Changed
+
+- `score_table` has four more columns at the end: `cautious_p_value`, `blocks_p_value`, `memory` and
+  `answer`. The others keep their names, order, types and values. Code that counts columns from the end must
+  change.
+- `write_dashboard` reads these columns in `results`. It refuses an `answer` that is unknown or that
+  contradicts the other values of its row, and an infinite `difference`.
+
 ## 0.3.0 (December 2026)
 
 This version is about the evaluation of volatility forecasts: better measures, more models, and tests

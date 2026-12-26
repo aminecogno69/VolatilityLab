@@ -1,5 +1,6 @@
 """The file that says how to cite VolatilityLab must name the version of the package."""
 
+import os
 import tomllib
 from datetime import date
 from pathlib import Path
@@ -23,6 +24,11 @@ def test_the_citation_names_the_version_and_the_licence_of_the_package(citation)
 
 
 def test_the_citation_has_the_month_of_the_changelog(citation):
-    released = date.fromisoformat(citation["date-released"])
+    """A version that is not released yet has no date, but a tag needs one."""
+    if "date-released" in citation:
+        when = f"{date.fromisoformat(citation['date-released']):%B %Y}"
+    else:
+        assert os.environ.get("GITHUB_REF_TYPE") != "tag", "date the release before its tag"
+        when = "not released yet"
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    assert f"\n## {citation['version']} ({released:%B %Y})\n" in changelog
+    assert f"\n## {citation['version']} ({when})\n" in changelog
