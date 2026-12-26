@@ -45,6 +45,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --all-extras
       - run: uv run pytest -n auto
+        env:
+          VOLATILITYLAB_BROWSER: required # without it, the tests of the page skip when there is no Chrome
 
   package:
     runs-on: ubuntu-latest
