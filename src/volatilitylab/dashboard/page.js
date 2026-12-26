@@ -406,6 +406,7 @@ function scoreTable(table, across, chosen, raw) {
 
   const compared = (all) => all.filter(({ gap }) => gap !== null).length;
   const here = compared(rows);
+  const tones = new Set(rows.map(({ tone }) => tone));
   const doubts = heads.flatMap(([value, found]) =>
     found.filter(({ reasons }) => reasons.length).map(({ model, reasons }) => `${model}, ${label(across).toLowerCase()} ${value}: ${reasons.join("; ")}.`),
   );
@@ -449,11 +450,13 @@ function scoreTable(table, across, chosen, raw) {
       "div",
       { class: "meaning" },
       raw || !here ? null : [
-        el("span", null, el("i", { class: "swatch", style: "background: var(--gain)" }), "Gap found, lower loss than the reference over this period"),
-        el("span", null, el("i", { class: "swatch", style: "background: var(--loss)" }), "Gap found, higher loss"),
-        el("span", null, "No colour: no gap found, inference not reliable, or not checked. None of these says that the models are equal."),
-      ],
-      kept ? el("span", null, `\u25cf In the ${100 * data.level}% confidence set: not ruled out as the best model`) : null,
+        tones.has("gain") && el("span", null, el("i", { class: "swatch", style: "background: var(--gain)" }), "Gap found, lower loss than the reference over this period"),
+        tones.has("loss") && el("span", null, el("i", { class: "swatch", style: "background: var(--loss)" }), "Gap found, higher loss than the reference over this period"),
+        el("span", null, "No colour: no gap found, not reliable, not tested or not checked. None of these says that the models are equal, and a small p alone does not settle it."),
+        rows.some(({ at }) => at.loss === "mse") && el("span", null, "With the MSE, only the usual test is made. No gap is checked, so none has a colour."),
+      ].filter(Boolean),
+      kept ? el("span", null, `\u25cf In the ${100 * data.level}% confidence set: not ruled out as the best model. This other method marks no winner, and can disagree with the words of a cell.`) : null,
+      el("span", { class: "narrow" }, "Slide the table sideways to see every column."),
     ),
     el(
       "p",
@@ -462,7 +465,7 @@ function scoreTable(table, across, chosen, raw) {
         span ? `Forecasts made ${span}.` : null,
         raw || !here
           ? null
-          : `This view shows ${here.toLocaleString("en")} of the ${compared(table.rows).toLocaleString("en")} comparisons with a reference in these results. Nothing corrects for their number: the more of them you read, the more likely one shows a gap by luck.`,
+          : `This view shows ${here.toLocaleString("en")} of the ${compared(table.rows).toLocaleString("en")} comparisons with a reference in these results. Nothing corrects for their number: the more of them you read, the more likely one shows a small p or a gap by luck.${tones.has("gain") || tones.has("loss") ? " A coloured cell can still be wrong: see the assumptions." : ""}`,
       ].filter(Boolean).join(" "),
     ),
     raw || !doubts.length
@@ -470,7 +473,7 @@ function scoreTable(table, across, chosen, raw) {
       : el(
           "details",
           { class: "meaning" },
-          el("summary", null, `Why inference is not reliable for ${doubts.length} of them`),
+          el("summary", null, `Why ${doubts.length} of these comparisons ${doubts.length === 1 ? "has" : "have"} no reliable answer`),
           el("ul", null, doubts.map((text) => el("li", null, text))),
         ),
   );
@@ -562,7 +565,7 @@ function scores() {
     "section",
     { id: "scores" },
     el("h2", null, `How do the models compare with ${study.reference}?`),
-    el("p", { class: "soft" }, "Below zero, the model has the lower loss on these forecasts. The sign alone does not say whether the gap can be luck. The table uses every forecast, whatever the period of the charts."),
+    el("p", { class: "soft" }, "The loss measures the error of the forecasts: lower is better. Below zero, the model has the lower loss on these forecasts. The sign alone does not say whether the gap can be luck. The table uses every forecast, whatever the period of the charts."),
     el("div", { class: "controls", style: "margin-top: 12px" }, choices("Show", [false, true], () => raw, (value) => { raw = value; show(); }, (value) => (value ? "Score" : "Gap"))),
     host,
   );
@@ -646,7 +649,7 @@ function gaps() {
     read: () => {
       const all = current().gaps[state.loss];
       const share = state.loss === "mse";
-      unit.textContent = `Sum of the ${LOSSES[state.loss]} gaps since the first forecast, divided by the number of forecasts${share ? ", in percent of the MSE of the reference" : ""}. The last value is the gap of the table. Between two dates, a line falls when the model has the lower total loss over them, and a jump comes from a few dates. A line that falls does not say that the model was better on most dates, nor that the gap is more than luck.`;
+      unit.textContent = `Sum of the ${LOSSES[state.loss]} gaps from the first forecast to each date, divided by the total number of forecasts${share ? ", in percent of the MSE of the reference" : ""}. The last value of the whole period is the gap of the table. Between two dates, a line goes down when the model has the lower total loss over that stretch, and up when it has the higher one. A jump comes from a few dates. A line that goes down does not say that the model was better on most dates, nor that the gap is more than luck.`;
       const dates = study.dates.values;
       const lines = visible()
         .filter((name) => name !== study.reference)
@@ -746,7 +749,7 @@ function benchmarkSection() {
     "section",
     { id: "benchmark" },
     el("h2", null, "Benchmark results"),
-    el("p", { class: "soft" }, "Choose what to compare. Below zero, the model has a lower loss than the reference of the benchmark on these forecasts. The sign alone does not say whether the gap can be luck."),
+    el("p", { class: "soft" }, "Choose what to compare. The loss measures the error of the forecasts: lower is better. Below zero, the model has a lower loss than the reference of the benchmark on these forecasts. The sign alone does not say whether the gap can be luck."),
     controls,
     host,
   );

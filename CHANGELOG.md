@@ -29,7 +29,8 @@ gives the details.
   `answer`. The others keep their names, order, types and values. Code that counts columns from the end must
   change.
 - `write_dashboard` reads these columns in `results`. It refuses an `answer` that is unknown or that
-  contradicts the other values of its row, and an infinite `difference`.
+  contradicts the other values of its row, an infinite `difference`, and an MSE of 0 for
+  a reference.
 
 ## 0.3.0 (December 2026)
 

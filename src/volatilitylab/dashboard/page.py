@@ -17,7 +17,7 @@ import pandas as pd
 
 from volatilitylab.core.errors import ModelError
 from volatilitylab.core.returns import annualisation
-from volatilitylab.dashboard.verdicts import DETAILS, testable, verdicts
+from volatilitylab.dashboard.verdicts import DETAILS, numbers, testable, verdicts
 from volatilitylab.forecasting.accuracy import FEWEST_FORECASTS, SIGNIFICANCE, Loss
 from volatilitylab.forecasting.evaluation import Evaluation, RollingForecasts
 from volatilitylab.forecasting.proxies import squared_returns
@@ -97,7 +97,9 @@ def write_dashboard(
     if results is not None:
         content["benchmark"] = _table(results)
     content["assumptions"] = _assumptions(
-        forecasts, benchmark=results is not None, rescaled=rescale and bool(measures)
+        forecasts,
+        benchmark=results is not None,
+        rescaled=rescale and bool(measures),
     )
     path = Path(path)
     path.write_text(_filled(content), encoding="utf-8", newline="\n")
@@ -240,28 +242,30 @@ def _assumptions(
         "of the reference. For the MSE, it is in percent of the MSE of the reference.",
         "p comes from the usual Diebold-Mariano test that two models are equally good. It allows "
         "for horizons that overlap, but not for the number of comparisons. Alone, it finds too "
-        "many gaps when returns are extreme or when the gap between two models lasts for months.",
+        "many gaps when returns are extreme and one model is too low, or when the gap between two "
+        "models lasts for months.",
         "With QLIKE, a cell also gives the answer of Evaluation.compare. It says that a gap is "
         f"found when three tests find one at {SIGNIFICANCE:.0%}, with at least "
         f"{FEWEST_FORECASTS:,} forecasts and a gap between the forecasts that does not last too "
         "long. Only these cells have a colour. Evaluation.compare does not read the MSE.",
         *(
             [
-                "The answers of the benchmark were read from its results. The page refuses an "
-                "answer that contradicts the other values of its row, but it does not make the "
-                "tests again."
+                "The p-values and the answers of the benchmark are those that its results hold. "
+                "The page assumes that they come from these tests, and does not make them again. "
+                "It refuses an answer that contradicts the other values of its row. Without an "
+                "answer, a gap is not checked."
             ]
             if benchmark
             else []
         ),
-        "A gap that is found describes this period, not the models in general. The answer can be "
-        "wrong: on invented markets where two models are equally good in the long run, 4% to 51% "
-        "of the answers were false gaps, depending on the market and on the number of forecasts, "
-        "and up to 75% for the worst pair of models. "
-        "It cannot see an error that both models share.",
+        "A gap that is found describes this period, not the models in general, and it can be "
+        "false. On some invented markets where two usual models are equally good in the long run, "
+        "4% to 51% of the answers, gap or no gap, were false gaps, and up to 75% for the worst "
+        "pair. Other invented markets gave less or more. These shares do not say how many of the "
+        "coloured cells are wrong. Evaluation.compare cannot see an error that both models share.",
         f"The {LEVEL:.0%} confidence set is made to contain the best model with this probability. "
-        "It misses it more often when returns are extreme or when gaps last, and "
-        "Evaluation.compare does not check it.",
+        "It can lose it more often when returns are extreme and one model is too low, or when gaps "
+        "last. Evaluation.compare does not check it, so the two can disagree.",
     ]
 
 
@@ -346,7 +350,9 @@ def _table(results: pd.DataFrame) -> Json:
     if not np.isfinite(results["score"].astype(float)).all():
         raise ModelError("a score is missing or infinite in the results")
     groups = [results[name] for name in settings]
-    gap = results["difference"].astype(float)
+    gap = numbers(results, "difference")
+    if np.isinf(gap).any():
+        raise ModelError("a difference is infinite in the results")
     if (gap.isna().groupby(groups).sum() != 1).any():
         raise ModelError("each setting needs one reference, the only row without a difference")
 
@@ -354,14 +360,17 @@ def _table(results: pd.DataFrame) -> Json:
         # The MSE of a variance is tiny, so its gap is a share of the MSE of the reference.
         base = results["score"].astype(float).where(gap.isna()).groupby(groups).transform("max")
         gap = gap.where(results["loss"] != "mse", 100 * gap / base)
-    if np.isinf(gap).any():
-        raise ModelError("a difference is infinite in the results")
+        if (base[(results["loss"] == "mse") & gap.notna()] == 0).any():
+            raise ModelError("the MSE of a reference is 0, so no gap can be a share of it")
     judged = verdicts(results, settings)
     said = list(dict.fromkeys((one.tone, one.text) for one in judged if one))
     models = list(dict.fromkeys(results["model"].astype(str)))
     values = {name: list(dict.fromkeys(results[name])) for name in settings}
     blank = pd.Series(np.nan, results.index)
-    shown = {name: results.get(name, blank) for name in ("p_value", "confidence", "forecasts")}
+    shown = {
+        name: numbers(results, name) if name in results else blank
+        for name in ("p_value", "confidence", "forecasts")
+    }
     rows = zip(
         *([values[name].index(value) for value in results[name]] for name in settings),
         [models.index(str(name)) for name in results["model"]],

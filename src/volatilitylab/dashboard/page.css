@@ -444,6 +444,10 @@ td.loss small {
   color: var(--soft);
 }
 
+.meaning .narrow {
+  display: none;
+}
+
 .meaning span {
   display: inline-flex;
   align-items: center;
@@ -489,5 +493,16 @@ footer {
 
   .controls.whole {
     position: static;
+  }
+
+  /* A long name must leave room for the numbers. */
+  tbody th {
+    max-width: 38vw;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .meaning .narrow {
+    display: inline;
   }
 }

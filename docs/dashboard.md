@@ -60,12 +60,12 @@ hindsight too, and it is not ticked at first.
 
 ## Read the scores
 
-Each cell compares a model with the reference, on the same dates. Below zero, the model has the lower loss on
-these forecasts. Four things are easy to confuse, so the cell keeps them apart:
+Each cell compares a model with the reference, on the same dates. QLIKE and MSE are two losses: they measure the
+error of the forecasts, and lower is better. Below zero, the model has the lower loss on these forecasts. Four things are easy to confuse, so the cell keeps them apart:
 
 - **The gap** is a number. It is almost never zero, even between two models that are equally good.
-- **p** comes from the usual Diebold-Mariano test. Alone, it finds too many gaps when returns are extreme or
-  when gaps last. It never gives a colour.
+- **p** comes from the usual Diebold-Mariano test. Alone, it finds too many gaps when returns are
+  extreme and one model is too low, or when gaps last. It never gives a colour.
 - **The answer**, in words, is the one of [`compare`](comparison.md), which asks two more tests and checks two
   criteria. A cell has a colour only when `compare` finds a gap.
 - **A general conclusion** is not on the page. A gap that is found describes one period, and `compare` can be
@@ -77,7 +77,7 @@ these forecasts. Four things are easy to confuse, so the cell keeps them apart:
 | `gap found: higher loss` | Red | The same, in the other direction |
 | `no gap found` | None | None of the three tests finds a gap. This does not show that the models are equal: the tests miss many real gaps |
 | `not reliable: too few forecasts` | None | There are fewer than 1,000 forecasts |
-| `not reliable: the gap lasts` | None | One forecast stays above the other for so long that the sample holds few independent gaps |
+| `not reliable: the gap lasts` | None | The ratio between the two forecasts changes slowly: the autocorrelation of its logarithm, after one twentieth of the dates, is above 0.2. The sample then holds few independent gaps |
 | `not reliable: tests disagree` | None | One or two of the three tests find a gap at 5% |
 | `not tested: too few forecasts` | None | The three tests need at least 225 periods, and more for a long horizon |
 | `not reliable: reason not given` | None | The results that you passed say so, without the numbers that would explain it |
@@ -86,8 +86,9 @@ these forecasts. Four things are easy to confuse, so the cell keeps them apart:
 Several reasons can stand in one cell. The full reasons are in a list under the table, which opens with a click.
 
 A dot marks the models of the 90% confidence set. It is another tool, which `compare` does not check. It is made
-to keep the best model in 90% of cases, but it [loses a good model more
-often](accuracy-tests.md#the-confidence-set) with extreme returns or gaps that last.
+to keep the best model in 90% of cases, but it can [lose a good model more
+often](accuracy-tests.md#the-confidence-set) when returns are extreme and one model is too low, or when gaps last.
+A dot is not the mark of a winner, and it can disagree with the words of the cell.
 
 ## Compare on a more precise measure
 
@@ -168,9 +169,13 @@ gives them:
 | --- | --- |
 | `cautious_p_value` | p-value of the Diebold-Mariano test with 8 degrees of freedom |
 | `blocks_p_value` | p-value of the subsampling test |
-| `memory` | Autocorrelation of the ratio between the two forecasts, after one twentieth of the dates |
+| `memory` | Autocorrelation of the logarithm of the ratio between the two forecasts, after one twentieth of the dates |
 | `answer` | `gap`, `no gap` or `not reliable`. Empty for the reference and for the MSE |
 
+- Pass the values as `score_table` gives them. A rounded p-value of 0.05 no longer says on which side of 5% it was, so
+  the page refuses it next to a `gap`.
+- If `horizon` holds numbers, they are numbers of periods, the same periods as `forecasts`. Write another unit as
+  text, such as `60 minutes`.
 - Without `answer`, every gap is `not checked`, however small its p-value is.
 - The page does not make the tests again. It checks that `answer` agrees with the other values of the row, and
   refuses the table if they contradict each other: for example a `gap` with a p-value of 0.21, or any answer for
@@ -180,8 +185,9 @@ gives them:
 ## Limits
 
 - **An answer can be wrong.** On invented markets where two usual models are equally good in the long run, 4% to
-  51% of the answers of `compare` are false gaps, and up to 75% for the worst pair. It cannot see an error that
-  both models share. [Scientific limits](limitations.md) has the details.
+  51% of the answers of `compare` are false gaps, and up to 75% for the worst pair. These shares count
+  every answer, and do not say how often a gap found on real prices is false. It cannot see an error that both
+  models share. [Scientific limits](limitations.md) has the details.
 - **Many comparisons, some luck.** Nothing corrects for the number of comparisons, and each view says how many
   it shows. Trying every menu and quoting the best cell is not a test.
 - The page only draws. The library computes every number when it writes the file, so a page never updates
@@ -201,7 +207,7 @@ Another computer can change the last digits of an estimate.
 **What was wrong.** In version 0.3.0, the score tables coloured a cell "Clearly better" or "Clearly worse" as soon as
 the usual Diebold-Mariano test gave p < 5%. They did not use the answer of `compare`, so they hid its doubts. The page
 only advised to call it. It also said that luck alone would make about 5% of the comparisons look clear, which is too
-low when returns are extreme or when gaps last.
+low when returns are extreme and one model is too low, or when gaps last.
 
 **How many cells.** The published [GARCH benchmark](garch-benchmark.md) has 900 comparisons with QLIKE and 900 with
 the MSE:

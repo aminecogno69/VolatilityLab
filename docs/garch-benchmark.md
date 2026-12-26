@@ -89,7 +89,7 @@ the three tests. The other gaps are not proved false: the data cannot tell.
 ## Could it be luck?
 
 - Without any real gap, one test in twenty is still significant, and [often more](accuracy-tests.md) when returns
-  are extreme or gaps last. After
+  are extreme and one model is too low, or when gaps last. After
   [Holm's correction](https://en.wikipedia.org/wiki/Holm%E2%80%93Bonferroni_method) for the 180 QLIKE
   comparisons, 9 gains remain, all of them on stocks, one session ahead.
 - The comparisons are not separate proofs. The two estimations use the same returns, and stock markets

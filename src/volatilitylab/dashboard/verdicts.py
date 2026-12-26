@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from math import isnan, nan, sqrt
+from math import inf, isnan, nan, sqrt
 from typing import Literal
 
 import pandas as pd
@@ -35,6 +35,7 @@ class Verdict:
     reasons: tuple[str, ...] = ()
 
 
+ROUNDING = 1e-9
 NOT_CHECKED = Verdict("not checked")
 
 
@@ -51,9 +52,12 @@ def verdicts(results: pd.DataFrame, settings: list[str]) -> list[Verdict | None]
         ModelError: ``compare`` cannot give this answer with the other values of the row.
     """
     given = [name for name in DETAILS if name in results and name not in settings]
+    if "answer" not in given:  # The other columns can then hold anything.
+        gaps = numbers(results, "difference")
+        return [None if isnan(gap) else NOT_CHECKED for gap in gaps]
     table = pd.DataFrame(
         {
-            name: _read(results, name)
+            name: numbers(results, name)
             for name in ("forecasts", "difference", "p_value", *given)
             if name in results and name != "answer"
         }
@@ -63,10 +67,9 @@ def verdicts(results: pd.DataFrame, settings: list[str]) -> list[Verdict | None]
         if "horizon" in results
         else nan
     )
-    answers = results["answer"] if "answer" in given else pd.Series(None, results.index, object)
     losses = results["loss"] if "loss" in results else pd.Series("qlike", results.index)
     found: list[Verdict | None] = []
-    rows = zip(answers, losses, table.to_dict("records"), strict=True)
+    rows = zip(results["answer"], losses, table.to_dict("records"), strict=True)
     for position, (answer, loss, values) in enumerate(rows):
         row = {str(name): value for name, value in values.items() if not isnan(value)}
         reference = "difference" not in row
@@ -78,13 +81,14 @@ def verdicts(results: pd.DataFrame, settings: list[str]) -> list[Verdict | None]
             place = ", ".join(str(results[name].iloc[position]) for name in [*settings, "model"])
             raise ModelError(
                 f'row {position + 1} of the results ({place}) has the answer "{answer}", but '
-                f'{problem}. Correct the row, or remove the column "answer"'
+                f"{problem}. Correct the row, pass values that are not rounded, or remove the "
+                'column "answer"'
             )
         found.append(_verdict(answer, row))
     return found
 
 
-def _read(results: pd.DataFrame, name: str) -> pd.Series:
+def numbers(results: pd.DataFrame, name: str) -> pd.Series:
     """A column of numbers, where an empty text is a missing value."""
     try:
         return pd.to_numeric(results[name]).astype(float)
@@ -101,7 +105,7 @@ def _verdict(answer: str, row: dict[str, float]) -> Verdict:
         return Verdict(
             f"gap found: {'lower' if lower else 'higher'} loss", "gain" if lower else "loss"
         )
-    if _impossible(row) and "blocks_p_value" not in row:
+    if _impossible(row):
         count, horizon = int(row["forecasts"]), int(row["horizon"])
         unit = "period" if horizon == 1 else "periods"
         return Verdict(
@@ -149,25 +153,29 @@ def _problem(answer: object, loss: str, row: dict[str, float]) -> str | None:
         return "the model is the reference, which is not compared with itself"
     if loss.lower() != "qlike":
         return f"compare only reads QLIKE and the loss is {loss}"
+    if not (row.get("forecasts", 1) >= 1 and row.get("forecasts", 1) < inf):
+        return f"its forecasts is {row['forecasts']!r}, which is not a number of forecasts"
+    if abs(row.get("memory", 0)) > 1 + ROUNDING:
+        return f"its memory is {row['memory']!r}, which is not an autocorrelation"
     for name in TESTS:
         if name in row and not 0 <= row[name] <= 1:
-            return f"its {name} is {row[name]:g}, which is not a probability"
-    if answer == "not reliable":
-        known = _impossible(row) or any(_reasons(row)) or not _complete(row)
-        return None if known else "nothing in the row is a reason to doubt it"
-    if row.get("forecasts", FEWEST_FORECASTS) < FEWEST_FORECASTS:
-        return f"its forecasts is {row['forecasts']:g}, fewer than {FEWEST_FORECASTS:,}"
-    if _impossible(row):
+            return f"its {name} is {row[name]!r}, which is not a probability"
+    if _impossible(row) and (answer != "not reliable" or "blocks_p_value" in row):
         return (
             f"{row['forecasts']:,.0f} forecasts are too few for the three tests at a horizon of "
             f"{row['horizon']:g}"
         )
+    if answer == "not reliable":
+        known = any(_reasons(row)) or not _complete(row)
+        return None if known else "nothing in the row is a reason to doubt it"
+    if row.get("forecasts", FEWEST_FORECASTS) < FEWEST_FORECASTS:
+        return f"its forecasts is {row['forecasts']:g}, fewer than {FEWEST_FORECASTS:,}"
     if row.get("memory", 0) > MOST_MEMORY:
-        return f"its memory is {row['memory']:g}, above {MOST_MEMORY}"
+        return f"its memory is {row['memory']!r}, above {MOST_MEMORY}"
     for name in TESTS:
         if name in row and (row[name] < SIGNIFICANCE) != (answer == "gap"):
             side = "not below" if answer == "gap" else "below"
-            return f"its {name} is {row[name]:g}, {side} {SIGNIFICANCE:.0%}"
+            return f"its {name} is {row[name]!r}, {side} {SIGNIFICANCE:.0%}"
     if answer == "gap" and row["difference"] == 0:
         return "its difference is 0"
     return None

@@ -1,6 +1,7 @@
 """A cell of the scores never says more than ``Evaluation.compare`` does."""
 
 import hashlib
+import io
 import itertools
 import json
 import re
@@ -207,6 +208,14 @@ def test_the_reasons_are_those_of_the_library(tmp_path: Path) -> None:
         ({"answer": "not reliable"}, "nothing in the row is a reason"),
         ({"loss": "mse"}, "only reads QLIKE"),
         ({"loss": "mae"}, "only reads QLIKE"),
+        ({"p_value": 1.2}, "not a probability"),
+        ({"memory": -7.0}, "not an autocorrelation"),
+        ({"forecasts": -5}, "not a number of forecasts"),
+        ({"forecasts": np.inf}, "not a number of forecasts"),
+        ({"answer": "not reliable", "forecasts": 100}, "too few for the three tests"),
+        ({"answer": "no gap", "p_value": 0.0499999999}, "p_value is 0.0499999999, below 5%"),
+        ({"memory": 0.20000001}, "memory is 0.20000001, above 0.2"),
+        ({"cautious_p_value": 0.05}, "pass values that are not rounded"),
     ],
 )
 def test_an_answer_that_contradicts_its_row_is_refused(
@@ -228,6 +237,28 @@ def test_a_setting_can_be_named_like_a_test(tmp_path: Path) -> None:
     results = row().drop(columns="answer")
     results.insert(0, "answer", "any word")
     assert said(tmp_path, results) == ("", "not checked")
+
+
+def test_the_columns_of_an_old_table_are_not_read(tmp_path: Path) -> None:
+    """Without an answer, a table that 0.3.0 accepted can use these names for something else."""
+    results = row().drop(columns="answer").assign(memory="12 MB", blocks_p_value="none")
+    assert said(tmp_path, results) == ("", "not checked")
+
+
+def test_a_gap_that_has_no_value_is_refused(tmp_path: Path) -> None:
+    for results, message in (
+        (row(difference=np.inf), "infinite"),
+        (row(loss="mse", answer=None).assign(score=[0.0, 1.0]), "MSE of a reference is 0"),
+    ):
+        with pytest.raises(ModelError, match=message):
+            write_dashboard(tmp_path / "page.html", **WORDS, results=results)
+
+
+def test_every_kind_of_blank_is_a_missing_value(tmp_path: Path) -> None:
+    text = row().to_csv(index=False)
+    kept = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
+    for results in (kept, row().convert_dtypes(), row().astype(object).where(row().notna(), None)):
+        assert said(tmp_path, results) == ("gain", "gap found: lower loss")
 
 
 # The published results
