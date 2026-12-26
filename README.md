@@ -25,8 +25,8 @@ results have not been independently validated.
 
 ## Benchmarks
 
-[![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The only clear gains are on
-stocks.](https://raw.githubusercontent.com/aminecogno69/VolatilityLab/main/docs/assets/garch-benchmark.png)](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/garch-benchmark.md)
+[![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The gaps below zero whose interval
+excludes zero are all on stocks.](https://raw.githubusercontent.com/aminecogno69/VolatilityLab/main/docs/assets/garch-benchmark.png)](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/garch-benchmark.md)
 
 The [GARCH benchmark](https://github.com/aminecogno69/VolatilityLab/blob/main/docs/garch-benchmark.md)
 compares six models on six assets, with open data and forecasts made from 1994 to 2025. One session

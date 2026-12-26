@@ -3,8 +3,8 @@
 Does a more complex model forecast daily volatility better than GARCH(1,1)? On stocks, GJR-GARCH
 does, for the next few sessions. On the euro and the yen, no model does.
 
-![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The only clear gains are on
-stocks.](assets/garch-benchmark.png)
+![Gap of three models with GARCH(1,1) on six assets, with 95% intervals. The gaps below zero whose interval
+excludes zero are all on stocks.](assets/garch-benchmark.png)
 
 Here, a model beats another one when the gap is significant at 5%. With the QLIKE score:
 
@@ -88,7 +88,8 @@ the three tests. The other gaps are not proved false: the data cannot tell.
 
 ## Could it be luck?
 
-- Without any real gap, one test in twenty is still significant. After
+- Without any real gap, one test in twenty is still significant, and [often more](accuracy-tests.md) when returns
+  are extreme or gaps last. After
   [Holm's correction](https://en.wikipedia.org/wiki/Holm%E2%80%93Bonferroni_method) for the 180 QLIKE
   comparisons, 9 gains remain, all of them on stocks, one session ahead.
 - The comparisons are not separate proofs. The two estimations use the same returns, and stock markets
